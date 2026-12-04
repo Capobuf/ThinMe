@@ -55,10 +55,12 @@ export default function App() {
     retry: false,
   });
 
+  // After a failed refetch the query keeps the last good data: it no longer describes the services.
+  const health = isError ? undefined : data;
   const rows: { label: string; state: RowState }[] = [
-    { label: 'Server', state: isError ? 'down' : data ? 'up' : 'unknown' },
-    { label: 'Database', state: data?.database ?? 'unknown' },
-    { label: 'Broker MQTT', state: data?.broker ?? 'unknown' },
+    { label: 'Server', state: isError ? 'down' : health ? 'up' : 'unknown' },
+    { label: 'Database', state: health?.database ?? 'unknown' },
+    { label: 'Broker MQTT', state: health?.broker ?? 'unknown' },
   ];
 
   return (
