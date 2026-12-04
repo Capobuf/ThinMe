@@ -19,6 +19,7 @@ Queste regole valgono per tutto il repository: server, web, agent Go, protocollo
 ## 3. Workflow Git e issue
 
 - `main`: ramo riservato alle versioni pronte per la produzione. Durante la fase di sviluppo si lavora su `develop`. Nessun merge, push diretto, tag di rilascio o deploy su main senza autorizzazione esplicita.
+- **Tracker**: le issue GitHub del repository sono il riferimento per scope, priorità e criteri di accettazione. `<issue>` nei nomi dei branch è il numero dell'issue GitHub e la PR la cita (`#<n>`). Jira (progetto DEV, specifica DEV-24) è di supporto: tracciamento interno e materiale riservato, come il report di laboratorio non anonimizzato. Si aggiorna quando serve, ma non definisce lo scope.
 - Lavoro ordinario: partire da `develop` aggiornato, creare un branch `feat/<issue>-<nome>` o `fix/<issue>-<nome>`, implementare una slice e aprire PR verso `develop`. PR piccole e coerenti. Collegare l'issue nella descrizione; indicare verifiche realmente svolte e limiti. Niente force push, riscrittura di storia condivisa o sovrascrittura del lavoro altrui.
 - Un problema piccolo, circoscritto e richiesto dall'utente (refuso, lieve correzione UI, bug locale senza cambi di contratto/dati/policy) può essere corretto senza creare issue; un commit diretto su develop è ammesso solo per questi interventi quando il contesto autorizza il push. Se il rischio o lo scope crescono, creare issue e seguire il flusso PR. Non usare l'eccezione per aggirare il normale workflow.
 - Per problemi articolati, nuove funzionalità, cambi di schema/API/protocollo, adozione, sicurezza, policy o modifiche trasversali: issue con obiettivo, scope, dipendenze e criteri di accettazione; poi branch e PR. Non creare issue duplicate o una issue per ogni file.
@@ -61,7 +62,7 @@ Queste regole valgono per tutto il repository: server, web, agent Go, protocollo
 
 ## 8. Comandi e documentazione
 
-- Specifica consolidata: `docs/SPEC.md` (riferimento generale Jira DEV-24); regole UI: `docs/UI.md`. Aggiornarle nella stessa PR quando una decisione cambia.
+- Specifica consolidata: `docs/SPEC.md` (materiale di supporto in Jira DEV-24, §3); regole UI: `docs/UI.md`. Aggiornarle nella stessa PR quando una decisione cambia.
 - Ambiente dev: `docker compose -f deploy/compose.dev.yaml up -d` (console su `http://<IP-host>:5173`, API sotto `/api`). Node/npm/Go si eseguono nei container, non sull'host.
 - Primo admin, registrazione dei dispositivi e simulatore di agent: sezione "Primo amministratore e dispositivi simulati" di `README.md`.
 - Messaggi MQTT: l'unica definizione è lo schema JSON in `protocol/` con le sue fixture; il server lo valida con Ajv, i test Go con lo stesso file. Ogni cambio di messaggio aggiorna schema e fixture nella stessa PR.
