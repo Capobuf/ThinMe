@@ -67,14 +67,18 @@ Linea guida: poche funzioni e varianti nell'MVP, perché ognuna va mantenuta sul
 
 ### Evidenza laboratorio 13.0
 
-VM di laboratorio: Ubuntu 26.04.1 LTS, GNOME/gdm3 50.1 su Wayland, Remmina 1.4.43 / FreeRDP 3.33.1 da APT. Remmina è solo candidato: la scelta del client spetta a §04.
+VM di laboratorio: Ubuntu 26.04.1 LTS, GNOME 50.1 su Wayland (gdm3 50.1, poi 50.3 dopo gli aggiornamenti di sicurezza), Remmina 1.4.43 / FreeRDP 3.33.1 da APT. Remmina è solo candidato: la scelta del client spetta a §04. Le prove residue del 04/12/2026 (DEV-27) sono indicate come E1–E8.
 
-**B1 — Account operativo, admin, autologin GDM: PARTIAL**
+**B1 — Account operativo, admin, autologin GDM: PASS**
 
 - Meccanismo: `adduser --disabled-password` (admin aggiunto a `sudo`), verifica con `id`, `passwd -S`, `sudo -l -U`; autologin con `AutomaticLoginEnable=true` e `AutomaticLogin=<account>` in `[daemon]` di `/etc/gdm3/custom.conf`, scritti in modo idempotente.
 - PASS: privilegi separati; autologin dopo reboot anche con password bloccata; logout al greeter senza loop (B1.b); admin selezionabile con autologin attivo (B1.d).
-- NOT RUN: login admin con `sudo` (B1.e); login con credenziali e cambio password.
-- B1.a, PASS provvisorio: con i default Ubuntu l'operativo senza password resterebbe bloccato fuori dal lock screen. In laboratorio il blocco è disattivato nell'user-db, che l'utente può modificare: va spostato nel system-db con lock (G-04, §05).
+- B1.e (E7, PASS):
+  - con uscita vietata l'autologin riapre il kiosk a ogni boot; per raggiungere GDM è stato usato il login a tempo (`TimedLoginEnable=true`, `TimedLogin=<operativo>`, `TimedLoginDelay=90`);
+  - con la rete scollegata l'admin entra da GDM, `sudo -v` e `sudo -l` funzionano e `passwd` cambia la password (il controllo del dizionario rifiuta quelle deboli).
+- Cambio obbligatorio dell'operativo (E7, PASS): password iniziale + `chage -d 0` con autologin disattivato. Al login GDM/PAM segnala la password scaduta e chiede la nuova; poi parte la sessione con il kiosk.
+- Effetto del login con password: GNOME crea `~/.local/share/keyrings/login.keyring` cifrato con la password scelta. Tornando all'autologin l'agent blocca la password e rimuove il keyring di login, che altrimenti resterebbe bloccato.
+- B1.a (PASS): con i default Ubuntu l'operativo senza password resterebbe bloccato fuori dal lock screen. Le chiavi del blocco ora stanno nel system-db con lock (E1, G-04, §05).
 - B1.c, PASS: senza intervento, `gnome-initial-setup` parte al primo login. Prima del primo login l'agent crea per ogni account `~/.config/gnome-initial-setup-done` e `~/.config/gnome-initial-setup/upgrade-<release>-done`. Il secondo nome cambia con la release; il caso dell'account nuovo non è provato (G-01).
 - G-02: GDM nasconde gli account con password bloccata. La password admin va applicata prima di dare per valido il percorso di manutenzione. Resta da decidere se l'operativo debba comparire.
 - G-03: dopo il logout, l'operativo senza password non rientra da GDM senza reboot. Il comportamento è da definire.
@@ -89,8 +93,10 @@ VM di laboratorio: Ubuntu 26.04.1 LTS, GNOME/gdm3 50.1 su Wayland, Remmina 1.4.4
   2. `keyboard_grab=1` nel profilo, così le scorciatoie GNOME arrivano al server;
   3. permesso `shortcuts-inhibitor` = `GRANTED` per `org.remmina.Remmina.desktop`, impostato dall'agent con `PermissionStore.SetPermission` (D-Bus di sessione). Senza, compare un dialogo GNOME (G-28). Il permesso sopravvive al reboot (D1.h); sta nella home dell'utente, quindi l'agent lo verifica e lo reimposta;
   4. in `org.gnome.mutter.wayland.keybindings`, `restore-shortcuts=[]` e `switch-to-session-1..12=[]`. Senza, Super+Esc e Ctrl+Alt+F1–F12 fanno uscire (G-29).
-- Neanche il mouse fa uscire (riferito dall'utente). Limite G-29: le chiavi sono nell'user-db e vanno spostate nel system-db con lock. Il report indica GDM (logout o reboot) per la manutenzione, non la tty.
-- NOT RUN: Alt+F4 e "Disconnetti" dal menu Start di Windows con uscita vietata.
+- Neanche il mouse fa uscire (riferito dall'utente). G-29 risolto: le chiavi stanno nel system-db con lock e, con RDS connesso, Super+Esc e Ctrl+Alt+F3 non fanno uscire (E1, E8). La manutenzione passa da GDM (logout o reboot), non dalla tty.
+- G-32 (E1): finché Remmina non è connesso (prompt, errore) il grab non è attivo e Super, panoramica, Alt+Tab e ricerca funzionano. Con uscita vietata il system-db svuota anche le scorciatoie di shell e window manager (§05.6).
+- Alt+F4 (E8): va a Windows, nessuna uscita verso GNOME; nel caso osservato il server ha però chiuso la sessione con logoff (G-41).
+- Start di Windows → utente → "Disconnetti" (E8): in Windows in italiano la voce equivale a *Esci* (logoff); Remmina torna al prompt. NOT RUN: la disconnessione vera dal pulsante di spegnimento.
 - D1.c PASS: dopo una disconnessione senza logoff (host-key o reboot) la sessione RDS viene ripresa. C2 PASS: dopo il reboot l'RDP parte in autologin e chiede le credenziali. Il rilancio è in §04 (`Restart=always`, `RestartSec=0`, `disable_tray_icon=true`, G-22).
 
 ### Punti aperti / gate
@@ -99,18 +105,18 @@ VM di laboratorio: Ubuntu 26.04.1 LTS, GNOME/gdm3 50.1 su Wayland, Remmina 1.4.4
 - Matrice permessi e default (§05), dopo l'inventario delle azioni native e i test GNOME/Wayland.
 - Reset della password iniziale; transizione distruttiva degli account (§02).
 - Prompt e uscita senza componenti superflui: §04 esclude un editor di hotkey e usa le combinazioni standard del client.
-- Laboratorio: B1.e, cambio password grafico, chiavi GNOME nel system-db (G-04, G-29).
+- Percorso admin con uscita vietata: il login a tempo funziona (E7) ma a ogni boot attende il ritardo prima del kiosk; decidere fra login a tempo e autologin disattivato dalla console.
 
 ### Criteri di accettazione
 
 | Criterio | Esito laboratorio |
 |---|---|
 | Boot con autologin e prompt RDP | PASS (B1, C2) |
-| Cambio password una sola volta, non annullato dalla sync | NOT RUN |
-| Admin scelto da GDM, accesso anche offline | B1.d PASS, B1.e NOT RUN |
+| Cambio password una sola volta, non annullato dalla sync | cambio obbligatorio PASS (E7); sync NOT RUN (serve l'agent) |
+| Admin scelto da GDM, accesso anche offline | PASS (B1.d, E7) |
 | Nessun `sudo` per l'utente | PASS |
-| Uscita vietata non eludibile; uscita consentita con ritorno alla stessa sessione | D1 PASS, lock di sistema da fare |
-| Restrizioni che non limitano l'admin | non verificato |
+| Uscita vietata non eludibile; uscita consentita con ritorno alla stessa sessione | PASS (D1, E1, E8), con G-32 e G-41 |
+| Restrizioni che non limitano l'admin | PASS (E1: l'admin non usa il profilo dconf e mantiene il terminale) |
 
 ---
 
@@ -485,6 +491,7 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
 **Evidenza laboratorio 13.0:**
 - **NOT RUN.** Da provare solo con un account RDS di laboratorio dedicato (G-14).
 - **D1.2.** Con `keyboard_grab=1` Ctrl+Alt+Canc arriva al server (sicurezza Windows).
+- **E8 (G-42).** Con uscita vietata e sessione RDS reale, Ctrl+Alt+Canc apre la schermata di sicurezza di Windows con "Cambia password": è il candidato per il caso 1. Il cambio effettivo non è stato eseguito.
 - Con uscita consentita Ctrl+Alt+Canc è una scorciatoia GNOME; non provato in sessione.
 - Ctrl+Alt+Fine: non provato.
 
@@ -506,6 +513,7 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
   - Soluzione: unità systemd utente su `graphical-session.target` (`PartOf`, `After`, `WantedBy`) con `Restart=always`, `RestartSec=0`, `StartLimitIntervalSec=0` ed `ExecStart=/usr/bin/remmina <opzioni> --no-tray-icon -c <profilo>`.
   - Senza icona nel tray, Remmina esce alla chiusura dell'ultima connessione e systemd lo rilancia: nuovo processo in 12 ms, tempo di comparsa della finestra non misurato.
   - Con un intervallo di 2 s il desktop restava visibile per circa 2–3 s (G-24).
+  - Misura con `RestartSec=0` (E8): dopo un logoff RDS il desktop resta visibile circa 1 s; al boot 5–15 s, perché Remmina mostra la finestra solo dopo aver aperto la connessione (G-31). Nell'intervallo si vedono barra superiore, dock e icona Home. Mitigazione nel system-db: `org.gnome.shell disabled-extensions=['ubuntu-dock@ubuntu.com','ding@rastersoft.com']` con lock; la barra superiore non si nasconde con opzioni native.
 - **C3.f (PASS) e G-22.**
   - Remmina è a istanza singola. Con `disable_tray_icon` falso crea `~/.config/autostart/remmina-applet.desktop` (`--no-tray-icon` arriva troppo tardi).
   - Al login l'istanza `remmina -i` intercetta le richieste: il servizio esce subito e parte un loop di riavvii e connessioni concorrenti (`ERRCONNECT_ACTIVATION_TIMEOUT`).
@@ -540,16 +548,20 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
   - L'agent preimposta il permesso via D-Bus con `PermissionStore.SetPermission`: tabella `gnome`, voce `shortcuts-inhibitor`, `org.remmina.Remmina.desktop=['GRANTED']`.
   - Nessun dialogo, valido anche dopo il reboot.
   - Lo store sta nella home, quindi l'agent lo verifica e lo reimposta.
-- **D1.f (PASS nell'user-db).**
+- **D1.f (PASS nel system-db con lock, E1 ed E8).**
   - Restano due vie d'uscita: Super+Esc (riattiva le scorciatoie) e Ctrl+Alt+F1–F12 (console di testo).
-  - Si chiudono con `org.gnome.mutter.wayland.keybindings`: `restore-shortcuts=[]` e `switch-to-session-1..12=[]`. Le chiavi vanno nel system-db con lock (G-29, §05).
+  - Si chiudono con `org.gnome.mutter.wayland.keybindings`: `restore-shortcuts=[]` e `switch-to-session-1..12=[]`, nel system-db con lock (G-29, §05).
   - La manutenzione passa da GDM (logout o reboot), non dalla console di testo.
 - **D1.g (PASS, riferito).** Con il mouse (angolo attivo, bordi) non si esce.
 - **D1.c (PASS).** Disconnessione senza logoff (Ctrl_R+F4, reboot) e ripresa della sessione Windows.
+- **E8 (sessione RDS reale).**
+  - Super, Super+Esc, Ctrl+Alt+F3 e Alt+Tab restano nella sessione Windows (PASS).
+  - Alt+F4 va a Windows; nel caso osservato il server ha fatto logoff e Remmina è tornato al prompt (G-41).
+  - Start → utente → "Disconnetti" in Windows in italiano è un logoff (G-41).
+  - G-40: una sessione ripresa è comparsa una volta a circa 200×200 al centro dello schermo; il login nuovo era a schermo intero. Da riprovare.
 - **NOT RUN.**
-  - Alt+F4 dentro la sessione.
   - Alt+Tab con più finestre.
-  - Uscita da Windows (Start → Disconnetti) con uscita vietata.
+  - Disconnessione vera da Windows (pulsante di spegnimento → Disconnetti).
   - Kiosk `-k`.
 
 ### Errori, riconnessione e diagnostica
@@ -617,16 +629,16 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
 
 1. **Avvio e uscita.**
    - Requisito: boot automatico in fullscreen; login DOMINIO\utente e UPN; logout e crash; kiosk effettivo con GNOME opzionale e senza accesso tecnico; hotkey standard.
-   - Lab: autostart, fullscreen e uscita PASS (C2, C3.f, D1); dominio + username PASS (C1); UPN e crash NOT RUN.
+   - Lab: autostart, fullscreen e uscita PASS (C2, C3.f, D1, E8); dominio + username PASS (C1); UPN e crash NOT RUN.
 2. **Certificati e sicurezza.**
    - Requisito: RDS 2022/2025 con CA valida, autofirmato, nome errato o scaduto; fiducia o "ignora" decisi dall'amministratore; NLA/TLS; 2019 e legacy se disponibili, nessuna garanzia per il 2012; connessioni dirette.
    - Lab: un solo server RDS; fiducia precaricata PASS; il resto NOT RUN.
 3. **USB.**
    - Requisito: prima e dopo il login, rimozione e reinserimento, più drive e filesystem; sola lettura, lettura/scrittura, blocco; nessun altro mount esposto.
-   - Lab: NOT RUN.
+   - Lab: storage locale RO/RW/vietato via UDisks2/polkit PASS (§06, E4); redirezione in RDP NOT RUN.
 4. **Password Windows.**
    - Requisito: cambio in sessione con Ctrl+Alt+Fine o SAS; password scaduta e primo logon con NLA; RDWeb; aggiornamento delle credenziali memorizzate.
-   - Lab: NOT RUN (G-14).
+   - Lab: Ctrl+Alt+Canc apre "Cambia password" in kiosk (E8, G-42); cambio effettivo NOT RUN (G-14).
 5. **Monitor e media.**
    - Requisito: multi-monitor, DPI e risoluzioni miste; clipboard testo (immagini e file se consentiti); audio; hotplug degli schermi; meeting locale e rientro in RDP.
    - Lab: NOT RUN.
@@ -645,7 +657,8 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
 - G-18: bastano i permessi dei file per "locale e protetta" (§01) o serve altro, per esempio la cifratura del disco?
 - G-22: limite ai riavvii; `--gapplication-app-id` per un'istanza separata, da provare.
 - G-26, G-20, G-03, G-19, G-23, G-31.
-- Uscita tramite Windows quando l'uscita è vietata.
+- Uscita tramite Windows quando l'uscita è vietata: Alt+F4 e "Disconnetti" del menu utente fanno logoff (G-41); disconnessione vera NOT RUN.
+- G-40: risoluzione della sessione ripresa.
 
 **Stato:**
 - Requisiti consolidati; selezione del client aperta.
@@ -677,17 +690,19 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
   - GNOME Shell, Mutter e GDM 50.1 su Wayland.
   - Estensioni attive di default: `ding`, `snapd-prompting`, `snapd-search-provider`, `tiling-assistant`, `ubuntu-appindicators`, `ubuntu-dock`, `web-search-provider`.
   - Firefox Snap preinstallato, Chrome assente; terminale `ptyxis`; un solo monitor virtuale.
-- **NOT RUN.**
-  - Blocchi GNOME e Chrome verificati dall'account operativo.
-  - Meeting, webcam, audio, GPU e doppio monitor: richiedono hardware reale.
-- **G-04 e G-29.**
-  - Le impostazioni dell'account operativo (blocco schermo, chiavi mutter) sono state provate nell'user-db, che l'utente può modificare.
-  - Vanno spostate nel system-db dconf con lock, con un `DCONF_PROFILE` riservato all'account operativo.
-  - dconf per singolo utente via `dbus-run-session` solo come fallback (B1).
+- **NOT RUN.** Meeting, webcam, audio, GPU e doppio monitor: richiedono hardware reale. Permessi polkit di NetworkManager e CUPS.
+- **E1 — G-04 e G-29 (PASS).**
+  - Profilo `/etc/dconf/profile/thinme` (`user-db:user`, `system-db:thinme`) reso obbligatorio per l'UID dell'operativo con un link di root `/run/dconf/user/<uid>` creato da tmpfiles (`L+`). Il link prevale su `DCONF_PROFILE` e l'utente non può cambiarlo.
+  - Valori opposti scritti nell'user-db dell'operativo: dopo il reboot tutte le chiavi gestite hanno il valore del system-db e `writable=false`. L'admin non usa il profilo e mantiene i default.
+  - Una modifica del system-db (`dconf update`) si applica a caldo; un cambio di profilo richiede una nuova sessione.
+- **E1 — terminale (G-30).** `disable-command-line=true` non impedisce di aprire Ptyxis (FAIL come controllo). `dpkg-statoverride --add root sudo 0750` sul binario lo nega all'operativo, anche via D-Bus activation, e lo lascia all'admin (PASS); l'icona resta visibile e l'avvio fallisce senza messaggio.
+- **E1 — G-32 (PASS).** Con uscita vietata, prima della connessione RDP il grab non è attivo; il system-db svuota tutte le scorciatoie `as` di `org.gnome.desktop.wm.keybindings`, `org.gnome.shell.keybindings`, `org.gnome.mutter.keybindings` e le `media-keys` di sessione, con `overlay-key=''` e `enable-hot-corners=false`.
+- **E2 — Chrome (PASS)**: vedi 05.7.
+- **E5 — dialoghi di sistema nel kiosk (G-34, PASS con mitigazione).** update-notifier gira anche nella sessione dell'operativo e i crash generano il dialogo Apport sopra il kiosk. Mitigazione, solo per l'operativo: `com.ubuntu.update-notifier end-system-uids=2147483647` nel system-db con lock e drop-in `/etc/systemd/user/update-notifier-.path.d/` con `ConditionUser=!<operativo>`.
 - **Requisiti emersi da §04.**
-  - Terminale vietato anche con uscita consentita (G-30).
+  - Terminale vietato anche con uscita consentita (G-30): fatto con `dpkg-statoverride` (E1).
   - Nessun'altra istanza di Remmina (G-22).
-  - Desktop limitato, perché può comparire per un attimo fra due avvii di Remmina (G-24).
+  - Desktop limitato, perché può comparire fra due avvii di Remmina (G-24): dock e icone del desktop disattivate nel system-db (E8, §04).
   - Profilo e lanciatore di Remmina non modificabili dall'utente (G-20).
   - Permesso `shortcuts-inhibitor` verificato e reimpostato dall'agent (G-28).
 
@@ -842,16 +857,18 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
 - **Estensioni.**
   - `org.gnome.shell enabled-extensions` e `disable-user-extensions`.
   - Si conservano dock e AppIndicator senza disattivare l'indicatore.
+  - Con uscita vietata `disabled-extensions=['ubuntu-dock@ubuntu.com','ding@rastersoft.com']` con lock nasconde dock e icone del desktop fra due avvii di Remmina (E8, G-24).
   - Estensioni proprie solo se un PoC ne dimostra la necessità.
 - **Indicatore dell'agent.**
   - Mostra stato, nome del dispositivo, diagnostica, ultima sincronizzazione e accesso alle impostazioni protette (§07).
   - In fullscreen la visibilità non è garantita.
 - **Terminale.**
-  - `org.gnome.desktop.lockdown disable-command-line=true`, più rimozione delle scorciatoie e dei launcher gestiti.
+  - `org.gnome.desktop.lockdown disable-command-line=true` e `media-keys terminal=[]`, più rimozione dei launcher gestiti.
+  - `disable-command-line` non impedisce di aprire Ptyxis (E1, G-30). Il divieto si applica a livello OS con `dpkg-statoverride --add root sudo 0750` sui binari dei terminali installati (inventario dai `.desktop` con categoria `TerminalEmulator`); dpkg lo mantiene dopo gli aggiornamenti e l'admin, nel gruppo `sudo`, conserva il terminale.
   - Non impedisce shell e binari: collaudare TTY, Wayland, editor, URI, file picker e account tecnico.
   - Mai applicare regole X11 su Wayland.
   - Vietato anche con uscita consentita (G-30).
-- **Uscita vietata.** `org.gnome.mutter.wayland.keybindings` `restore-shortcuts=[]` e `switch-to-session-1..12=[]`, con lock solo per l'account operativo (D1.f, G-29).
+- **Uscita vietata.** `org.gnome.mutter.wayland.keybindings` `restore-shortcuts=[]` e `switch-to-session-1..12=[]`, con lock solo per l'account operativo (D1.f, G-29). Anche prima della connessione RDP (G-32): tutte le chiavi `as` di `org.gnome.desktop.wm.keybindings`, `org.gnome.shell.keybindings` e `org.gnome.mutter.keybindings` vuote, `media-keys` di sessione vuote, `org.gnome.mutter overlay-key=''`, `org.gnome.desktop.interface enable-hot-corners=false` (E1 PASS).
 - **Logout e cambio utente.**
   - Chiavi: `org.gnome.desktop.lockdown disable-log-out` e `disable-user-switching`.
   - Conservare il login dell'amministratore (§01) ed evitare il lockout.
@@ -861,13 +878,10 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
   - La UI separa spegnimento dello schermo, blocco e sospensione.
   - Il blocco deve potersi sbloccare anche con l'autologin, senza chiedere password che l'utente non conosce.
   - Default da confermare; verificare l'effetto su RDP e assistenza.
-  - **Evidenza laboratorio 13.0 — B1.a (PASS, provvisorio):**
+  - **Evidenza laboratorio 13.0 — B1.a ed E1 (PASS):**
     - Con `lock-enabled=false` e `org.gnome.desktop.lockdown disable-lock-screen=true` il desktop si riattiva senza password.
-    - I default Ubuntu (`lock-enabled=true`, `lock-delay=0`, `idle-delay=300`) chiuderebbero fuori un account senza password (G-04). Le chiavi stanno nell'user-db e vanno spostate nel system-db con lock.
-    - Restano attivi:
-      - `idle-delay=300`, cioè schermo spento dopo 5 minuti; il default per i terminali RDP è da definire (G-05);
-      - `ubuntu-lock-on-suspend=true`;
-      - `sleep-inactive-ac-type='suspend'` con `sleep-inactive-ac-timeout=0`.
+    - I default Ubuntu (`lock-enabled=true`, `lock-delay=0`, `idle-delay=300`) chiuderebbero fuori un account senza password (G-04). Nel system-db con lock: `lock-enabled=false`, `ubuntu-lock-on-suspend=false`, `disable-lock-screen=true`, `sleep-inactive-ac-type='nothing'`.
+    - Resta `idle-delay=300`, cioè schermo spento dopo 5 minuti; il default per i terminali RDP è da definire (G-05). Con lo schermo spento lo shield è attivo e GNOME Remote Desktop rifiuta la sessione (G-33, §07).
 - **Sospensione.**
   - `org.gnome.settings-daemon.plugins.power` `sleep-inactive-ac-type` e `sleep-inactive-battery-type` con i relativi timeout; proposta: `'nothing'` in AC.
   - Verificare lo schema sulla LTS.
@@ -911,12 +925,13 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
   - Un servizio root genera file separati (es. `/etc/dconf/db/thinme.d/00-policy` e `/etc/dconf/db/thinme.d/locks/00-policy`).
   - Usa un profilo dconf dedicato all'account operativo (es. `/etc/dconf/profile/thinme` con `user-db:user` e `system-db:thinme`), mantenendo le basi Ubuntu, poi esegue `dconf update`.
 - **Selezione del profilo.**
-  - `DCONF_PROFILE` al login va validato con GDM, sessione, PAM e avvio dei programmi.
+  - Profilo obbligatorio per UID: link di root `/run/dconf/user/<uid>` → `/etc/dconf/profile/thinme`, creato a ogni boot da una riga tmpfiles `L+`. Prevale su `DCONF_PROFILE`, non richiede modifiche a GDM o PAM e l'utente non lo può cambiare (E1 PASS).
   - Il profilo dell'amministratore non si tocca: l'amministratore mantiene il terminale.
+  - I lock si generano dal keyfile (una riga per chiave) in `locks/`, poi `dconf update`.
   - `DCONF_PROFILE` non è una sandbox contro un utente ostile: le restrizioni di sicurezza vanno applicate a livello di OS e di applicazione.
 - **Lock, validazione e readback.**
   - Lock solo sui campi imposti.
-  - Validazione con `gsettings list-schemas`, `list-keys`, `range`, `get` e `writable`, eseguiti nella sessione utente e non da root.
+  - Validazione con `gsettings list-schemas`, `list-keys`, `range`, `get` e `writable`, eseguiti nella sessione dell'utente (per esempio `systemd-run --user -M <operativo>@`), non con l'ambiente di root.
   - Readback con un componente di sessione su D-Bus.
   - Le modifiche al profilo richiedono una nuova sessione.
 - **Scrittura e gerarchia.**
@@ -925,7 +940,17 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
 
 ### 05.7 — Chrome (proposta di dettaglio)
 
-**Evidenza laboratorio 13.0:** NOT RUN.
+**Evidenza laboratorio 13.0 (E2, Chrome 158 stable, PASS):**
+- **Policy** in `/etc/opt/chrome/policies/managed/thinme.json`, origine piattaforma, livello obbligatorio. Provate: navigazione limitata, pagine iniziali e preferiti, `WebAppInstallForceList`, download, stampa, password, profili e sync, estensioni, DevTools, Safe Browsing, `SSLErrorOverrideAllowed`, `ClearBrowsingDataOnExitList`.
+- **Applicazione a caldo**: una modifica del JSON compare in `chrome://policy` dopo circa 12 s, senza riavvio.
+- **Restrizioni verificate dall'operativo**: URL fuori allowlist bloccati; incognito, ospite e nuovo profilo assenti; DevTools disattivati; stampa e "Salva pagina" senza dialogo né file; estensioni bloccate; errore TLS senza "Procedi".
+- **Primo avvio (G-43)**: senza preparazione compaiono termini di servizio aggiuntivi, sblocco del portachiavi (autologin, G-06), scelta del motore di ricerca e traduzione. Si evitano con il marcatore `~/.config/google-chrome/First Run`, un portachiavi predefinito non cifrato creato prima del primo avvio, `DefaultSearchProvider*` e `TranslateEnabled=false`.
+- **Limiti**:
+  - `AutofillAddressEnabled` e `AutofillCreditCardEnabled` risultano obsolete in Chrome 158 (G-44);
+  - la nuova scheda richiede `NewTabPageLocation`;
+  - la PWA forzata crea il lanciatore in `~/.local/share/applications`, scrivibile dall'utente (G-45);
+  - gli aggiornamenti Chrome non rientrano nelle origini di `unattended-upgrades` (G-46, §08).
+- **Verifica dall'agent**: `chrome://policy` non si legge senza DevTools; l'agent controlla il file e un esito funzionale (per esempio un URL bloccato).
 
 **Gestione delle policy**
 - Chrome stable del produttore, pacchetto APT/DEB amd64.
@@ -961,7 +986,7 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
 - Password: `PasswordManagerEnabled`, proposta `false`.
   - Non cancella le password già salvate (§06); testare dopo un cambio di profilo.
   - Le password Chrome sono distinte da quelle RDP; nessun segreto inviato alla console.
-- Autofill: `AutofillAddressEnabled=false` e `AutofillCreditCardEnabled=false`, da verificare per versione.
+- Autofill: `AutofillAddressEnabled=false` e `AutofillCreditCardEnabled=false` risultano obsolete in Chrome 158 (G-44): l'eventuale sostituzione va verificata nell'elenco ufficiale, a ogni versione.
 - Profili e sync, valori fissi proposti: `BrowserSignin=0`, `SyncDisabled=true`, `BrowserAddPersonEnabled=false`, `BrowserGuestModeEnabled=false`, `IncognitoModeAvailability=1`.
   - Login ai siti e SSO Google/Microsoft devono continuare a funzionare.
   - Nessuna policy sull'incognito per profilo, se non richiesta.
@@ -1017,9 +1042,9 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
   - Nessuna promessa di tre livelli per ogni campo.
 - **05.5:** scenari di meeting e periferiche indispensabili nel primo rilascio, poi test su hardware rappresentativo.
 - **Laboratorio:**
-  - system-db con lock e `DCONF_PROFILE` (G-04, G-29);
-  - default di spegnimento dello schermo (G-05);
-  - divieto del terminale e di altre istanze di Remmina (G-30, G-22).
+  - default di spegnimento dello schermo (G-05), che con lo shield attivo blocca anche l'assistenza (G-33, §07);
+  - divieto di altre istanze di Remmina (G-22);
+  - polkit di NetworkManager e CUPS dall'account operativo.
 
 ### Criteri di accettazione
 
@@ -1045,7 +1070,7 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
 
 - **Confermati.** GNOME standard e Chrome come unico browser.
 - **Proposte.** Catalogo, default e implementazione: il supporto e l'efficacia di ogni chiave sulla LTS richiedono un PoC (TM-04).
-- **Laboratorio.** Provate solo le impostazioni GNOME necessarie a §04. Restano NOT RUN i blocchi §05 dall'account operativo, Chrome, meeting e monitor.
+- **Laboratorio.** Provati system-db con lock, terminale, uscita vietata e Chrome dall'account operativo (E1, E2). Restano NOT RUN polkit NetworkManager/CUPS, meeting e monitor.
 - **Dipendenze.** La persistenza dei dati segue §06.
 
 **Riferimenti:** [dconf](https://help.gnome.org/system-admin-guide/dconf.html) · [Profili dconf](https://help.gnome.org/system-admin-guide/dconf-profiles.html) · [dconf lockdown](https://help.gnome.org/system-admin-guide/dconf-lockdown.html) · [Lockdown riga di comando](https://help.gnome.org/system-admin-guide/lockdown-command-line.html) · [Monitor Mutter](https://chromium.googlesource.com/external/gitlab.gnome.org/GNOME/mutter/+/refs/tags/upstream/48.3.1/doc/monitor-configuration.md) · [NetworkManager e polkit](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli-examples.html) · [Chrome policy Linux](https://support.google.com/chrome/a/answer/9027408) · [Elenco policy Chrome](https://chromeenterprise.google/policies/) · [WebAppInstallForceList](https://support.google.com/chrome/a/answer/9367354) · [Requisiti Teams](https://learn.microsoft.com/it-it/microsoftteams/teams-client-system-requirements) · [Requisiti Zoom Linux](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060748)
@@ -1128,6 +1153,7 @@ Quattro modalità mutuamente esclusive, spiegate nella UI:
   - percorsi fissi validati, controllo ownership/mount;
   - niente symlink traversal né attraversamento di mount (bind, rimovibili, esterni);
   - test di race e nomi insoliti; niente `rm -rf` generico su input utente.
+  - `systemd-tmpfiles` salta un percorso gestito sostituito da un link ma esce con 0 (E3, G-47): l'agent verifica il tipo dei percorsi prima e dopo l'apply.
 - **Cambio policy**: nessuna eliminazione immediata senza anteprima/conferma del nuovo cleanup e del trigger; audit.
 - **Alternative rinviate**: tmpfs utile per la privacy ma non MVP (RAM/swap da dimensionare, test meeting, nessun secure erase); home effimera e OverlayFS rinviati. Pulizia logica ≠ cancellazione forense.
 - **Monitoraggio**: spazio e fallimenti (sola lettura, file aperti, FS assente). Mai chiudere app o forzare reboot per il cleanup.
@@ -1183,16 +1209,19 @@ Quattro modalità mutuamente esclusive, spiegate nella UI:
   - polkit su `filesystem-mount*`, modifica/format/partizionamento, `open-device`, mount non autorizzati;
   - verificare sulla LTS azioni effettive, raw block e device già montati.
   - `UDISKS_IGNORE` o automount off non bastano come controllo di sicurezza.
+  - Con i default di Ubuntu l'operativo nella sessione attiva monta **e formatta** un disco rimovibile senza password (E4, G-38): la regola polkit va installata in ogni modalità, anche Lettura-scrittura. Una regola per l'utente operativo nega `modify-device*`, `open-device*`, `filesystem-mount-system`, `filesystem-mount-other-seat`, `filesystem-take-ownership`, `loop-*`, `modify-system-configuration`, `manage-md-raid` e `manage-swapspace`; in Vietato anche `filesystem-mount*`. La modalità si cambia riscrivendo la regola; polkit la ricarica da solo.
+  - Verifica con `pkcheck --process <pid di gnome-shell dell'operativo>` e `findmnt`.
 - **Esclusioni**:
   - mai dischi di sistema o di boot;
   - MTP/PTP, smart card, USB raw sono classi distinte;
   - nessuna allowlist VID/PID/seriale nell'MVP salvo necessità (falsificabili).
 - **Sola lettura** (`mount_options.conf` e udev `UDISKS_MOUNT_OPTIONS_DEFAULTS`/`_ALLOW`, solo su USB storage):
-  - `ro` default, `rw` non ammesso, `noexec`/`nodev`/`nosuid` dove supportati;
+  - `ro` default, `rw` non ammesso, `noexec`/`nodev`/`nosuid` dove supportati (E4: `rw` ed `exec` rifiutati con `OptionNotPermitted` anche da root via UDisks);
+  - senza la regola polkit il format riesce anche in sola lettura;
   - verifica con `findmnt`; `noexec` non ferma gli interpreti;
   - le voci `fstab` sfuggono a UDisks: nessun mount alternativo per l'utente;
   - RW non concede format/partizionamento.
-- **Uso in sessione**: automount prima/durante RDP anche con GNOME nascosto; espulsione sicura e notifica minima dal menu agent/percorso kiosk.
+- **Uso in sessione**: automount prima/durante RDP anche con GNOME nascosto; espulsione sicura e notifica minima dal menu agent/percorso kiosk. In Vietato GNOME non mostra alcuna notifica e la chiavetta sembra guasta (E4, G-39): il messaggio spetta all'agent.
 - **Errori**:
   - mount fallito, FS non supportato/dirty/BitLocker: causa segnalata, mai format o riparazione automatica;
   - FAT32/exFAT/NTFS prioritari, altri best effort;
@@ -1254,15 +1283,25 @@ Quattro modalità mutuamente esclusive, spiegate nella UI:
 ### Evidenza laboratorio 13.0
 
 - **Copertura 13.0**:
-  - voce 6 (dati non salvabili, temporanea/retention, reboot, preferenze): **NOT RUN**;
-  - voce 7 (USB e redirezione RDP): **NOT RUN**. L'hotplug fisico non è certificabile su VM.
+  - voce 6 (dati non salvabili, temporanea/retention, reboot, preferenze): **fatto** (E3);
+  - voce 7 (USB e redirezione RDP): **parziale** (E4). Redirezione RDP NOT RUN; l'hotplug fisico non è certificabile su VM.
+- **E3 — persistenza e pulizia**:
+  - Temporanea (PASS): righe `D` in un file tmpfiles; `systemd-tmpfiles --remove --boot` gira prima di `sysinit.target`, quindi prima di GDM. Svuota anche nomi con spazi, newline o trattini iniziali, file nascosti e sottocartelle; non segue i link e non attraversa i bind mount. Lo stato gestito nella home non cambia.
+  - Percorso gestito sostituito da un link (PARTIAL): saltato, ma con exit 0 (G-47).
+  - Perdita di corrente (PASS): dopo un reset hard le cartelle sono pulite e i file gestiti integri.
+  - Retention (PASS): riga `e <cartella> - - - mM:7d`, eseguita da `systemd-tmpfiles --clean` (timer giornaliero). Rimuove i file con mtime oltre 7 giorni anche se letti di recente.
+  - Salvataggi vietati (PASS con limite): `chattr +i` sulla cartella nega scrittura, rinomina e rimozione, ma il resto della home resta scrivibile.
+- **E4 — storage USB** (disco rimovibile emulato con `scsi_debug`, non USB reale):
+  - Lettura-scrittura di default (PASS): automount GNOME `rw,nosuid,nodev`, nessuna finestra con `autorun-never=true`; format consentito senza password (G-38).
+  - Sola lettura (PASS): regola udev `UDISKS_MOUNT_OPTIONS_DEFAULTS="ro,nosuid,nodev,noexec"` e `_ALLOW` senza `rw`/`exec`, più la regola polkit.
+  - Vietato (PASS): nessun mount automatico; `udisksctl`, `gio mount`, lettura raw e format negati; `eject-media` e `power-off-drive` restano consentiti; nessuna notifica (G-39).
 - **Stato gestito nella home operativa** (B1, C1, C3, D1.3):
   - profilo Remmina e password cifrata (`~/.local/share/remmina/`), chiave in `~/.config/remmina/remmina.pref`;
   - trust FreeRDP (`~/.config/freerdp/server/`);
   - unità systemd utente del lanciatore RDP;
   - permesso `shortcuts-inhibitor` (`~/.local/share/flatpak/db/gnome`);
   - marcatori `gnome-initial-setup` in `~/.config`.
-  - Conferma il divieto di cleanup in blocco di `~/.config`/`~/.local/share`. Le impostazioni GNOME, oggi nell'user-db, vanno spostate nel system-db con lock (G-04, G-29, §05).
+  - Conferma il divieto di cleanup in blocco di `~/.config`/`~/.local/share`. Le impostazioni GNOME gestite stanno ora nel system-db con lock (E1, §05).
 - **G-06** (B1): con autologin il keyring di login non si sblocca e il Secret Service non è disponibile.
 - **G-18** (C3.a, PARTIAL): Remmina cifra la password con una chiave nella stessa home; protezione affidata ai soli permessi dei file. Da decidere se è "locale e protetta".
 - **C3.b** (PASS): invalidazione selettiva nativa, senza toccare il keyring, con `remmina --update-profile <profilo> --set-option password=` a Remmina fermo.
@@ -1393,7 +1432,7 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
 - **Primo candidato: GNOME Remote Desktop Desktop Sharing** (`grdctl`, systemd user).
   - Su 26.04 è documentato il backend RDP: non presumere VNC.
   - Condivide la sessione attiva; Remote Login crea un'altra sessione e non è shadowing.
-  - Interruzione documentata al lock screen: l'unattended non implica accesso a GDM, pre-login o schermo bloccato.
+  - Interruzione documentata al lock screen: l'unattended non implica accesso a GDM, pre-login o schermo bloccato. In laboratorio la sessione è rifiutata anche con lo schermo solo spento (shield attivo, G-33).
 - **Viewer: Apache Guacamole integrato** (guacd, tunnel server, client JS in ThinMe; il solo JS non collega guacd).
   - Nessun login o UI Guacamole esterni.
   - Con VNC: noVNC + websockify/bridge integrato.
@@ -1489,7 +1528,7 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
   - 400+ connessioni come scenario dimensionale, non capacità garantita;
   - timeout/keepalive/backoff da misurare.
 - **Trust certificati**: trust persistente di autofirmato/CA privata da provare.
-- **Backend assistenza** (TM-03): GRD + Guacamole, alternativa VNC/noVNC. Da verificare Wayland, unattended, lock/pre-login, HTTP locale.
+- **Backend assistenza** (TM-03): GRD + Guacamole, alternativa VNC/noVNC. GRD sulla sessione console provato (E6); da verificare schermo spento (G-33), pre-login, viewer web con guacd, HTTP locale.
 - **Da qualificare**: GTK/AppIndicator, Paho, proxy interno, log su PostgreSQL, durate e retention.
 - **Firewall locale** gestito dall'agent: da definire (G-10).
 
@@ -1523,8 +1562,16 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
   - Remote login di sistema disattivato; scelta della modalità in TM-03.
 - **G-10** (A0): `ufw` inattivo; con condivisione attiva la porta RDP di GRD è aperta sulla LAN.
 - **Pacchetti APT 26.04**: `tigervnc-scraping-server` 1.15.0 (coerente con assenza di `w0vncserver`), `mosquitto-clients` 2.0.22, `golang-go` 1.26.
+- **E6 — GNOME Remote Desktop 50.2 sulla sessione console** (voce 9, **PARTIAL**):
+  - configurazione nella sessione dell'operativo: certificato TLS autofirmato, `grdctl rdp set-tls-cert`/`set-tls-key`/`enable`, servizio utente `gnome-remote-desktop`; la porta si apre solo con le credenziali impostate;
+  - credenziali (G-35): `grdctl rdp set-credentials` legge solo da un terminale. Con stdin da pipe va in segfault e il crash report apre un dialogo Apport nel kiosk; in argv la password sarebbe visibile. Funziona attraverso uno pseudo-terminale (`script -q -e -c "grdctl rdp set-credentials" /dev/null`) con una password generata in memoria;
+  - schermo sveglio, Remmina al prompt: il client vede la console (PASS); view-only di default ignora l'input (PASS); `disable-view-only` abilita tastiera e mouse (PASS);
+  - con RDP fullscreen connesso: stessa vista, e l'input GRD arriva alla sessione Windows attraverso il grab di Remmina (PASS);
+  - schermo spento per inattività: NLA riesce ma GRD chiude con «Session creation inhibited», perché gnome-shell inibisce l'accesso remoto quando lo shield è attivo, anche senza blocco (FAIL, G-33). L'agent deve svegliare la sessione prima dell'assistenza o evitare lo shield sull'operativo;
+  - nessuna richiesta di consenso e nessun indicatore visibile all'operativo: la barra di GNOME è coperta dal fullscreen (G-48). Avviso e consenso, se richiesti, spettano all'agent;
+  - dopo il reboot GRD riparte da solo circa 8 s dopo l'autologin, con le credenziali conservate nel keyring;
+  - NOT RUN: pre-login/GDM (G-08), viewer web (guacd).
 - **Non eseguite**:
-  - voce 9 (assistenza stessa sessione/unattended, viewer web): **NOT RUN**;
   - prove MQTT (Fase C): non eseguite;
   - WoL: non provato, la VM non lo certifica.
 - **C4** (PASS) / **G-27** — log RDP:
@@ -1579,6 +1626,7 @@ Stato: poche decisioni acquisite. Policy, default, finestra, pilota e recovery s
   - controllare `apt-daily`/`apt-daily-upgrade`, attività concorrenti, periodici GNOME/PackageKit;
   - nessuna modifica incontrollata dei default; mai terminare dpkg/apt;
   - `apt-mark hold` su pacchetti qualificati con dipendenze esplicite; non congelare il repository.
+  - Laboratorio (E5): Manuale/Sospesa = drop-in con `APT::Periodic::Unattended-Upgrade "0"` e `Update-Package-Lists "1"` (rilevamento attivo); hold verificato con `unattended-upgrade --dry-run`.
 - **Snap**: `refresh.timer`, `refresh --hold`/`--unhold` secondo versione e scope supportati.
   - Auto-refresh ≠ refresh esplicito.
   - Nessuna sospensione universale promessa senza test; nessuno store alternativo.
@@ -1601,6 +1649,7 @@ Stato: poche decisioni acquisite. Policy, default, finestra, pilota e recovery s
   - Con utente attivo: attesa della finestra/assenza sessione, oppure avviso e azione esplicita; nessun workflow complesso.
 - **Riavvio**:
   - automatico disattivato di default; stato da `/run/reboot-required` (e pacchetti correlati), pulsante Riavvia;
+  - il file non basta (A1, E5, G-36): servono anche i processi critici (gdm, gnome-shell, client RDP, agent) che usano librerie cancellate;
   - opzione reboot automatico in finestra da confermare, con avviso e differimento a sessione attiva;
   - reboot host ≠ riavvio RDP/Chrome; conferma via nuovo boot ID;
   - job scaduti mai riprodotti dopo l'offline (07).
@@ -1657,8 +1706,10 @@ Stato: poche decisioni acquisite. Policy, default, finestra, pilota e recovery s
   - retention log/audit;
   - recovery/re-enrollment.
 - **Dal laboratorio**:
-  - criterio di reboot oltre `reboot-required` (A1);
-  - governo di `unattended-upgrades` e hold Remmina/FreeRDP (G-09);
+  - criterio di reboot oltre `reboot-required` (A1, G-36);
+  - finestre che cadono nel cambio dell'ora legale (G-37);
+  - aggiornamenti Chrome fuori da `unattended-upgrades` (G-46);
+  - hold Remmina/FreeRDP non provato in modo specifico (stesso meccanismo di E5);
   - firewall locale (G-10).
 - **Gate**: TM-04, TM-15, TM-17.
 
@@ -1689,14 +1740,21 @@ Stato: poche decisioni acquisite. Policy, default, finestra, pilota e recovery s
   - il `full-upgrade` è servito solo ad allineare la baseline e non sostituisce il preflight di 08.1.
 - **G-09** (A0): `unattended-upgrades` attivo di default (`Update-Package-Lists 1`, `Unattended-Upgrade 1`), 135 aggiornamenti dopo l'installazione: la policy dell'agent deve governarlo.
 - **D1.c** (PASS): il reboot dell'host disconnette la sessione RDS senza logoff; ripresa al login successivo (riferito dall'utente).
-- **Recovery** (B1, PARTIAL):
+- **Recovery** (B1, E7, PASS):
   - admin selezionabile in GDM con autologin attivo (B1.d PASS);
-  - login admin con password e `sudo` in sessione grafica **NOT RUN** (B1.e);
-  - con uscita vietata la manutenzione passa da GDM, non dalla console testuale (G-29);
-  - percorso admin offline da provare.
-- **Voce 10** (update/hold, logging, offline): **PARTIAL** (A1, C4).
-  - **NOT RUN**: policy `unattended-upgrades`, hold Remmina/FreeRDP, avvio senza rete.
-  - Non provati (nessun server/agent ThinMe nel laboratorio): Snap, finestra, aggiornamento agent, backup/restore server.
+  - login admin da GDM con la rete scollegata, `sudo` e cambio password (E7 PASS);
+  - con uscita vietata la manutenzione passa da GDM, non dalla console testuale (G-29); per raggiungerlo è stato usato il login a tempo (§01).
+- **E5 — aggiornamenti APT/Snap (PASS, con limiti)**:
+  - baseline: `unattended-upgrades` usa le origini della release e `-security` (più ESM); `-updates` e Chrome esclusi; timer `apt-daily-upgrade` alle 6:00 con `Persistent=true`;
+  - hold: `apt-mark hold gdm3` ferma anche `libgdm1` e `gir1.2-gdm-1.0` (dipendenze esatte), il resto passa (PASS);
+  - aggiornamento di sicurezza reale con il kiosk attivo: gdm3 fa solo reload, sessione e Remmina restano attivi; `/run/reboot-required` non viene creato, ma gdm e gnome-shell continuano a usare librerie cancellate (G-36);
+  - Manuale (PASS): `Unattended-Upgrade "0"`, `unattended-upgrade` non parte, il rilevamento resta;
+  - finestra (PASS): drop-in del timer con `OnCalendar=` vuoto, `OnCalendar=Mon..Fri 02:00`, `RandomizedDelaySec`, `Persistent=false` (nessun recupero all'accensione). Un orario nell'ora che salta per l'ora legale non viene eseguito (G-37): validare con `systemd-analyze calendar`;
+  - Snap (PASS): `snap refresh --hold`, `--hold=<durata> <snap>`, `--unhold`, `refresh.timer`;
+  - dialoghi di update-notifier e Apport nel kiosk evitati per il solo operativo (G-34, §05).
+- **Voce 10** (update/hold, logging, offline): **fatto salvo voci** (A1, C4, E5, E7).
+  - **NOT RUN**: hold Remmina/FreeRDP in modo specifico; avvio senza rete del kiosk (provato solo l'accesso admin offline).
+  - Non provati (nessun server/agent ThinMe nel laboratorio): aggiornamento agent, backup/restore server.
 
 ---
 
@@ -2144,26 +2202,37 @@ Il piano porta dalle sezioni 01–12 all'implementazione tramite agent. Principi
   - 1 NOT RUN: B1.e.
 - **VM**: lasciata nella configurazione D1 "uscita vietata".
 
+**Prove residue — stato al 04/12/2026** (DEV-27, sezioni E1–E8 del report):
+
+- **Versioni**: gdm3 50.3 dopo gli aggiornamenti di sicurezza; GNOME Remote Desktop 50.2, UDisks2 2.10.91, polkitd 127, systemd 259, Chrome 158 stable.
+- **Matrice (33 prove)**:
+  - 27 PASS, alcune con limite;
+  - 1 PARTIAL: E3.b, G-47;
+  - 1 FAIL: E1.c (`disable-command-line`), sostituito da E1.d;
+  - 1 PASS/FAIL: E6.a, FAIL con lo shield attivo (G-33);
+  - 3 NOT RUN: hotplug USB fisico, GRD pre-login e viewer web, disconnessione vera da Windows.
+- **VM**: lasciata con la baseline provata: uscita vietata, system-db con lock, terminale negato all'operativo, Chrome gestito, USB vietato, aggiornamenti di sicurezza in finestra. Strumenti di laboratorio rimossi (G-11).
+
 Copertura, nell'ordine di priorità della sequenza prove:
 
 | Voce | Stato | Da completare |
 |---|---|---|
 | Installazione e inventario | Fatto (A0, A1) | — |
-| Account, autologin, recovery admin | Parziale (B1) | Login admin da GDM con password e sudo (B1.e); cambio password al primo login (01); manutenzione admin anche offline; rientro dopo logout (G-03) |
+| Account, autologin, recovery admin | Fatto (B1, E7) | Rientro dell'operativo dopo logout senza password (G-03); scelta del percorso admin con uscita vietata (§01) |
 | Autostart RDP fullscreen dopo reboot | Fatto (C1, C2, C3.f) | — |
-| Credenziali e uscita/ritorno | Parziale (C3, C5, D1) | Chiavi mutter nel system-db con lock (G-29); disconnessione da Windows con uscita vietata; riconnessione dopo caduta rete; credenziali salvate errate (G-23) |
-| Blocchi GNOME/Chrome (utente operativo) | Non iniziato | dconf di sistema con lock e `DCONF_PROFILE` (G-04); policy Chrome; polkit/NM/CUPS |
-| Dati, temporanei/retention, preferenze | Non iniziato | 06 |
-| USB e redirezione RDP | Non iniziato | Redirezione in sessione; hotplug fisico NOT RUN in VM |
+| Credenziali e uscita/ritorno | Fatto salvo voci (C3, C5, D1, E1, E8) | Disconnessione vera da Windows (G-41); riconnessione dopo caduta rete; credenziali salvate errate (G-23) e cambio password (G-42) solo con account RDS di laboratorio |
+| Blocchi GNOME/Chrome (utente operativo) | Fatto (E1, E2) | polkit NetworkManager/CUPS |
+| Dati, temporanei/retention, preferenze | Fatto (E3) | Limite di "Salvataggi vietati" (home scrivibile) |
+| USB e redirezione RDP | Parziale (E4) | Redirezione in sessione; hotplug fisico NOT RUN in VM |
 | Meeting locali e monitor | Non iniziato | Hardware dedicato |
-| Assistenza stessa sessione/unattended | Non iniziato | TM-03 con GNOME Remote Desktop durante RDP fullscreen (G-08) |
-| Update/hold, logging, offline | Parziale (A1, C4) | Policy `unattended-upgrades` e hold Remmina/FreeRDP (G-09); avvio senza rete |
+| Assistenza stessa sessione/unattended | Parziale (E6) | Schermo spento (G-33), pre-login, viewer web (guacd) |
+| Update/hold, logging, offline | Fatto salvo voci (A1, C4, E5, E7) | Hold Remmina/FreeRDP specifico; avvio senza rete del kiosk |
 | Password Windows | NOT RUN | Solo con account RDS di laboratorio (G-14) |
 
 Residui di fine laboratorio:
 
-- **Pulizia degli strumenti (G-11)**: sudoers NOPASSWD, chiave SSH dell'agent; account vCenter personale da sostituire con un ruolo limitato alla sola VM.
-- **Snapshot pre-aggiornamento**: da consolidare o rimuovere entro 72 ore, oppure sostituire con un template.
+- **Pulizia degli strumenti (G-11)**: sudoers NOPASSWD e chiave SSH dell'agent rimossi il 04/12/2026; l'account vCenter personale resta da sostituire con un ruolo limitato alla sola VM.
+- **Snapshot**: temporanei, da consolidare o rimuovere entro 72 ore dalla creazione, oppure sostituire con un template.
 
 ### 13.1 — Regole di avvio
 
@@ -2243,7 +2312,8 @@ Valgono le regole di `AGENTS.md` (scope, workflow Git, divieti, verifica). In pi
   - PASS: autostart fullscreen senza dialogo certificato con fiducia precaricata (C1.a, C2); nessun loop al reboot con `disable_tray_icon=true` (C3.f, G-22); `disablepasswordstoring` (C5); log via journald (C4); flag uscita (D1; G-28, G-29).
   - PARTIAL: C1, C3.a (G-18), C3.c, C3.e. FAIL accettato: C3.d (G-25).
   - Una raffica di connessioni ha fatto rifiutare l'IP della VM dal server RDS per circa 27–44 minuti (G-26): limitare i riavvii.
-  - Restano: versione RDS 2022/2025, multimonitor, audio, clipboard, USB, caduta di rete, password Windows (G-14, G-23).
+  - E8: uscita vietata con sessione RDS reale PASS; Alt+F4 e "Disconnetti" del menu utente fanno logoff (G-41); Ctrl+Alt+Canc apre "Cambia password" (G-42).
+  - Restano: versione RDS 2022/2025, multimonitor, audio, clipboard, redirezione USB, caduta di rete, password Windows (G-14, G-23).
 
 #### TM-03 — PoC assistenza remota sulla stessa sessione GNOME
 
@@ -2254,7 +2324,7 @@ Valgono le regole di `AGENTS.md` (scope, workflow Git, divieti, verifica). In pi
   - **Indicatore**: nativo o notifica se disponibile; bordo rosso non obbligatorio; nessuna estensione proprietaria solo per l'overlay.
   - **Viewer**: nel frontend, senza programmi o login esterni, su HTTP IP:porta e HTTPS opzionale. Sessione autorizzata con fine e revoca, credenziali del backend protette, porte non pubbliche, raggiungibilità LAN/VPN. Nessun tunnel o relay se non necessario; RDP sempre diretto.
 - **Accettazione**: prova visibile sulla sessione console effettiva, con report; **un** backend scelto; configurazione minima riproducibile; limiti di lock, pre-login e HTTP documentati. Se il risultato non è ottenibile, decisione prima dello sviluppo.
-- **Evidenza laboratorio 13.0**: non iniziata; la condivisione desktop GNOME funziona solo con l'utente loggato graficamente (G-08).
+- **Evidenza laboratorio 13.0** (E6, PARTIAL): GRD sulla sessione console con RDP fullscreen, view-only e input PASS; FAIL con lo shield attivo (G-33); credenziali solo da terminale (G-35); nessun consenso né indicatore (G-48). Pre-login (G-08) e viewer web NOT RUN.
 
 #### TM-04 — PoC adozione, GNOME, Chrome, persistenza e periferiche
 
@@ -2264,7 +2334,7 @@ Valgono le regole di `AGENTS.md` (scope, workflow Git, divieti, verifica). In pi
   - **Desktop e browser**: dconf con profilo e lock per utente, GNOME standard; polkit/NM/CUPS nativi; monitor/PipeWire; policy gestite di Chrome, PWA Teams/Meet, Zoom se serve; download, sessioni browser, autorizzazioni effettive, preferenze persistenti. Test kiosk e recovery admin; GNOME non va trattato come sandbox.
   - **Dati e periferiche**: cleanup via tmpfiles o helper limitato ai path autorizzati; reboot/power loss, retention su mtime, symlink/mount; keyring, agent e preferenze intatti; browser effimero. USB blocked/RO/RW via UDisks con HID, webcam e audio funzionanti; hotplug con TM-02. APT/Snap e WoL diretto dove possibile. Capacità definite sulla LTS scelta, nessuna distribuzione custom.
 - **Accettazione**: matrice dei controlli (supportato/non supportato/limite/restart necessario) provata su VM e hardware; modalità definitive e problemi aperti definiti. Nessun editor per policy inesistenti.
-- **Evidenza laboratorio 13.0**: B1 PARTIAL (account operativo senza sudo, admin separato, autologin GDM, nessun loop dopo logout: PASS; login admin con sudo NOT RUN). Servono i marcatori `gnome-initial-setup` per ogni account gestito (G-01); impostazioni GNOME da spostare nel system-db con lock (G-04, G-29). Lockdown, dati e USB non iniziati.
+- **Evidenza laboratorio 13.0**: B1 ed E7 PASS (account, autologin, admin offline con sudo, cambio password obbligatorio). Servono i marcatori `gnome-initial-setup` per ogni account gestito, anche per l'admin (G-01). E1 system-db con lock e terminale negato PASS; E2 Chrome PASS; E3 dati PASS salvo G-47; E4 USB su disco emulato PASS (G-38, G-39); E5 APT/Snap PASS con limiti. NOT RUN: polkit NetworkManager/CUPS, monitor, periferiche e hotplug reali.
 
 #### TM-05 — PoC protocollo e vertical slice
 
