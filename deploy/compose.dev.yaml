@@ -1,0 +1,65 @@
+name: thinme-dev
+
+x-node:
+  &node # Full image, not -slim: the Nest CLI watch needs `ps` to stop the previous server process.
+  image: node:26.14.0-trixie
+  working_dir: /app
+  volumes:
+    - ..:/app
+    - npm-cache:/root/.npm
+
+services:
+  postgres:
+    image: postgres:18.7-trixie
+    environment:
+      POSTGRES_USER: thinme
+      POSTGRES_PASSWORD: thinme-dev
+      POSTGRES_DB: thinme
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'thinme', '-d', 'thinme']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mosquitto:
+    image: eclipse-mosquitto:2.1.4-alpine
+    volumes:
+      - ./mosquitto/mosquitto.dev.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+
+  deps:
+    <<: *node
+    command: sh -c 'npm install && npm run prisma:generate -w server'
+
+  server:
+    <<: *node
+    command: npm run start:dev -w server
+    environment:
+      PORT: '3000'
+      DATABASE_URL: postgresql://thinme:thinme-dev@postgres:5432/thinme
+      MQTT_URL: mqtt://mosquitto:1883
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+
+  web:
+    <<: *node
+    command: npm run dev -w web
+    environment:
+      API_PROXY_TARGET: http://server:3000
+    ports:
+      - '5173:5173'
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+
+volumes:
+  npm-cache:
+  postgres-data:
+  mosquitto-data:

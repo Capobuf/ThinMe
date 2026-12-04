@@ -58,3 +58,10 @@ Queste regole valgono per tutto il repository: server, web, agent Go, protocollo
 - Prima di consegnare: rivedere diff e scope con Ponytail review; eseguire le verifiche proporzionate; aggiornare la documentazione/contratti quando cambiano; controllare assenza segreti e artefatti superflui. Un bug fix richiede una verifica di regressione adeguata; una semplice modifica testuale non richiede una suite inventata.
 - Non dichiarare PASS o completato senza evidenze. Registrare PASS/FAIL/PARTIAL/NOT RUN e motivi per le prove pertinenti, distinguere test documentale, simulato e reale. Non modificare test per far passare un comportamento scorretto. Requisito bloccante non verificato = limite esplicito, non successo.
 - Consegna breve: cosa cambia, test/comandi eseguiti ed esiti, PR/commit, cosa non è stato fatto o verificato, eventuale rischio residuo. Niente giustificazioni per codice difettoso. Aggiornare issue/PR con le informazioni utili, senza produrre report separati o documentazione ridondante per ogni piccola correzione.
+
+## 8. Comandi e documentazione
+
+- Specifica consolidata: `docs/SPEC.md` (riferimento generale Jira DEV-24); regole UI: `docs/UI.md`. Aggiornarle nella stessa PR quando una decisione cambia.
+- Ambiente dev: `docker compose -f deploy/compose.dev.yaml up -d` (console su `http://<IP-host>:5173`, API sotto `/api`). Node/npm/Go si eseguono nei container, non sull'host.
+- Verifiche prima della consegna: comandi della sezione "Verifiche" di `README.md` (format, lint, typecheck, test con PostgreSQL/Mosquitto reali, build; agent Go: gofmt, vet, test, build). La CI esegue gli stessi comandi.
+- Dipendenze npm con versione esatta (`.npmrc` `save-exact`) e `package-lock.json` unico alla radice; script di installazione di pacchetti solo se approvati in `allowScripts` dopo verifica.

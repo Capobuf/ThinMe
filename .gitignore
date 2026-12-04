@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.tsbuildinfo
+server/src/generated/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.idea/
+.vscode/
+/agent/thinme-agent

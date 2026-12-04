@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+jobs:
+  server-web:
+    runs-on: ubuntu-24.04
+    env:
+      COMPOSE: docker compose -f deploy/compose.dev.yaml
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start PostgreSQL and Mosquitto
+        run: $COMPOSE up -d --wait postgres mosquitto
+      - name: Install, lint, typecheck, test, build
+        run: >
+          $COMPOSE run --rm --no-deps server sh -c '
+          npm ci &&
+          npm run prisma:generate -w server &&
+          npm run prisma:deploy -w server &&
+          npm run format:check &&
+          npm run lint &&
+          npm run typecheck &&
+          npm test &&
+          npm run build'
+
+  agent:
+    runs-on: ubuntu-24.04
+    container: golang:1.27.4-trixie
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7
+      # The job container runs as a different user than the checkout owner; Go needs git for VCS stamping.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build ./...
