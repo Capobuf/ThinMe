@@ -1,0 +1,367 @@
+# ThinMe — UI/UX
+
+Regole UI/UX della console web: dettaglio della sezione 11 della specifica (UI/UX, navigazione, schermate) e di 09.3 (frontend), con rimandi a 02, 03, 06, 07, 08, 10, 12 e alla roadmap 13. `AGENTS.md` §6 resta vincolante ed è richiamato, non sostituito. Fonte unica delle regole UI: un pattern comune si cambia qui una volta, senza copie discordanti.
+
+Legenda: **Decisione** = approvata (stack 09, `AGENTS.md`). **Vincolante (11.2)** = regole che 11.2 dichiara vincolanti per gli agent. **Proposta** = baseline da confermare (della sezione 11 è approvato solo lo stack shadcn/ui; alberatura, layout, token, schermate e interazioni sono proposta; nessun mockup né collaudo eseguito). **Aperto** = §8.
+
+Ruoli (Proposta, 10): **A** Amministratore, **T** Tecnico, **L** Sola lettura. La UI adatta menu e azioni al ruolo; l'autorizzazione è sempre verificata dal server, mai solo dalla visibilità dei menu.
+
+## 1 — Principi e vincoli
+
+### 1.1 Stack (Decisione)
+
+- React + TypeScript strict + Vite; shadcn/ui + Tailwind + Lucide, **unico design system**; React Router (un solo router), TanStack Query per i dati server, TanStack Table per le tabelle complesse, React Hook Form dove utile.
+- Vietati: secondo design system o libreria UI concorrente o proprietaria, Redux o altro store globale non necessario, Next.js/SSR, librerie enterprise a pagamento senza richiesta, componenti ipergenerici, editor di layout, dashboard configurabili, temi multipli.
+- Una sola variante di primitive (quella scelta al bootstrap shadcn). Versioni puntuali fissate in TM-01 dopo verifica di compatibilità, con lockfile.
+- **Fissato in TM-01** (`web/package.json`, `web/components.json`): Tailwind 4 CSS-first (`@theme`), shadcn/ui con primitive **Radix** e preset **Nova** (`style: radix-nova`, `baseColor: neutral`, icone Lucide), font Geist Variable da `@fontsource-variable/geist` incluso nel bundle. Componenti aggiunti con `npx shadcn add <componente>` e poi `npm run format`.
+- Il browser non si collega a MQTT: REST per azioni e query, SSE per il live (09.2, 12.4).
+
+### 1.2 Riferimenti visivi (Proposta, 11.1)
+
+- Ispirazione, non import: shadcn/ui Blocks (dashboard-01 come struttura, sidebar collapsible, login, Data Table) e blocchi gratuiti Shadcn Studio (Application Shell, Dashboard Shell, form layout, empty state, datatable). Esclusi grafici e contenuti demo, team switcher, funzioni SaaS, menu non pertinenti, blocchi Pro, template commerciali e dipendenze a pagamento senza approvazione; licenza sempre verificata.
+- [shadcn/ui Blocks](https://ui.shadcn.com/blocks) · [Sidebar](https://ui.shadcn.com/blocks?category=sidebar) · [Data Table](https://ui.shadcn.com/docs/components/data-table) · [Shadcn Studio Blocks](https://shadcnstudio.com/blocks).
+
+### 1.3 Principi (Decisione, `AGENTS.md` §6)
+
+- Console di amministrazione IT compatta, densa ma leggibile, coerente; non un gestionale generico, una dashboard marketing o schermate disegnate indipendentemente. Interfaccia in italiano.
+- Le funzionalità 01–10 prevalgono sugli esempi grafici: nessuna funzione implicita da mockup, nessuna UI alternativa inventata, nessuna opzione non implementata mostrata come funzionante.
+- La prima slice UI (TM-06, **Aperto** §8) fissa e documenta qui AppShell, sidebar, PageHeader, token, tipografia, spaziature, form, tabelle, dialog, stati, feedback e responsive. Le schermate successive riusano questi pattern, previo confronto con le pagine esistenti e la specifica; un pattern comune cambiato va verificato su tutte le schermate interessate.
+- Componenti condivisi solo con riuso effettivo, non ipotetico.
+- Installazione LAN: nessuna dipendenza runtime da CDN; font e asset nel bundle.
+- Vite HMR senza rebuild manuali; fixture demo solo in dev/test e riconoscibili; nessun mockup separato né Figma obbligatorio.
+
+### 1.4 Viewport e responsive
+
+- Desktop-first. Verifica obbligatoria a 1280×720 e 1440×900 (`AGENTS.md` §6, TM-06); **Proposta** (11.1): anche 1920×1080.
+- **Proposta** (11.1), schermi stretti: sidebar e pannello gruppi in `Sheet` o collapsible; tabelle con scroll interno e priorità delle colonne, mai scroll orizzontale globale; nessun layout fisso che tagli i dialog; viewer ed editing completi non richiesti su smartphone.
+
+## 2 — Design tokens
+
+**Decisione** (`AGENTS.md` §6): palette neutra con un solo accento, bordi sottili, contrasto adeguato, gerarchia chiara; niente gradienti, ombre pesanti, glassmorphism, animazioni decorative, titoli giganteschi. **Proposta** (11.1): valori come target visivi, non pixel da imporre ovunque. Dove la fonte non fissa un valore: *da fissare in TM-06*, baseline proposta il default shadcn con base color `neutral`.
+
+### 2.1 Colori
+
+| Token | Uso | Valore |
+|---|---|---|
+| `background`, `foreground` | superfici chiare, testo | default shadcn `neutral` |
+| `muted`, `muted-foreground` | superfici secondarie, metadata | default shadcn `neutral` |
+| `border`, `input` | bordi sottili, campi | default shadcn `neutral` |
+| `ring` | focus visibile | default shadcn `neutral` |
+| `primary`, `primary-foreground` | accento unico (proposta blu/indaco): azione primaria, selezione | da fissare in TM-06 |
+| `destructive` | errore, azioni distruttive | default shadcn |
+| `success`, `warning` | stati semantici (**Proposta**: token aggiunti, assenti nel default shadcn) | da fissare in TM-06 |
+
+- Palette semantica successo/avviso/errore/neutro; il colore non è mai l'unico veicolo, c'è sempre un'etichetta testuale.
+- **Proposta**: l'accento ThinMe è `primary`; il token shadcn `accent` resta superficie neutra di hover. `card`, `popover`, `secondary`, `accent`, `sidebar-*` sulla stessa palette neutra.
+
+### 2.2 Tipografia (Proposta, 11.1)
+
+| Ruolo | Dimensione | Tailwind (scala default) |
+|---|---|---|
+| Testo e controlli | 14 px | `text-sm` |
+| Metadata | 12–13 px | `text-xs` (12 px); 13 px solo se fissato in TM-06 |
+| Titolo di sezione | 16 px | `text-base` |
+| Titolo di pagina | 24 px | `text-2xl` |
+
+TM-01: Geist Variable incluso nel bundle (`--font-sans`, preset Nova), mai da CDN; conferma o sostituzione in TM-06. Monospace solo per log e codici.
+
+### 2.3 Spaziature, dimensioni, raggi (Proposta, 11.1)
+
+- Spaziature 4/8/12/16/24 px (step Tailwind `1/2/3/4/6`); padding contenuto 20–24 px (`p-5`/`p-6`); header contenuto ~48–56 px (`h-12`–`h-14`); righe tabella 40–44 px (`h-10`–`h-11`).
+- Sidebar ~240 px aperta, richiudibile a icone (default shadcn `Sidebar` 16rem = 256 px: mantenerlo o impostare `--sidebar-width` è da fissare in TM-06). Pannello albero dispositivi ~240–280 px, indipendente dalla sidebar.
+- Un solo `--radius` coerente con le varianti del template (default shadcn, da fissare in TM-06). Bordi sottili (`border`), nessuna ombra pesante.
+
+### 2.4 Tema
+
+Light come base. Dark mode non requisito MVP: ammessa solo con gli stessi token ridefiniti in `.dark`, senza duplicare stili o test (11.1; 09.3 esclude temi multipli).
+
+### 2.5 CSS variables (Proposta)
+
+Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 da `shadcn init` (Radix, Nova, `neutral`) e da adattare in TM-06: variabili in `:root`, esposte a Tailwind con `@theme inline`. I componenti usano solo utility semantiche (`bg-background`, `text-muted-foreground`, `border-border`, `bg-primary`, `text-destructive`), mai esadecimali o colori della palette Tailwind (es. `blue-600`).
+
+```css
+@import "tailwindcss";
+
+:root {
+  /* baseline: default shadcn `neutral`; accento, success/warning, radius da fissare in TM-06 */
+  --background: …; --foreground: …;
+  --muted: …; --muted-foreground: …;
+  --border: …; --input: …; --ring: …;
+  --primary: …; --primary-foreground: …;   /* accento unico */
+  --destructive: …;
+  --success: …; --warning: …;              /* aggiunte proposte */
+  --radius: …;
+  /* + card, popover, secondary, accent, sidebar-* generati da shadcn */
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-primary: var(--primary);
+  --color-success: var(--success);
+  /* … una voce --color-<token> per ogni token di :root */
+}
+```
+
+## 3 — Layout applicativo
+
+### 3.1 AppShell (Proposta, 11.1, 11.3)
+
+- Un solo AppShell: sidebar globale richiudibile a icone; header del contenuto con percorso corrente (breadcrumb) e azioni di contesto; main fluido. Menu utente in fondo alla sidebar: Profilo personale, Logout.
+- Esclusi: ricerca globale, command palette e notifiche complesse (MVP, salvo necessità); switcher azienda (una sola azienda) e team switcher. Il nome azienda compare solo nella radice dell'albero e in Impostazioni.
+- Landing proposta Panoramica; Dispositivi sempre a un click.
+- Deep link e back del browser funzionanti; filtri, gruppo e pagina preferibilmente nei query params; nessuna navigazione che perda i filtri o cambi scope senza avviso.
+
+### 3.2 Voci della sidebar (Proposta, 11.3)
+
+| Voce | Spec | Introdotta da (roadmap 13) |
+|---|---|---|
+| Panoramica | 11.4 | TM-16 |
+| Dispositivi (albero + lista, tab In attesa di adozione, dettaglio) | 11.5–11.6 | TM-05 lista; TM-07 albero/gruppi; TM-09 adozione reale; TM-16 dettaglio completo |
+| Profili | 11.7–11.8 | TM-07; sezioni da TM-10/11/12/14/15 |
+| Applicazioni | 11.9 | TM-11 |
+| Aggiornamenti | 11.10 | TM-15, TM-16 |
+| Attività | 11.11 | TM-08 |
+| Log | 11.12 | TM-13 (log live minimo già in TM-05) |
+| Impostazioni › Generali | 11.13 | TM-06 (azienda/URL nel setup), TM-16 |
+| Impostazioni › Utenti | 11.13 | TM-06 |
+| Impostazioni › Stato del server | 11.13 | TM-16 |
+| Impostazioni › Audit | 11.13 | TM-16 |
+
+- TM-16 completa integrazioni e coerenza UX di tutte le schermate riusando i componenti già realizzati, senza riscriverle.
+- Fuori sidebar: Login e Setup, menu utente (TM-06); viewer di assistenza su pagina dedicata (TM-14).
+- Non sono voci di menu: gruppi (albero in Dispositivi); RDP, Chrome, GNOME, USB, persistenza, assistenza, policy aggiornamenti (sezioni dell'editor profilo); assistenza come seconda console (parte dal dispositivo); editor permessi.
+- Una voce compare solo se la schermata esiste e funziona (niente pagine fittizie, `AGENTS.md` §2, §6) e se il ruolo può usarla.
+
+### 3.3 PageHeader e azioni (Vincolante 11.2)
+
+- Ordine: breadcrumb (solo se utile, es. gruppo del dispositivo), titolo, azione primaria, contenuto. Titolo non ripetuto in header, card e sottotitoli.
+- Una sola azione primaria per contesto (es. Aggiungi, Crea, Salva, Adotta); secondarie esplicite; menu `…` (`DropdownMenu`) solo per azioni infrequenti, mai per le principali; azioni pericolose separate.
+- Icon-only solo se riconoscibile, con accessible name e tooltip. Link per navigare, button per agire. Nessun controllo finto o inattivo; se disabilitato, motivo visibile quando utile.
+
+## 4 — Componenti condivisi e pattern
+
+### 4.1 Componenti (Proposta 11.1; 09.3)
+
+- Primitive shadcn: `Sidebar`, `Breadcrumb`, `Button`, `Table`, `Checkbox`, `DropdownMenu`, `Dialog`, `AlertDialog`, `Sheet`, `Tabs`, `Select`, `Switch`, `Input`, `Tooltip`, `Skeleton`, `sonner`.
+- Componenti ThinMe, creati solo con riuso effettivo: `AppShell`, `PageHeader`, `DataTable`, `Status`, `EmptyState`, campo form con errore, `ConfirmDialog`, `FilterBar`, `ActivityResult`, componenti di stato.
+- Albero gruppi: componente semplice e accessibile con annidamento; drag-and-drop e virtualizzazione solo su esigenza effettiva.
+
+### 4.2 DataTable (Vincolante 11.2; 09.3)
+
+- Una `DataTable` condivisa su TanStack Table, mai una grid per pagina. Toolbar ricerca/filtri/azione primaria; colonne esplicite per schermata; ordinamento dove sensato (whitelist server, 12.4); paginazione proposta 25/50/100, cursor per i log.
+- Mostra numero di risultati e selezionati; filtri, gruppo e pagina conservati al ritorno dal dettaglio (query params).
+- Selezione solo per azioni massive autorizzate, sempre esplicita: mai record nascosti da paginazione o filtri, mai selezione globale implicita. Azione su un intero gruppo: ambito, numero destinatari, sottogruppi inclusi/esclusi, conferma; destinatari congelati alla conferma (12.1).
+- Niente drag/drop, virtualizzazione, export o column builder generico se non necessari.
+
+### 4.3 Form e validazione (Vincolante 11.2)
+
+- Label persistenti sopra o accanto; placeholder solo esempio; switch per booleani, select/radio per alternative; sezioni coerenti; campi condizionali solo se applicabili; niente configurazioni irrilevanti o input tecnici non supportati; aiuto solo per conseguenze, limiti o formato non ovvio.
+- Validazione di campo e form; valori preservati su errore, focus sul primo errore. Validazione backend obbligatoria: errori strutturati (`code`, `message`, `fieldErrors`, `correlationId`, 12.4) mostrati inline, non solo in toast.
+- Salva/Annulla sempre riconoscibili, avviso modifiche non salvate; niente autosave implicito per policy o operazioni irreversibili; submit disabilitato durante la richiesta (no doppio invio).
+- Segreti mascherati, modifica/reset esplicito, mai placeholder inviati come password; nessun segreto in liste, diff o SSE (12.1). Conflitto di revisione (409) → nuova anteprima (12.2).
+
+### 4.4 Dialog, Sheet o pagina (`AGENTS.md` §6)
+
+- **Pagina**: form complessi a sezioni (editor profilo, Impostazioni › Generali), dettaglio dispositivo, dettaglio job massivo, viewer di assistenza (mai modal piccolo).
+- **`Dialog`**: azioni brevi (spostamento, Debug live, web app del catalogo, utenti).
+- **`Sheet`**: Aggiungi dispositivo (`Dialog` o `Sheet`), dettaglio attività, sidebar/albero su schermi stretti.
+- **`AlertDialog`/`ConfirmDialog`**: conferme (§4.5).
+
+### 4.5 Conferme (Vincolante 11.2; `AGENTS.md` §5–6)
+
+- Azioni irreversibili o disruptive: ambito verificato, un solo passaggio di conferma proporzionato all'impatto, con ambito, numero destinatari, gruppo/sottogruppi, online/offline, impatto (restart, logout, reboot, rischi distruttivi).
+- Casi: adozione (una tantum), bulk disruptive, Aggiorna/Riavvia selezionati, reset di tutti gli override, salvataggio profilo con impatto rilevante.
+- Mai azioni stale verso offline; mai ripetere automaticamente operazioni distruttive o scadute; retry solo per operazioni safe/esplicite, come nuovo job identificato.
+
+### 4.6 Stati della vista (Vincolante 11.2)
+
+| Stato | Regola |
+|---|---|
+| Loading | skeleton coerente |
+| Empty | CTA pertinente (Nessun dispositivo → Aggiungi dispositivo) |
+| Nessun risultato | distinto da nessun dato |
+| Error | messaggio comprensibile, dettagli tecnici espandibili, Riprova |
+| Offline (dispositivo) | neutro, né errore né spento; dati marcati come ultimi noti |
+| Stale / riconnessione | indicazione esplicita |
+| Non disponibile | `—`, tooltip se serve; mai valori inventati |
+| Senza profilo | stato esplicito, nessun fallback (03) |
+
+### 4.7 Azioni asincrone (Vincolante 11.2; 12.4)
+
+- Richiesta asincrona → `202 Accepted` + `activityId`: la UI dice "richiesta inviata", con link all'attività, mai "completata"; il successo arriva solo con l'esito reale (SSE o query).
+- Distinguere: ACK di trasporto e applicazione; ricevuto e applicato; pacchetto WoL inviato e dispositivo acceso (12.1, 12.3).
+- Target offline visibili, non saltati; esiti per dispositivo in Attività. Progresso numerico solo se misurabile (es. 12/20). Toast (`sonner`) per esiti brevi, mai unico canale di errore.
+
+### 4.8 Live via SSE (Vincolante 11.2; 12.7)
+
+- Un flusso SSE autorizzato per sessione browser (più eventuale stream separato per i log); REST resta autorevole. Eventi leggeri e redatti (`device.changed`, `activity.changed`, `enrollment.changed`, `config.changed`, `support.changed`, `log.batch`; nomi indicativi) invalidano selettivamente le query TanStack Query.
+- Niente reload né polling generalizzato. Filtri, selezione, scroll e input preservati; righe non riordinate durante selezione o lettura.
+- Riconnessione: ricaricare lo snapshot pertinente, stato stale/riconnessione esplicito. Revoca di sessione o ruolo chiude stream e viewer, dove supportato (10).
+
+### 4.9 Accessibilità (Vincolante 11.2)
+
+Focus visibile, tastiera per tabelle e form, label/aria, contrasto adeguato; focus di Dialog e Sheet gestito dalle primitive; mai solo toast per errori né solo colore per lo stato; niente controlli finti.
+
+## 5 — Schermate (Proposta, 11.4–11.13)
+
+Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice proposta in 10.
+
+### 5.1 Login e setup (11.13, 10) — TM-06
+
+- **Login**: logo/nome ThinMe, username, password, submit, errori inline; niente social login, registrazione pubblica, promesse commerciali; in HTTP avviso breve (traffico e credenziali non cifrati), non blocco.
+- **Setup one-time**: azienda, indirizzo server, account admin; schermata unica se possibile, niente wizard marketing; procedura protetta (inizializzazione locale o token monouso, 10), nessuna password di default, non si riapre dopo restart.
+
+### 5.2 Panoramica (11.4) — TM-16 · A/T/L
+
+- Dashboard operativa, non analytics. In alto 3–4 contatori cliccabili verso la lista filtrata: Online; Offline/Sconosciuti distinguibili; Da adottare; Configurazioni con problemi/riavvio richiesto. Stati sovrapposti mai sommati in un totale.
+- Coda dei problemi che richiedono intervento, ultimi job falliti/in corso, richieste di assistenza, aggiornamenti/riavvii da gestire; righe con dispositivo, motivo, data/ora, link a filtro o dettaglio.
+- Niente grafici decorativi, storico CPU/RAM continuo, trend fittizi, percentuali di salute non definite. Dati live con indicazione di stale; vuota, aiuta l'adozione iniziale.
+
+### 5.3 Dispositivi: albero e lista (11.5, 03) — TM-05, TM-07, TM-08, TM-15
+
+- **Albero** (pannello sinistro): radice con nome azienda; espandi/comprimi; conteggi coerenti con lo scope; selezione evidenziata. Menu gruppo: Crea sottogruppo, Rinomina, Sposta, Configura profilo, Elimina quando consentito; radice non cancellabile. Niente drag-drop: spostamento via dialog con Tree/Select, validato (no cicli, no orfani, no cascata implicita; gruppi con discendenti o profili in uso eliminabili solo dopo destinazione esplicita, 03/12.1). Gruppi e profili indipendenti.
+- **Gruppo selezionato**: filtra la lista, default proposto con discendenti e controllo "Includi sottogruppi" quando pertinente; mostra breadcrumb, profilo effettivo e provenienza sintetici, "Configura gruppo" (A); senza profilo, stato chiaro. Cambiare gruppo non ripete l'adozione.
+- **Lista**: toolbar con ricerca nome/hostname/IP/MAC, filtri online/offline, profilo, conformità/adozione, azione primaria Aggiungi dispositivo. Colonne: Nome (link, hostname secondario solo se diverso), Stato, IP, Gruppo (quando utile), Profilo effettivo, Configurazione, Ultimo contatto, azioni. Hardware solo nel dettaglio. Stato live; ora locale con valore assoluto accessibile; IP non aggiornati marcati ultimi noti; mai password o token.
+- **Bulk**: checkbox e barra con Sincronizza, Inventario, Aggiornamenti autorizzati, Riavvio, Spegni, WoL, Sposta; anteprima destinatari (online/offline) e impatto, conferma §4.5, esiti in Attività. Mai tutto il gruppo senza selezione o comando esplicito.
+- **Ruoli**: tutti consultano. T: sincronizzazione, inventario, diagnostica, riavvio agent/PC, spegnimento, WoL, aggiornamenti già consentiti dalla policy. A: anche gruppi, spostamenti, profili, adozione, rimozione/revoca.
+
+### 5.4 Adozione e Aggiungi dispositivo (11.5, 02) — TM-09 (simulata in TM-05) · A
+
+- **Tab "In attesa di adozione (N)"** in Dispositivi: pending separati dagli adottati e dalla connettività. Colonne: hostname, IP/MAC, modello se noto, versione OS/agent, identificativo, richiesta/ultimo contatto. Azioni Adotta, Rifiuta.
+- **Aggiungi dispositivo** (`Dialog`/`Sheet`): URL effettivo del manager, comando bootstrap generato con Copia, breve istruzione standard Ubuntu/sudo, stato di attesa; token a scadenza, mai nei log. Nessun download di ISO (02).
+- **Adotta**: nome, destinazione (radice o gruppo), profilo effettivo e anteprima essenziale; avviso esplicito che account e dati locali precedenti saranno eliminati e non recuperabili tramite ThinMe; conferma distruttiva una tantum. Nessuna pulizia prima di approvazione e validazione del profilo; senza profilo valido niente conversione distruttiva (03). Poi avanzamento e risultato; retry sicuro, senza ripetere fasi distruttive (02). Un dispositivo solo registrato non è "aggiunto".
+
+### 5.5 Dettaglio dispositivo (11.6) — TM-16; tab da TM-07/08/11/13/15
+
+- **Header**: nome, breadcrumb gruppo, stato connessione, ultima comunicazione. Azione primaria Assistenza (se abilitata dalla policy e consentita al ruolo); menu azioni strutturate: sincronizza, inventario, diagnostica, riavvia agent, power (riavvia/spegni/WoL), update, Debug live, sposta, rimuovi/revoca (A). Niente remote terminal o file manager; solo dati e permessi effettivi, nessuna icona inattiva.
+- **Riepilogo** (key-value, non mini-card): identità/OS/agent, IP e rete essenziali, profilo/origine/revisione, stato RDP, conformità, ultimo errore, ultimo reboot/cleanup, update/reboot richiesto, attività recenti.
+- **Hardware e rete**: CPU, RAM, storage/spazio, GPU/driver, NIC/IP/MAC/prefix/gateway/DNS, monitor/risoluzioni, periferiche; data ultimo inventario, Aggiorna inventario, Diagnostica; nessun controllo remoto complesso non supportato.
+- **Software**: applicazioni gestite e versioni, stato installazione (installata/visibile/autorizzata distinti), pacchetti rilevati ricercabili, aggiornamenti pertinenti con link ad Aggiornamenti filtrata; nessuna duplicazione della configurazione applicazioni.
+- **Configurazione**: editor condiviso in modalità effettiva/override (§5.9); default sola consultazione, modifica A; valore/origine, revisione desired/received/applied, stato, errori. "Reset override" → eredita, mai reset totale o cancellazione.
+- **Attività**: tabella globale filtrata. **Log**: visualizzatore comune filtrato (tab o deep link), nessuna seconda pagina.
+- **Ruoli**: A/T/L consultano (L solo configurazione non sensibile); azioni come §5.3.
+
+### 5.6 Viewer di assistenza (11.6, 07, 10) — TM-14 · A/T secondo policy del dispositivo
+
+- Pagina dedicata in-app (non modal piccolo, non app esterna), massimo spazio; barra sottile con nome dispositivo, stato/consenso, sola visualizzazione/controllo, fullscreen, Termina sessione, ritorno al dettaglio.
+- Solo controlli realmente supportati dal backend; nessun secondo login; messaggi per offline, consenso negato, sessione bloccata. Mai interrompere l'RDP operativo.
+- Unattended secondo policy; consenso richiesto mai forzato, e l'operatore non può cambiare la policy per aggirarlo. Niente chat, registrazione, file transfer. L escluso.
+
+### 5.7 Profili: lista (11.7) — TM-07
+
+- Tabella: nome, descrizione breve opzionale, assegnazioni (gruppi), dispositivi che ereditano/usano, ultimo aggiornamento/revisione, azioni. Crea (primaria), Modifica; eliminazione solo se non assegnato o dopo riassegnazione esplicita (03).
+- Profilo = configurazione riusabile, non gruppo né elenco connessioni. Duplicazione solo se confermata utile; niente template marketplace. Modifica A; T consulta senza segreti.
+
+### 5.8 Editor profilo (11.7, 05, 06, 08) — TM-07; sezioni da TM-10/11/12/14/15 · A
+
+Pagina a larghezza leggibile, navigazione per sezioni verticali o `Tabs`, mai form monolitico; in testa nome/descrizione, assegnazioni, stato. Sezioni secondo lo schema di configurazione (12.2). Campi con supporto non qualificato non mostrati come funzionanti; nessun editor per policy inesistenti (TM-04).
+
+1. **Sessione e account**: accesso automatico o con password, utente locale, admin separato, cambio obbligatorio iniziale quando previsto, accesso GNOME dopo RDP. Credenziali mascherate, modifica/reset esplicito.
+2. **RDP**: server/porta/dominio, modalità sicurezza e certificato, alternativa autorizzata se supportata, fullscreen/monitor/clipboard/audio/mic/stampanti/USB, ricorda password locale, riconnessione e gestione errore. Campi condizionali, avvisi per modalità legacy e "ignora certificato". Niente codec o editor hotkey generico.
+3. **Desktop**: sfondo, preferiti, lingua/layout/timezone, autorizzazioni native rete/stampa/alimentazione e preferenze supportate; controllo libero/imposto solo dove reale (05: non gestita / default modificabile / imposto); monitor: preferenze locali e limiti. Non ogni chiave GSettings.
+4. **Applicazioni e Chrome**: catalogo gestito, web app selezionate, modalità di navigazione, URL consentiti/bloccati, homepage/preferiti ove supportati, download/stampa/password, webcam/mic/screen share; hardening base senza decine di toggle.
+5. **Dati e periferiche**: modalità di persistenza mutuamente esclusive con descrizione esplicita (06), N giorni se previsto, testo esplicito sulla perdita dati, toggle avviso all'utente; sessioni browser; USB storage vietato/sola lettura/lettura-scrittura con redirezione RDP subordinata; avvisi mirati su pulizia e cambio policy. Toggle download non duplicato: rimanda alla policy browser (06).
+6. **Assistenza e aggiornamenti**: abilitazione, consenso o unattended, modalità supportate; update automatico/manuale/sospeso, finestra, eventuale reboot; logging default se previsto. Nessuna duplicazione di retention globale o ruoli.
+
+**Salva e applica**: validazione → anteprima impatto solo per modifiche rilevanti (numero dispositivi, online/offline, campi cambiati, restart/logout/reboot, rischi distruttivi) → conferma → nuova revisione → propagazione event-driven. Nessuna promessa di applicazione istantanea agli offline; stato per dispositivo in Attività/Dispositivi. Nessun motore draft/publish salvo esigenza; Annulla e avviso dirty.
+
+### 5.9 Ereditarietà e override: stesso editor (11.8, 03, 12.2) — TM-07
+
+- L'editor profilo è l'unica definizione di campi, validazioni e componenti, usata in modalità profilo, gruppo e dispositivo; nessun campo duplicato in due schermate.
+- **Gruppo**: scelta mutuamente esclusiva Eredita dal padre / Assegna profilo / Nessun profilo (blocca ereditarietà). Dettaglio con modalità, origine profilo, override, anteprima configurazione effettiva e dispositivi interessati.
+- **Dispositivo**: profilo risultante, override dei soli campi consentiti.
+- **Campo**: valore effettivo distinto dall'origine (es. "Profilo Uffici", "Gruppo Tecnici", "Override dispositivo"). Controllo Modifica/Override (o switch "Personalizza"): spento, valore ereditato in sola lettura con origine neutra; acceso, campo modificabile e "Ripristina ereditarietà". `false`, `0`, vuoto sono override espliciti; `null` non ne è sinonimo; liste sostituite come unità se previsto.
+- Mai modificare il profilo condiviso dall'editor override. Modificati evidenziati, filtro "Solo override" se utile, reset per campo; reset di tutti solo con conferma e scope. Valore sorgente e valore effettivo visibili; segreti mai esposti; nessun editor JSON generico.
+- Cambio gruppo/profilo: nuova configurazione effettiva, impatto su discendenti/dispositivi, conflitti, override dormienti se previsti, nessun wipe implicito. Salvataggio invalido bloccato; adottati senza profilo mantengono l'ultima configurazione valida con anomalia.
+- Il server calcola l'ereditarietà con la stessa API per anteprima e salvataggio; nessun resolver nel frontend; validazione backend obbligatoria.
+
+### 5.10 Applicazioni (11.9, 05) — TM-11 · modifica A
+
+- Tabella: nome, tipo (pacchetto/web app), sorgente/versione se nota, profili che la usano, stato. Web app in dettaglio o dialog (nome, URL, icona opzionale).
+- Niente marketplace, app store, script arbitrari, packaging universale; core agent/RDP protetti. Assegnazioni solo nei profili; modifiche del catalogo in uso mostrano l'impatto.
+- Stato per dispositivo in Software/Attività (installata/visibile/autorizzata). Rimozione pacchetto ≠ eliminazione dati. Campi non supportati non mostrati come funzionanti.
+
+### 5.11 Aggiornamenti (11.10, 08) — TM-15, TM-16
+
+- Vista globale: dispositivi con aggiornamenti disponibili, numero pacchetti o categoria, versione installata/candidata dove rilevata, policy effettiva, sospeso/hold, ultimo controllo, riavvio richiesto, esito. Filtri gruppo/profilo/stato, ricerca, selezione.
+- Azioni: Cerca aggiornamenti, Aggiorna selezionati, Riavvia selezionati (conferma e ambito); sospensione/ripresa tramite policy o override autorizzati, mai seconda fonte di configurazione.
+- Dettaglio: piano pacchetti ed errori, nessuna falsa garanzia di rollback; finestra e avvisi secondo 08 (sospensione prolungata = vulnerabilità non corrette). Niente update ring: gruppi pilota normali e azioni massive. Storico non duplicato: link all'attività.
+- Ruoli: L consulta; T avvia aggiornamenti consentiti dalla policy e riavvii; A gestisce policy e sospensioni.
+
+### 5.12 Attività (11.11, 12.3) — TM-08 · A/T/L in consultazione
+
+- Unica tabella per job di adozione, applicazione configurazione, installazione, update, inventario, diagnostica, power e altre azioni strutturate. Colonne: operazione, target/gruppo, origine (utente/sistema), avvio, stato, esito sintetico, durata se disponibile. Filtri tipo/stato/dispositivo/gruppo/data.
+- Dettaglio in `Sheet` o pagina (job massivo): ID, revisione, risultati per dispositivo, fasi realmente riportate, timestamp, errore espandibile, link ai log per correlation/job ID.
+- Progress numerico solo se misurabile; aggregato con conteggi per target, "completata con errori" se esiti misti (12.3). Retry solo safe/esplicito come nuovo job; mai ripetere distruttive o scadute. Nessuna cancellazione nascosta di job o audit; annullamento solo se supportato.
+
+### 5.13 Log (11.12, 07.7) — TM-13 · A/T; L senza log tecnici dettagliati
+
+- Vista unica dal menu Log e dal dettaglio dispositivo. Filtri: sorgente (server/agent/sessione/dispositivo), livello, modulo, intervallo, ricerca, correlation ID.
+- Live attivabile, pausa dello scorrimento solo UI, storico paginato a cursor senza perdita al cambio di scroll; nessun auto-scroll durante la lettura dello storico, indicatore nuovi eventi e "torna in coda".
+- Colonne: timestamp, livello, dispositivo/sorgente, modulo, messaggio breve; dettaglio espandibile con dati strutturati redatti; monospace solo log e codici; copia se autorizzata.
+- Filtro di visualizzazione ≠ livello di generazione: filtrare DEBUG non alza il logging.
+- **Debug live** (dialog dal dispositivo): livello e durata (proposta 15/30/60 min); mostra richiesta, ACK, livello effettivo, scadenza e Stop; ripristino automatico anche offline. Processi esterni: limite e restart richiesto indicati, RDP mai interrotto automaticamente.
+- Consultabili stato ingestione, dropped/backlog, retention e spazio. Export solo autorizzato e limitato (07). Niente grafici inutili, contenuti utente o segreti. Retention globale in Impostazioni, non qui.
+
+### 5.14 Impostazioni (11.13, 10) — TM-06, TM-16
+
+- **Generali** (A): nome azienda/radice, URL manager e informazioni deployment, logging/retention/quote globali e default previsti, timezone. Cambio endpoint con verifica e avviso (07); niente PKI o cert manager obbligatorio; form raggruppati, Salva, messaggi brevi; mai modificare lo stack Compose dalla UI.
+- **Utenti** (A): tabella nome/username/ruolo/stato, ricerca; Crea (primaria), Modifica, Reset password, Disattiva in dialoghi essenziali. Ultimo admin attivo non rimovibile, disattivabile o declassabile. Ruoli fissi Amministratore/Tecnico/Sola lettura, uno per utente, nessun editor ACL; password mai visualizzabili.
+- **Stato del server**: versione, DB, MQTT, viewer, ingestione/attività, spazio/retention, ultima comunicazione/errore, azioni diagnostiche realmente supportate, backup/ripristino e aggiornamento se disponibili. Non una dashboard infrastrutturale/Grafana; nessun segreto Docker/env; nessuna UI di backup obbligatoria (08).
+- **Audit** (A, sola lettura): tabella utente, azione, target, data, esito; filtri e dettaglio; non duplica i log tecnici.
+- **Profilo personale** (menu utente, tutti): cambio password personale, logout.
+
+## 6 — Testi, microcopy, badge, card e grafici
+
+### 6.1 Testi (Vincolante 11.2; `AGENTS.md` §6)
+
+- Italiano senza stringhe inglesi mescolate; termini tecnici (RDP, MQTT, DEBUG) col loro significato. Etichette brevi e uniformi.
+- Vietati: testi di circostanza, welcome, "gestisci facilmente…", spiegazioni banali, descrizioni ripetute, placeholder promozionali, testo che ripete ciò che il controllo fa.
+- Errori comprensibili con dettagli tecnici espandibili (code, correlation ID). Messaggi e label centralizzati, senza framework i18n complesso finché la lingua è una.
+- Lessico: un dispositivo solo registrato è "In attesa di adozione", non "aggiunto"; una richiesta accodata non è "completata"; Offline non è "Errore" né "Spento".
+- Avviso HTTP breve e solo dove pertinente (es. login, setup, endpoint). Data/ora nella timezone azienda o locale con valore assoluto accessibile; UTC in DB e protocollo (12.8).
+
+### 6.2 Etichette di stato (Vincolante 11.2)
+
+Stati separati per dominio, nessun campo di stato universale; management distinto da RDP, conformità, assistenza e debug.
+
+| Dominio | Etichette UI | Stati tecnici (12.3, indicativi) |
+|---|---|---|
+| Presenza | Online (verde), Offline (neutro), Sconosciuto (neutro) | `online`, `offline`, `unknown` |
+| Lifecycle | In attesa di adozione; Adozione in corso, Adottato, Rifiutato, Revocato (02) | `pending`, `approved/adopting`, `adopted`, `rejected`, `failed`, `revoked` |
+| Configurazione | Applicata, In corso, In attesa di connessione, Riavvio/sessione richiesti, Errore, Non supportata/Non verificata; Senza profilo (03) | `applied`, `pending/applying`, `pending_connection`, `pending_restart`, `error`, `unsupported/not_verified`, `no_profile/invalid` |
+| Attività | In attesa, In esecuzione, Completata, Fallita, Scaduta/Annullata se supportato | `queued`, `dispatched`, `accepted`, `running`, `succeeded`, `failed`, `expired`, `skipped/cancelled`, `unknown/interrupted` |
+
+"In attesa di adozione" è lifecycle, non connettività. Offline mai come errore o spento; ACK mai come applicazione riuscita. Corrispondenza puntuale etichette/stati e colori degli stati diversi da Online/Offline/Sconosciuto da congelare con i contratti (TM-06/07/08, §8).
+
+### 6.3 Badge, card, grafici (Vincolante 11.2; `AGENTS.md` §6)
+
+- Badge/dot discreti solo per stati, non ovunque; mai colorare intere righe; sempre colore + testo.
+- Card solo per sintesi o blocchi realmente distinti (es. contatori Panoramica); dati in tabelle, liste, separatori, key-value.
+- Nessun grafico decorativo, storico CPU/RAM continuo, trend fittizio, percentuale di salute non definita, grafico nei log; progresso solo se misurabile.
+- Solo icone Lucide; niente emoji, icone custom superflue, animazioni decorative.
+
+## 7 — Verifica UI
+
+- **Decisione** (`AGENTS.md` §6–7, TM-06, TM-16): non accettare un'interfaccia solo perché compila. Verifica in browser reale almeno della schermata modificata, stati normali e di errore (più loading/empty/offline/stale dove pertinenti), confronto con le altre pagine; viewport 1280×720 e 1440×900 per i layout principali (**Proposta**: anche 1920×1080). Vite HMR, nessun rebuild manuale.
+- Screenshot reali quando utili alla review, sempre redatti (repository pubblico: niente IP, hostname, nomi di azienda o persona, token, dati o screenshot di produzione). Se non verificabile, dichiararlo.
+- Esiti PASS/FAIL/PARTIAL/NOT RUN con motivo; nessun collaudo UI dichiarato senza esecuzione.
+- **Playwright** (Proposta, 11.14): setup/login e ruoli; adozione simulata e conferma distruttiva; selezione gruppo e scope bulk; ereditarietà e override `false`/`0`/vuoto; salvataggio/errore e dirty form; aggiornamento live senza perdita di filtri/scroll; assistenza, debug, log e retention secondo backend disponibile. Test reali su dispositivo (04/06/07) separati; test visivi e manuali sulle pagine rappresentative.
+- **Accettazione** (11.14, TM-16): sidebar, breadcrumb e filtri coerenti; layout leggibile a 1280×720; tabelle e form da tastiera; stati loading/empty/error/offline espliciti; nessuna azione finta o testo ridondante; nessuna duplicazione di menu, editor o log; nessun placeholder demo come produzione.
+- **Sequenza** (Proposta, 11.14): prima shell con componenti condivisi, lista/albero, dettaglio, editor profilo e override, log live; approvazione di screenshot reali; poi le altre pagine riusando i pattern.
+
+## 8 — Punti aperti
+
+1. Conferma utente della proposta 11: alberatura, layout, token, schermate, interazioni.
+2. Valori da fissare in TM-06: accento (proposta blu/indaco) con verifica contrasto, `success`/`warning`, `--radius`, font (sistema o locale), larghezza sidebar (240 px proposti, 256 px default shadcn), metadata a 13 px, colori degli stati diversi da Online/Offline/Sconosciuto.
+3. Versioni di React Router e delle librerie complementari (TanStack Table, React Hook Form) da fissare quando servono (TM-06/TM-07); Tailwind, shadcn e TanStack Query sono fissati in TM-01.
+4. Slice che fissa il sistema UI: `AGENTS.md` §6 dice "prima slice", la roadmap assegna AppShell e componenti comuni a TM-06, ma TM-05 include già una lista dispositivi React/shadcn. Qui si assume TM-06.
+5. Matrice ruoli (10) da confermare prima del freeze TM-06; non specificata la visibilità per T/L di Applicazioni e Stato del server, per L della lista Profili e della voce Log.
+6. Landing prima che esista la Panoramica (TM-16); paginazione 25/50/100 proposta.
+7. Etichette UI mancanti per stati di 12.3: adozione `failed`, attività `unknown/interrupted`, aggregato "completata con errori", conformità.
+8. Viewer di assistenza: backend da scegliere (TM-03, 07); controlli e limiti lock/pre-login ne dipendono. Evidenza laboratorio 13.0: voce "Assistenza stessa sessione/unattended, viewer web" NOT RUN (G-08: condivisione desktop GNOME funzionante solo con l'utente loggato graficamente; da decidere tra remote login e condivisione della sessione utente).
+9. Enrollment (02, 12.4): flusso di attesa del pending (credenziale temporanea limitata o wait HTTP bounded), token singolo/batch e scadenza, da cui dipende lo "stato di attesa" di Aggiungi dispositivo.
+10. Bozze/pubblicazione e rollback di configurazione (03.4) non introdotti salvo esigenza; duplicazione profili solo se confermata utile.
+11. Proposte da confermare: azione "Pulisci dati locali" da console (06, solo A); UI e permessi del server RDS alternativo (04); cambio password iniziale degli utenti console su richiesta admin (10).
+12. Mappa delle route: 11.14 la vuole in questo file, le fonti non fissano nomi; compilarla qui all'implementazione, con deep link e query params per i filtri.
+13. Fuori MVP: dark mode; tecnici limitati a gruppi di dispositivi (da rivalutare, 10).

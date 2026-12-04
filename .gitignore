@@ -9,3 +9,4 @@ server/src/generated/
 .DS_Store
 .idea/
 .vscode/
+/agent/thinme-agent
