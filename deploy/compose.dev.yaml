@@ -25,6 +25,8 @@ services:
 
   mosquitto:
     image: eclipse-mosquitto:2.1.4-alpine
+    environment:
+      MOSQUITTO_DYNSEC_PASSWORD: thinme-dev-broker
     volumes:
       - ./mosquitto/mosquitto.dev.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto-data:/mosquitto/data
@@ -40,6 +42,8 @@ services:
       PORT: '3000'
       DATABASE_URL: postgresql://thinme:thinme-dev@postgres:5432/thinme
       MQTT_URL: mqtt://mosquitto:1883
+      MQTT_USERNAME: admin
+      MQTT_PASSWORD: thinme-dev-broker
     depends_on:
       deps:
         condition: service_completed_successfully
@@ -59,7 +63,22 @@ services:
       deps:
         condition: service_completed_successfully
 
+  # Simulated devices: one agent connection per credentials file in deploy/dev-agents/ (see README).
+  agent-sim:
+    image: golang:1.27.4-trixie
+    profiles: [sim]
+    working_dir: /src/agent
+    # exec: the agent runs as PID 1 and gets SIGTERM from `docker compose stop` (clean disconnect).
+    command: sh -c 'go build -o /tmp/thinme-agent ./cmd/thinme-agent && exec /tmp/thinme-agent -broker mqtt://mosquitto:1883 /src/deploy/dev-agents/*.json'
+    volumes:
+      - ..:/src
+      - go-cache:/go/pkg/mod
+    depends_on:
+      mosquitto:
+        condition: service_started
+
 volumes:
+  go-cache:
   npm-cache:
   postgres-data:
   mosquitto-data:

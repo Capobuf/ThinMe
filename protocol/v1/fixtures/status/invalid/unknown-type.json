@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "messageId": "0b8e2f6c-3f1d-4a52-9d7e-2c4b8a1e5f33",
+  "type": "status.reboot",
+  "timestamp": "2026-12-04T18:00:00Z",
+  "payload": {}
+}

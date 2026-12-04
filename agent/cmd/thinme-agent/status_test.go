@@ -1,0 +1,70 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+const protocolDir = "../../../protocol/v1"
+
+func statusSchema(t *testing.T) *jsonschema.Schema {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join(protocolDir, "status.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := jsonschema.NewCompiler()
+	c.AssertFormat()
+	schema, err := c.Compile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+func validate(schema *jsonschema.Schema, data []byte) error {
+	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	return schema.Validate(instance)
+}
+
+func TestFixtures(t *testing.T) {
+	schema := statusSchema(t)
+	for _, want := range []string{"valid", "invalid"} {
+		files, _ := filepath.Glob(filepath.Join(protocolDir, "fixtures/status", want, "*.json"))
+		if len(files) == 0 {
+			t.Fatalf("no %s fixtures", want)
+		}
+		for _, file := range files {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := validate(schema, data); (err == nil) != (want == "valid") {
+				t.Errorf("%s: expected %s, got error %v", file, want, err)
+			}
+		}
+	}
+}
+
+func TestStatusMessagesMatchSchema(t *testing.T) {
+	schema := statusSchema(t)
+	for messageType, payload := range map[string]any{
+		"status.hello":   helloPayload{AgentVersion: version, BootID: newUUID(), SessionID: newUUID()},
+		"status.offline": offlinePayload{SessionID: newUUID()},
+	} {
+		data, err := statusMessage(messageType, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validate(schema, data); err != nil {
+			t.Errorf("%s: %v\n%s", messageType, err, data)
+		}
+	}
+}

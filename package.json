@@ -2,6 +2,7 @@
   "name": "thinme",
   "private": true,
   "workspaces": [
+    "protocol",
     "server",
     "web"
   ],
@@ -9,9 +10,9 @@
     "node": "26.x"
   },
   "scripts": {
-    "lint": "npm run lint --workspaces",
-    "typecheck": "npm run typecheck --workspaces",
-    "build": "npm run build --workspaces",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

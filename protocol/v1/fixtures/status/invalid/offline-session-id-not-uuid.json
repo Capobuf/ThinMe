@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "messageId": "9a3d5f7b-2c4e-4a6b-8d1f-3e5a7c9b1d25",
+  "type": "status.offline",
+  "timestamp": "2026-12-04T18:00:00Z",
+  "payload": { "sessionId": "not-a-uuid" }
+}

@@ -4,6 +4,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { Public } from '../auth/auth.guard.js';
 import { MqttService } from '../mqtt.service.js';
 import { PrismaService } from '../prisma.service.js';
 import type { ComponentStatus, HealthResponse } from './health.types.js';
@@ -17,6 +18,7 @@ export class HealthController {
     private readonly mqtt: MqttService,
   ) {}
 
+  @Public()
   @Get()
   async check(): Promise<HealthResponse> {
     const database = await this.databaseStatus();
