@@ -1,18 +1,6 @@
-import type { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { AppModule } from '../src/app.module.js';
 import { MqttService } from '../src/mqtt.service.js';
-
-async function startApp(): Promise<INestApplication> {
-  const moduleRef = await Test.createTestingModule({
-    imports: [AppModule],
-  }).compile();
-  const app = moduleRef.createNestApplication();
-  app.setGlobalPrefix('api');
-  await app.init();
-  return app;
-}
+import { startApp } from './app.js';
 
 describe('GET /api/health', () => {
   const brokerUrl = process.env.MQTT_URL;

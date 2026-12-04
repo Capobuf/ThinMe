@@ -1367,7 +1367,7 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
 
 ### 07.2 — Trasporto e sicurezza (baseline)
 
-- **Protocollo**: MQTT 5 (QoS, LWT, session/message expiry) su Mosquitto; agent con Paho Go v5/autopaho (candidato); un solo bus.
+- **Protocollo**: MQTT 5 (QoS, LWT, session/message expiry) su Mosquitto; agent con Paho Go v5/autopaho (adottato in TM-05); un solo bus.
 - **Esposizione e trasporti**:
   - MQTT su WS/WSS, broker e dispatcher nel Compose;
   - proxy interno semplice per UI/API/MQTT su un'unica porta, se fattibile (09);
@@ -1383,7 +1383,7 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
 - **Autenticazione e autorizzazione**:
   - login console; ruoli admin/operatore/lettura se necessari (10);
   - token di enrollment temporaneo, poi identità/token individuale revocabile;
-  - autenticazione broker e ACL per topic (Mosquitto Dynamic Security candidato); niente broker anonimo.
+  - autenticazione broker e ACL per topic (Mosquitto Dynamic Security, adottato in TM-05); niente broker anonimo.
   - Niente mTLS, CA interna, OAuth/OIDC obbligatorio, rotazione complessa, appliance.
 - **Credenziali**: password locali gestite cifrate a riposo o hash; su HTTP nessuna promessa di cifratura in transito. Credenziali RDP utente solo locali (04).
 - **Topic e messaggi**:
@@ -1394,7 +1394,7 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
 - **Connect/reconnect**: l'agent invia versione, capacità, revisione applicata, boot/session ID, hash inventario.
   - Il server confronta con il desiderato nel DB e invia le differenze senza polling.
   - Presenza da LWT/keepalive (online/offline/sconosciuto, nomi in §12), separata da stato RDP e servizio.
-  - Timeout e backoff con jitter da misurare.
+  - Timeout e backoff con jitter da misurare. Valori iniziali (TM-05): keepalive MQTT 30 s; alla caduta un primo tentativo subito, poi attese casuali da 1–5 s con massimo che raddoppia fino a 2 min.
   - Presenza retained ≠ salute: riconciliare dopo restart di broker/consumer.
 - **Inventario**: completo ad adozione, richiesta, avvio o differenza; eventi udev/NM/sessione/pacchetti con debounce; nessun invio periodico obbligatorio.
 - **Comandi**:
@@ -1529,7 +1529,7 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
   - timeout/keepalive/backoff da misurare.
 - **Trust certificati**: trust persistente di autofirmato/CA privata da provare.
 - **Backend assistenza** (TM-03): GRD + Guacamole, alternativa VNC/noVNC. GRD sulla sessione console provato (E6); da verificare schermo spento (G-33), pre-login, viewer web con guacd, HTTP locale.
-- **Da qualificare**: GTK/AppIndicator, Paho, proxy interno, log su PostgreSQL, durate e retention.
+- **Da qualificare**: GTK/AppIndicator, proxy interno, log su PostgreSQL, durate e retention.
 - **Firewall locale** gestito dall'agent: da definire (G-10).
 
 ### Criteri di accettazione
@@ -1770,6 +1770,7 @@ Stato: lo stack base è **deciso**. Architettura minima, librerie candidate e ri
 - **Rete**: LAN via IP:porta HTTP/WS, senza DNS, certificati o reverse proxy esterno obbligatori; HTTPS/WSS opzionale.
 - **RDP e assistenza**: RDP diretto dal thin client al server RDS, mai attraverso il manager. Assistenza web integrata obbligatoria; backend scelto dopo TM-03.
 - **Versioni base** (TM-01, 04/12/2026): Node.js **26 LTS** (decisione utente), TypeScript 6.0, NestJS 12 (ESM), Prisma 7 con adapter `pg`, React 19, Vite 8, Tailwind 4, PostgreSQL 18, Mosquitto 2.1, Go ≥ 1.26 (toolchain CI 1.27). Versioni esatte in `package-lock.json`, `deploy/compose.dev.yaml` e `agent/go.mod`. TypeScript 7.0 verificato e non adottato: `@nestjs/cli` 12 richiede l'API di compilazione (prevista in 7.1) e `tsc --watch` 7.0.2 non rileva le modifiche sui bind mount; da rivalutare con TS 7.1.
+- **Librerie qualificate** (TM-05, 04/12/2026): Mosquitto Dynamic Security per identità e ACL dei device; `paho.golang` autopaho nell'agent; Ajv (JSON Schema 2020-12) nel server e `santhosh-tekuri/jsonschema` nei test Go, sullo stesso schema in `protocol/`; auth senza libreria dedicata (10).
 
 ### 09.1 — Architettura minima
 
@@ -1820,7 +1821,7 @@ Recepite in `AGENTS.md` alla radice del repository, che fa fede.
 
 ## 10 — Utenti, ruoli e autorizzazioni della console
 
-Stato: **baseline proposta** del 03/12/2026. Ruoli, matrice e auth locale senza SMTP sono da confermare; la libreria è da qualificare. Nessuna implementazione o test.
+Stato: **baseline proposta** del 03/12/2026. Ruoli e matrice sono da confermare. Login, sessioni e primo admin sono implementati e testati in TM-05 (vedi Implementazione); ruoli e gestione utenti in TM-06.
 
 Vincoli (decisioni 00/07/09):
 
@@ -1857,8 +1858,12 @@ Vincoli (decisioni 00/07/09):
 ### Implementazione
 
 - **Modulo**: un solo modulo auth NestJS (guard di autenticazione e di ruolo), sul PostgreSQL esistente.
-- **Prima proposta**: `@nestjs/passport` + `passport-local`, `express-session` con store PostgreSQL mantenuto (non `MemoryStore`), libreria di hashing. Nessun protocollo o crittografia proprietaria.
-- **Better Auth**: alternativa solo se gestisce con NestJS/Prisma account locali senza email. Il plugin Username richiede l'email, quindi è escluso se impone email fittizie o SMTP.
+- **Scelta (TM-05, 04/12/2026, da confermare)**: niente Passport, `express-session` o Better Auth (il plugin Username richiede l'email). Per account locali con username e password aggiungerebbero dipendenze e uno store senza coprire requisiti in più. Nessun protocollo o crittografia proprietaria:
+  - sessioni in PostgreSQL via Prisma; cookie `HttpOnly`, `SameSite=Strict`, `Path=/api`, `Secure` con HTTPS, durata 12 h; nel DB solo lo SHA-256 del token casuale;
+  - password con `scrypt` di `node:crypto` (N=2^16, r=8, p=1, salt casuale), confronto a tempo costante;
+  - guard globale: autenticazione su ogni rotta salvo quelle marcate pubbliche; sulle mutazioni l'`Origin` deve coincidere con `Host`, quindi un reverse proxy deve conservare `Host`;
+  - throttling in memoria (un solo processo): 5 errori in 15 min per username → `429`. Limite: chiunque può bloccare il login di un username per 15 min.
+- **Primo admin** (TM-05): comando dall'host Docker (`cli admin`, README), password casuale mostrata una sola volta; rilanciarlo reimposta la password e chiude le sessioni (recovery). Pagina di setup in TM-06.
 - **Unicità**: mai due sistemi auth; scelta qualificata nel vertical slice.
 - **Esclusi**: organization/impersonation, self-signup, social login, OAuth/LDAP/AD/SAML, MFA obbligatoria, API key utente, gestore ruoli generico. Token degli agent distinti (07, 12).
 - **UI Impostazioni > Utenti**: tabella nome/username/ruolo/stato con ricerca; crea, modifica, disattiva e reset in dialog; profilo personale e logout; menu per ruolo, nessun pannello permessi complesso.
@@ -1874,7 +1879,8 @@ Vincoli (decisioni 00/07/09):
 
 - Matrice dei ruoli e limiti specifici da confermare prima del freeze (TM-06).
 - Cambio password iniziale su richiesta admin da confermare.
-- Libreria auth da qualificare nel vertical slice: Passport con sessione PostgreSQL oppure Better Auth.
+- Auth senza libreria dedicata (Implementazione): scelta da confermare.
+- Revoca: logout o scadenza della sessione non chiudono uno stream SSE già aperto; le richieste successive ricevono `401` e la console torna al login (TM-06).
 
 ## 12 — Modello dati, API e comunicazione agent-server
 
@@ -1996,6 +2002,7 @@ Test anche su `false`/`0`/vuoto, cambio gruppo, concorrenza e override incompati
   - Offline ≠ spento.
   - Con manager o broker irraggiungibili: stato sconosciuto o ultimo noto, mai tutti online da retained obsoleti.
   - Nuovo `bootId` = reboot confermato, non semplice reconnect.
+  - Implementato (TM-05): `online` da hello live; `offline` da LWT, anche alla disconnessione pulita (l'agent chiude con reason code 0x04 e il broker pubblica il will). Hello retained aggiorna solo i dettagli. A ogni connessione del server al broker la presenza si riallinea ai client connessi secondo Dynamic Security (`listClients`); se il server perde il broker, tutti i device passano a `unknown`. Se una scrittura di presenza fallisce (es. DB in riavvio), dopo 5 s il server si riallinea di nuovo al broker, finché non riesce.
 - **Configurazione**: `no_profile`/`invalid`, `pending_connection`, `pending`/`applying`, `applied`, `pending_restart`, `error`, `unsupported`/`not_verified`; revisioni desired/received/applied e stato per sezione. Ricevuto ≠ applicato.
 - **ActivityTarget**: `queued`, `dispatched`, `accepted`, `running`, `succeeded`, `failed`, `expired`, `skipped`/`cancelled` (solo se reali), `unknown`/`interrupted` (esito non verificabile).
   - Transizioni esplicite; nessuna regressione da stato terminale per messaggi duplicati o tardivi.
@@ -2049,6 +2056,10 @@ Canali:
   - nessuna wildcard su altri device.
 - **Identità**: verificata da autenticazione e topic, non dal `deviceId` nel JSON.
 - **Isolamento**: broker interno; il browser non ha credenziali MQTT.
+- **Implementato (TM-05)**:
+  - ruolo Dynamic Security `thinme-device` con ACL su `%u`: publish su `status`/`events`/`result`/`logs`, subscribe su `command`, solo del proprio ID;
+  - un client per device (username e client ID vincolati al `deviceId`, password casuale), creato con `cli device` (README): un device non può subentrare alla sessione di un altro;
+  - il server usa l'account admin del plugin: da separare prima della produzione.
 
 **Contenuto dei topic**:
 
@@ -2057,6 +2068,7 @@ Canali:
   - Session/connection ID e `bootId` per scartare stati obsoleti; dopo un restart del broker si gestisce `unknown`.
   - Timestamp di ricezione dal server.
   - Niente heartbeat applicativo 30/90 s come meccanismo primario.
+  - Implementato (TM-05): schema `protocol/v1/status.schema.json` con fixture valide e non valide. `status.hello` porta `agentVersion`, `bootId`, `sessionId`; `status.offline` porta `sessionId`. Capability, revisione applicata e hash inventario arrivano con le slice che li usano. Hello e will sono retained QoS 1, con un nuovo `sessionId` a ogni connessione. Il server scarta, con log, payload oltre 16 KiB, non validi o da device non registrati.
 - **`events`**: cambi hardware/rete/sessione/RDP/pacchetti, `inventory.snapshot` o categorie su richiesta, policy drift, richiesta di supporto. Debounce/coalescenza; nessuna promessa su eventi che le API native non espongono.
 - **`command`**: comandi tipizzati verso un solo device: `config.apply`, `inventory.refresh`, `diagnostics.collect`, `agent.restart`, `power.reboot`/`power.shutdown`, `package.update` (scope 08), `support.start`/`support.stop`, `debug.set`/`debug.stop`, ecc.
   - **Nessuna shell arbitraria.**
@@ -2135,6 +2147,7 @@ Gli UUID sono segnaposto, non fixture.
 - **Eventi**: `device.changed`, `activity.changed`, `enrollment.changed`, `config.changed`, `support.changed`, `log.batch`. Solo ID e dati minimi redatti, per l'invalidazione selettiva (TanStack Query).
 - **Riconnessione SSE**: snapshot e storico con cursor. `Last-Event-ID` solo con buffer valido, altrimenti refetch dichiarato. Niente event store, replay infinito, reload o polling; selezione e filtri preservati.
 - **Revoca**: la revoca di sessione o ruolo chiude stream e viewer (10).
+- **Keepalive del flusso** (TM-05): evento `keepalive` ogni 10 s, solo di trasporto e non legato alla presenza dei device. Se per 25 s non arriva nulla, la console riapre il flusso e ricarica i dati, perché un proxy o una rete caduta possono lasciare aperta una connessione morta (verificato con il proxy di sviluppo Vite). Un reverse proxy non deve bufferizzare `/api/events`.
 - **Storage**: log in PostgreSQL a batch con retention/quote e indici misurati.
 - **Ingest indisponibile**: buffer bounded sull'agent, limiti di rate, DEBUG a priorità bassa, gap/drop segnalati. Comandi e RDP non si bloccano.
 - **Debug**: `debug.set`/`debug.stop` immediati; ACK con livello effettivo e scadenza locale; nessun riavvio implicito di RDP.
@@ -2345,6 +2358,17 @@ Valgono le regole di `AGENTS.md` (scope, workflow Git, divieti, verifica). In pi
   - **Slice**: login/setup locale (libreria auth da qualificare), agent simulato, root/gruppi/profilo/override minimi con revisione config, attività con ACK ed esito, lista dispositivi React/shadcn, SSE, log DEBUG live.
   - **Verifiche**: validazione schema/Prisma/OpenAPI, migrazioni, latenza misurata, watch verificato. Disconnect, duplicati e messaggi tardivi simulati; un flood di log non blocca i comandi.
 - **Accettazione**: demo reale e riproducibile con DB e broker, senza mock del trasporto. Contratti, auth/ACL, routing Compose e recovery documentati. Codice valido riusato, spike rimossi, nessuna infrastruttura non motivata.
+- **Stato** (04/12/2026): tre PR (DEV-26).
+  - Slice 1: presenza, schema `status`, Dynamic Security, agent simulato, login e lista live.
+  - Slice 2: comandi QoS 1 con scadenza e dedup.
+  - Slice 3: config gerarchica e log DEBUG.
+  - Prove di laboratorio residue: DEV-27.
+  - Latenze slice 1 (stack dev su un solo host, console in browser):
+    - stop o kill dell'agent → Offline in 125–160 ms;
+    - avvio dell'agent → Online in 0,35–1 s (compresa la build dell'agent nel container);
+    - restart del broker → `unknown` in 130–180 ms, di nuovo Online 1,5–4,4 s dopo il comando;
+    - restart del server → la console se ne accorge entro 25 s (keepalive, 12.7) e ricarica la lista.
+  - Restano aperti: OpenAPI e formato errori (12.4), 400 agent simulati, WS/HTTPS.
 
 **Gate A**: consolidare gli esiti di TM-02…05; decidere LTS, client RDP, backend di assistenza e capacità native; aggiornare la specifica. TM-06/07/08 partono quando le rispettive fondamenta sono qualificate, senza attendere hardware non pertinente.
 

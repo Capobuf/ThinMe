@@ -63,5 +63,7 @@ Queste regole valgono per tutto il repository: server, web, agent Go, protocollo
 
 - Specifica consolidata: `docs/SPEC.md` (riferimento generale Jira DEV-24); regole UI: `docs/UI.md`. Aggiornarle nella stessa PR quando una decisione cambia.
 - Ambiente dev: `docker compose -f deploy/compose.dev.yaml up -d` (console su `http://<IP-host>:5173`, API sotto `/api`). Node/npm/Go si eseguono nei container, non sull'host.
+- Primo admin, registrazione dei dispositivi e simulatore di agent: sezione "Primo amministratore e dispositivi simulati" di `README.md`.
+- Messaggi MQTT: l'unica definizione è lo schema JSON in `protocol/` con le sue fixture; il server lo valida con Ajv, i test Go con lo stesso file. Ogni cambio di messaggio aggiorna schema e fixture nella stessa PR.
 - Verifiche prima della consegna: comandi della sezione "Verifiche" di `README.md` (format, lint, typecheck, test con PostgreSQL/Mosquitto reali, build; agent Go: gofmt, vet, test, build). La CI esegue gli stessi comandi.
 - Dipendenze npm con versione esatta (`.npmrc` `save-exact`) e `package-lock.json` unico alla radice; script di installazione di pacchetti solo se approvati in `allowScripts` dopo verifica.

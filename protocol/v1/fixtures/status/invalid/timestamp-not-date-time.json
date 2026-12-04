@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "messageId": "9a3d5f7b-2c4e-4a6b-8d1f-3e5a7c9b1d26",
+  "type": "status.offline",
+  "timestamp": "yesterday",
+  "payload": { "sessionId": "c4a7e9b2-1d3f-4c6a-8e5b-7f9a2c4e6d18" }
+}

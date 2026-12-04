@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ThinMe v1 message on thinme/v1/devices/{deviceId}/status",
+  "type": "object",
+  "required": ["schemaVersion", "messageId", "type", "timestamp", "payload"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "messageId": { "type": "string", "format": "uuid" },
+    "type": { "enum": ["status.hello", "status.offline"] },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "status.hello" } } },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/hello" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "status.offline" } } },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/offline" } } }
+    }
+  ],
+  "$defs": {
+    "hello": {
+      "type": "object",
+      "required": ["agentVersion", "bootId", "sessionId"],
+      "properties": {
+        "agentVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "bootId": { "type": "string", "format": "uuid" },
+        "sessionId": { "type": "string", "format": "uuid" }
+      }
+    },
+    "offline": {
+      "type": "object",
+      "required": ["sessionId"],
+      "properties": {
+        "sessionId": { "type": "string", "format": "uuid" }
+      }
+    }
+  }
+}

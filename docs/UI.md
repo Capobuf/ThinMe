@@ -209,6 +209,7 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 ### 5.1 Login e setup (11.13, 10) — TM-06
 
 - **Login**: logo/nome ThinMe, username, password, submit, errori inline; niente social login, registrazione pubblica, promesse commerciali; in HTTP avviso breve (traffico e credenziali non cifrati), non blocco.
+- **Stato (TM-05)**: login implementato come sopra; il primo admin si crea dall'host (10), la schermata di setup resta a TM-06.
 - **Setup one-time**: azienda, indirizzo server, account admin; schermata unica se possibile, niente wizard marketing; procedura protetta (inizializzazione locale o token monouso, 10), nessuna password di default, non si riapre dopo restart.
 
 ### 5.2 Panoramica (11.4) — TM-16 · A/T/L
@@ -223,6 +224,7 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 - **Gruppo selezionato**: filtra la lista, default proposto con discendenti e controllo "Includi sottogruppi" quando pertinente; mostra breadcrumb, profilo effettivo e provenienza sintetici, "Configura gruppo" (A); senza profilo, stato chiaro. Cambiare gruppo non ripete l'adozione.
 - **Lista**: toolbar con ricerca nome/hostname/IP/MAC, filtri online/offline, profilo, conformità/adozione, azione primaria Aggiungi dispositivo. Colonne: Nome (link, hostname secondario solo se diverso), Stato, IP, Gruppo (quando utile), Profilo effettivo, Configurazione, Ultimo contatto, azioni. Hardware solo nel dettaglio. Stato live; ora locale con valore assoluto accessibile; IP non aggiornati marcati ultimi noti; mai password o token.
 - **Bulk**: checkbox e barra con Sincronizza, Inventario, Aggiornamenti autorizzati, Riavvio, Spegni, WoL, Sposta; anteprima destinatari (online/offline) e impatto, conferma §4.5, esiti in Attività. Mai tutto il gruppo senza selezione o comando esplicito.
+- **Stato (TM-05, slice 1)**: lista minima senza albero, toolbar e azioni. Colonne Nome, Stato, Ultimo cambio di stato, Versione agent; aggiornamento live via SSE; stati loading, empty, error e stale. Lo stato vuoto rimanda al README perché la registrazione si fa dall'host finché non c'è Aggiungi dispositivo (TM-09). Online resta senza verde finché TM-06 non fissa il token `success` (§8).
 - **Ruoli**: tutti consultano. T: sincronizzazione, inventario, diagnostica, riavvio agent/PC, spegnimento, WoL, aggiornamenti già consentiti dalla policy. A: anche gruppi, spostamenti, profili, adozione, rimozione/revoca.
 
 ### 5.4 Adozione e Aggiungi dispositivo (11.5, 02) — TM-09 (simulata in TM-05) · A
