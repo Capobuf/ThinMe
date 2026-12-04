@@ -2,7 +2,7 @@ name: thinme-dev
 
 x-node:
   &node # Full image, not -slim: the Nest CLI watch needs `ps` to stop the previous server process.
-  image: node:24.23.0-trixie
+  image: node:26.14.0-trixie
   working_dir: /app
   volumes:
     - ..:/app

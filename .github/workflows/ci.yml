@@ -34,6 +34,8 @@ jobs:
         working-directory: agent
     steps:
       - uses: actions/checkout@v7
+      # The job container runs as a different user than the checkout owner; Go needs git for VCS stamping.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test ./...
