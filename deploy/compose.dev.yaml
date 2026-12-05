@@ -31,6 +31,10 @@ services:
       - ./mosquitto/mosquitto.dev.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto-data:/mosquitto/data
 
+  # Remote assistance viewer (SPEC 07.4): reached only by the server's tunnel, no published port.
+  guacd:
+    image: guacamole/guacd:1.6.0
+
   deps:
     <<: *node
     command: sh -c 'npm install && npm run prisma:generate -w server'
@@ -50,12 +54,16 @@ services:
       SECURE_COOKIES: 'false'
       # The Vite dev server is the one proxy in front: client addresses (sign-in rate limit) come from it.
       TRUST_PROXY: '1'
+      GUACD_HOST: guacd
+      GUACD_PORT: '4822'
     depends_on:
       deps:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
       mosquitto:
+        condition: service_started
+      guacd:
         condition: service_started
 
   web:

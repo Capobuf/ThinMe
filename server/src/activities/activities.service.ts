@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnApplicationBootstrap,
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
@@ -13,6 +14,7 @@ import { ConsoleEvents } from '../events.js';
 import type {
   Activity,
   ActivityTarget,
+  AssistEnd,
   Prisma,
 } from '../generated/prisma/client.js';
 import { page } from '../list-query.js';
@@ -72,6 +74,28 @@ const carriesConfig = (type: ActivityType) =>
 /** User name of the GNOME Remote Desktop credential; the password is generated for each session. */
 const ASSIST_USER = 'thinme';
 const ASSIST = 'il comando di assistenza';
+const assistMode = (config: Prisma.JsonValue | null) =>
+  (config as ConfigValues | null)?.['assist.mode'] ?? 'disabled';
+/** Nobody uses a sharing without its viewer: one that does not connect in time ends it. */
+const VIEWER_CONNECT_MS = 60_000;
+/** Simple timeout of a remote assistance, from its opening. */
+const ASSIST_MAX_MS = 60 * 60_000;
+/** What the viewer shows when the server ends its assistance. */
+const ENDED: Record<AssistEnd, string> = {
+  closed: 'La sessione di assistenza è stata terminata.',
+  disconnected: 'Il viewer si è scollegato: sessione di assistenza chiusa.',
+  remote_closed: 'Il dispositivo ha chiuso la connessione di assistenza.',
+  signed_out:
+    'La tua sessione della console è terminata o il tuo ruolo è cambiato: assistenza chiusa.',
+  policy:
+    'La configurazione del dispositivo non consente più questa assistenza: sessione chiusa.',
+  timeout: 'Tempo massimo della sessione di assistenza raggiunto.',
+  offline: 'Il dispositivo si è scollegato: sessione di assistenza chiusa.',
+  rebooted: 'Il dispositivo si è riavviato: sessione di assistenza chiusa.',
+  failed: 'L’apertura della sessione di assistenza non è riuscita.',
+  server_restart:
+    'Il server ThinMe si è riavviato: sessione di assistenza chiusa.',
+};
 
 type Target = ActivityTarget & { activity: Activity };
 
@@ -81,9 +105,13 @@ type Target = ActivityTarget & { activity: Activity };
  * Only `succeeded` means the agent verified the result.
  */
 @Injectable()
-export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
+export class ActivitiesService
+  implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy
+{
   private readonly logger = new Logger(ActivitiesService.name);
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+  /** The open viewer tunnel of each remote session (AssistTunnel): called with a message, it closes. */
+  readonly viewers = new Map<string, (message: string) => void>();
   // Pushes and syncs run one at a time: a device never gets two commands at once.
   private serial: Promise<unknown> = Promise.resolve();
 
@@ -100,6 +128,14 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
       select: { id: true, expiresAt: true },
     });
     for (const target of waiting) this.watch(target);
+  }
+
+  /** Viewer tunnels do not survive a restart: their sessions end, and realign() closes the sharing. */
+  async onApplicationBootstrap(): Promise<void> {
+    await this.prisma.remoteSession.updateMany({
+      where: { endedAt: null, endReason: null },
+      data: { endReason: 'server_restart', password: null },
+    });
   }
 
   onModuleDestroy(): void {
@@ -159,6 +195,8 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
    */
   realign(actorId: string | null, deviceIds?: string[]): Promise<void> {
     return this.inSerial(async () => {
+      await this.revokeDisallowed(deviceIds);
+      await this.sendCloses(deviceIds);
       const devices = await this.prisma.device.findMany({
         where: {
           id: deviceIds && { in: deviceIds },
@@ -264,20 +302,20 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
       const { activityId, targetIds } = await this.prisma.$transaction(
         async (tx) => {
           const device = await this.ready(tx, deviceId, 'assist', ASSIST);
-          const mode =
-            (device.desiredConfig as ConfigValues | null)?.['assist.mode'] ??
-            'disabled';
+          const mode = assistMode(device.desiredConfig);
           if (mode === 'disabled') {
             throw new ForbiddenException(
               'La configurazione del dispositivo non consente l’assistenza remota.',
             );
           }
-          const open = await tx.remoteSession.count({
+          const open = await tx.remoteSession.findFirst({
             where: { deviceId, endedAt: null },
           });
-          if (open > 0) {
+          if (open) {
             throw new ConflictException(
-              'Una sessione di assistenza è già aperta su questo dispositivo.',
+              open.endReason
+                ? 'La sessione di assistenza precedente è ancora in chiusura sul dispositivo.'
+                : 'Una sessione di assistenza è già aperta su questo dispositivo.',
             );
           }
           await tx.auditEvent.create({
@@ -305,31 +343,164 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Ends the assistance on the device. Also without a session on record: the agent's close is idempotent and
-   * also stops a sharing the server no longer knows about (e.g. opened after the server's own timeout).
+   * Termina: the session's access ends at once, and the device closes the sharing now or as soon as it can take
+   * the command (realign). Without a session to end the close is sent now: the agent's close is idempotent and
+   * also stops a sharing the server no longer knows about.
    */
-  closeAssist(actorId: string, deviceId: string): Promise<ActivityRef> {
-    return this.inSerial(async () => {
-      const { activityId, targetIds } = await this.prisma.$transaction(
-        async (tx) => {
-          const device = await this.ready(tx, deviceId, 'assist', ASSIST);
-          await tx.auditEvent.create({
-            data: { actorId, action: 'assist.close', targetId: deviceId },
-          });
-          return this.create(tx, 'assist_close', actorId, [device]);
-        },
-      );
+  async closeAssist(actorId: string, deviceId: string): Promise<void> {
+    const open = await this.prisma.remoteSession.findFirst({
+      where: { deviceId, endedAt: null, endReason: null },
+    });
+    if (open && (await this.endAssist(open.id, 'closed'))) {
+      await this.prisma.auditEvent.create({
+        data: { actorId, action: 'assist.close', targetId: deviceId },
+      });
+      return;
+    }
+    await this.inSerial(async () => {
+      const { targetIds } = await this.prisma.$transaction(async (tx) => {
+        const device = await this.ready(tx, deviceId, 'assist', ASSIST);
+        await tx.auditEvent.create({
+          data: { actorId, action: 'assist.close', targetId: deviceId },
+        });
+        return this.create(tx, 'assist_close', actorId, [device]);
+      });
       await this.dispatch(targetIds);
-      return { activityId };
+    });
+  }
+
+  /**
+   * Ends the access of a remote assistance at once: credential forgotten, viewer closed. realign() then closes
+   * the sharing on the device. False if it had already ended.
+   */
+  async endAssist(id: string, reason: AssistEnd): Promise<boolean> {
+    const [session] = await this.revoke({ id }, reason);
+    if (!session) return false;
+    await this.realign(null, [session.deviceId]);
+    return true;
+  }
+
+  /** Ends the assistance if its session has no viewer `ms` from now. */
+  expectViewer(id: string, ms: number, reason: AssistEnd): void {
+    this.later(ms, async () => {
+      if (!this.viewers.has(id)) await this.endAssist(id, reason);
     });
   }
 
   /** GNOME Remote Desktop does not survive a reboot: a hello from another boot ends the device's session. */
   async booted(deviceId: string, bootId: string): Promise<void> {
+    await this.finishSessions(
+      { deviceId, bootId: { not: bootId } },
+      'rebooted',
+    );
+  }
+
+  private async revoke(
+    where: Prisma.RemoteSessionWhereInput,
+    reason: AssistEnd,
+  ): Promise<{ id: string; deviceId: string }[]> {
+    const sessions = await this.prisma.remoteSession.findMany({
+      where: { ...where, endedAt: null, endReason: null },
+      select: { id: true, deviceId: true },
+    });
+    if (sessions.length === 0) return [];
     await this.prisma.remoteSession.updateMany({
-      where: { deviceId, endedAt: null, bootId: { not: bootId } },
+      where: { id: { in: sessions.map((s) => s.id) }, endReason: null },
+      data: { endReason: reason, password: null },
+    });
+    for (const { id, deviceId } of sessions) {
+      this.viewers.get(id)?.(ENDED[reason]);
+      this.changed(deviceId);
+    }
+    return sessions;
+  }
+
+  /** The sharing is over on the device: its sessions end, with `reason` if nothing ended their access before. */
+  private async finishSessions(
+    where: Prisma.RemoteSessionWhereInput,
+    reason: AssistEnd,
+  ): Promise<void> {
+    await this.revoke(where, reason);
+    await this.prisma.remoteSession.updateMany({
+      where: { ...where, endedAt: null },
       data: { endedAt: new Date(), password: null },
     });
+  }
+
+  /** A session opened in a mode the device's policy no longer allows ends (SPEC 07.5). */
+  private async revokeDisallowed(deviceIds?: string[]): Promise<void> {
+    const open = await this.prisma.remoteSession.findMany({
+      where: {
+        deviceId: deviceIds && { in: deviceIds },
+        endedAt: null,
+        endReason: null,
+      },
+      select: { id: true, viewOnly: true, device: true },
+    });
+    const disallowed = open.filter(
+      (session) =>
+        assistMode(session.device.desiredConfig) !==
+        (session.viewOnly ? 'view' : 'control'),
+    );
+    if (disallowed.length > 0) {
+      await this.revoke({ id: { in: disallowed.map((s) => s.id) } }, 'policy');
+    }
+  }
+
+  /**
+   * Closes the sharing of ended sessions on devices that can take the command now. A close that failed is not
+   * sent again by itself: Termina sends it, a new boot ends the session.
+   */
+  private async sendCloses(deviceIds?: string[]): Promise<void> {
+    const closing = await this.prisma.remoteSession.findMany({
+      where: {
+        deviceId: deviceIds && { in: deviceIds },
+        endedAt: null,
+        endReason: { not: null },
+        device: {
+          enrollment: 'adopted',
+          presence: 'online',
+          capabilities: { has: 'assist' },
+          targets: { none: { state: { in: OPEN } } },
+        },
+      },
+      select: {
+        createdAt: true,
+        device: {
+          select: {
+            id: true,
+            desiredRevision: true,
+            targets: {
+              where: { activity: { type: 'assist_close' } },
+              orderBy: { activity: { createdAt: 'desc' } },
+              take: 1,
+              select: {
+                state: true,
+                activity: { select: { createdAt: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    const devices = new Map(
+      closing
+        .filter(
+          ({
+            createdAt,
+            device: {
+              targets: [last],
+            },
+          }) =>
+            !(last?.state === 'failed' && last.activity.createdAt > createdAt),
+        )
+        .map(({ device }) => [device.id, device]),
+    );
+    if (devices.size === 0) return;
+    const { targetIds } = await this.prisma.$transaction((tx) =>
+      this.create(tx, 'assist_close', null, [...devices.values()]),
+    );
+    await this.dispatch(targetIds);
   }
 
   /** An adopted, online device whose agent announces the capability, with no command in progress. */
@@ -372,6 +543,7 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
    * that its outcome cannot be confirmed until the agent reports it.
    */
   async disconnected(deviceId: string): Promise<void> {
+    await this.revoke({ deviceId }, 'offline');
     const { count } = await this.prisma.activityTarget.updateMany({
       where: {
         deviceId,
@@ -680,20 +852,33 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** A session ends when its opening fails or expires, or once the agent closed the assistance. */
+  /**
+   * A session ends when its opening fails or expires, or once the agent closed the assistance. An opened one
+   * waits for its viewer and has a maximum duration.
+   */
   private async endSession(target: Target, state: ResultState) {
     const { type } = target.activity;
     if (type === 'assist_open' && (state === 'failed' || state === 'expired')) {
-      await this.prisma.remoteSession.updateMany({
-        where: { targetId: target.id, endedAt: null },
-        data: { endedAt: new Date(), password: null },
-      });
+      await this.finishSessions({ targetId: target.id }, 'failed');
     } else if (type === 'assist_close' && state === 'succeeded') {
-      await this.prisma.remoteSession.updateMany({
-        where: { deviceId: target.deviceId, endedAt: null },
-        data: { endedAt: new Date(), password: null },
+      await this.finishSessions({ deviceId: target.deviceId }, 'closed');
+    } else if (type === 'assist_open' && state === 'succeeded') {
+      const { id } = await this.prisma.remoteSession.findUniqueOrThrow({
+        where: { targetId: target.id },
       });
+      this.expectViewer(id, VIEWER_CONNECT_MS, 'timeout');
+      this.later(ASSIST_MAX_MS, () => this.endAssist(id, 'timeout'));
     }
+  }
+
+  private later(ms: number, task: () => Promise<unknown>): void {
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      task().catch((error: unknown) =>
+        this.logger.error(`Assistance timer: ${String(error)}`),
+      );
+    }, ms);
+    this.timers.add(timer);
   }
 
   private changed(deviceId: string): void {

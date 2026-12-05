@@ -19,6 +19,7 @@ import { Toaster } from '@/components/refine-ui/notification/toaster';
 import { useNotificationProvider } from '@/components/refine-ui/notification/use-notification-provider';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Activities } from './pages/activities';
+import { AssistViewer } from './pages/assist-viewer';
 import { DeviceShow } from './pages/device-show';
 import { Devices } from './pages/devices';
 import { GeneralSettings } from './pages/general-settings';
@@ -110,6 +111,16 @@ export default function App() {
               <Route path="/settings" element={<GeneralSettings />} />
               <Route path="/settings/users" element={<Users />} />
               <Route path="*" element={<ErrorComponent />} />
+            </Route>
+            {/* The assistance viewer takes the whole page, without the sidebar (UI.md §5.6). */}
+            <Route
+              element={
+                <Authenticated key="viewer">
+                  <Outlet />
+                </Authenticated>
+              }
+            >
+              <Route path="/devices/:id/assist" element={<AssistViewer />} />
             </Route>
             <Route
               element={

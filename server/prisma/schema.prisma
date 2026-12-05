@@ -313,7 +313,30 @@ model RemoteSession {
   /// Never returned by the API, never logged.
   password   String?
   createdAt  DateTime       @default(now())
+  /// Why the access ended; set first, the sharing on the device ends with endedAt (assist.close or a new boot).
+  endReason  AssistEnd?
   endedAt    DateTime?
 
   @@index([deviceId])
+}
+
+/// Why a remote assistance ended (SPEC 07.5).
+enum AssistEnd {
+  /// Termina, by the operator or another admin or technician.
+  closed
+  /// The viewer left: page closed, network lost, not back within the grace period.
+  disconnected
+  /// The device side ended the connection: the operativo logged out, the screen locked, sharing stopped.
+  remote_closed
+  /// The operator's console session ended: logout, expiry, revocation, role change, deactivation.
+  signed_out
+  /// The device's assistance policy changed.
+  policy
+  /// No viewer after the opening, or the maximum duration.
+  timeout
+  offline
+  rebooted
+  /// The opening failed or expired.
+  failed
+  server_restart
 }

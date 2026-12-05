@@ -302,6 +302,7 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 - Pagina dedicata in-app (non modal piccolo, non app esterna), massimo spazio; barra sottile con nome dispositivo, stato, sola visualizzazione/controllo, fullscreen, Termina sessione, ritorno al dettaglio.
 - Solo controlli realmente supportati dal backend; nessun secondo login; messaggi per offline, sessione bloccata. Mai interrompere l'RDP operativo.
 - Unattended secondo policy, senza modalità con consenso (decisione del 05/12, #35); l'operatore non può cambiare la policy. Niente chat, registrazione, file transfer. L escluso.
+- **Stato (#36)**: nel dettaglio dispositivo «Assistenza remota» è l'azione primaria (A/T) solo se adottato, online, con capability e policy attiva; altrimenti un testo dice perché (offline, agent da aggiornare, disattivata dalla configurazione, in corso con altro operatore, in chiusura, con «Riprova chiusura» se il dispositivo è online); per V nessuna azione. Viewer a pagina intera fuori dal layout: indietro, nome, stato (Connessione…/Connesso/Disconnesso), Controllo o Sola visione, schermo intero, Termina; errori in italiano sullo schermo con ritorno al dettaglio. Su HTTP (IP:porta) funzionano tastiera, mouse e schermo intero; clipboard non usata, Keyboard Lock non richiesto: le scorciatoie di sistema del browser (es. Alt+Tab) restano al client.
 
 ### 5.7 Profili: lista (11.7) — TM-07
 

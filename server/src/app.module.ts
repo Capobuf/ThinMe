@@ -16,6 +16,7 @@ import { ActivitiesController } from './activities/activities.controller.js';
 import { ActivitiesService } from './activities/activities.service.js';
 import { ConfigController } from './config/config.controller.js';
 import { ConfigService } from './config/config.service.js';
+import { AssistTunnel } from './devices/assist-tunnel.js';
 import { DevicesController } from './devices/devices.controller.js';
 import { DevicesService } from './devices/devices.service.js';
 import { EnrollmentService } from './devices/enrollment.service.js';
@@ -55,6 +56,7 @@ const FIELD_ERROR_MESSAGES: Record<string, string> = {
     MqttService,
     ConsoleEvents,
     ActivitiesService,
+    AssistTunnel,
     DevicesService,
     ConfigService,
     EnrollmentService,

@@ -622,7 +622,6 @@ describe('adoption, commands and configuration push', () => {
     expect(open).not.toHaveProperty('revision');
     const secret = (open.payload as { password: string }).password;
     expect(secret).toMatch(/^[\w-]{32}$/);
-    await assist('/close').expect(409); // one command at a time
     await agent.answer(open.commandId, { state: 'accepted' });
     await agent.answer(open.commandId, { state: 'running', phase: 'apply' });
     await agent.answer(open.commandId, { state: 'succeeded' });
@@ -645,18 +644,23 @@ describe('adoption, commands and configuration push', () => {
     ]);
     expect(await visible()).not.toContain(secret);
 
-    // Closed by the agent: the credential is gone from the server too.
-    const closed = (await assist('/close', admin).expect(202))
-      .body as ActivityRef;
+    // Termina: the credential is gone from the server at once, the session ends once the agent closed.
+    await assist('/close', admin).expect(204);
+    expect(await sessions()).toEqual([
+      expect.objectContaining({
+        password: null,
+        endReason: 'closed',
+        endedAt: null,
+      }),
+    ]);
     expect(
       await answer({ state: 'accepted' }, { state: 'succeeded' }),
     ).toMatchObject({ type: 'assist.close', payload: {} });
     await vi.waitFor(async () =>
-      expect((await target(closed.activityId)).state).toBe('succeeded'),
+      expect(await sessions()).toEqual([
+        expect.objectContaining({ password: null, endedAt: expect.any(Date) }),
+      ]),
     );
-    expect(await sessions()).toEqual([
-      expect.objectContaining({ password: null, endedAt: expect.any(Date) }),
-    ]);
 
     // Control: a session that could not open ends at once, and one never accepted expires.
     await allow('control');
@@ -690,23 +694,40 @@ describe('adoption, commands and configuration push', () => {
       1,
     );
 
-    // A reconnection keeps the session; a new boot ends it.
-    await assist().expect(202);
-    await answer({ state: 'accepted' }, { state: 'succeeded' });
-    await vi.waitFor(async () =>
-      expect((await sessions()).at(-1)!.password).not.toBeNull(),
-    );
+    // Offline ends the access at once; back from the same boot, the agent closes the sharing.
+    const opened = async () => {
+      await assist().expect(202);
+      await answer({ state: 'accepted' }, { state: 'succeeded' });
+      await vi.waitFor(async () =>
+        expect((await sessions()).at(-1)!.password).not.toBeNull(),
+      );
+    };
+    await opened();
     await disconnect(agent, first.deviceId);
+    expect((await sessions()).at(-1)).toMatchObject({
+      endReason: 'offline',
+      password: null,
+      endedAt: null,
+    });
     agent = await connectAgent(first, { ...hello, bootId });
-    expect((await sessions()).at(-1)).toMatchObject({ endedAt: null });
+    expect(await answer({ state: 'succeeded' })).toMatchObject({
+      type: 'assist.close',
+    });
+    await vi.waitFor(async () =>
+      expect((await sessions()).at(-1)!.endedAt).toEqual(expect.any(Date)),
+    );
+    // A new boot: nothing is shared any more.
+    await opened();
     await disconnect(agent, first.deviceId);
     agent = await connectAgent(first, { ...hello, bootId: randomUUID() });
     await vi.waitFor(async () =>
       expect((await sessions()).at(-1)).toMatchObject({
+        endReason: 'offline',
         password: null,
         endedAt: expect.any(Date),
       }),
     );
+    expect(agent.commands).toEqual([]);
 
     const after = await device(first.deviceId);
     for (const key of [
@@ -722,7 +743,7 @@ describe('adoption, commands and configuration push', () => {
       prisma.auditEvent.count({
         where: { action, targetId: first.deviceId },
       });
-    expect(await audits('assist.open')).toBe(4);
+    expect(await audits('assist.open')).toBe(5);
     expect(await audits('assist.close')).toBe(1);
   });
 

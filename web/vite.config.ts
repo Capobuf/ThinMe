@@ -20,11 +20,12 @@ export default defineConfig(({ command }) => {
       // The simulated agents reach the console by its Compose service name.
       allowedHosts: ['web'],
       // Keeps the browser's Host header (the server compares it with Origin) and adds X-Forwarded-For.
-      // Agents reach the broker over WebSocket on the same port as the console (SPEC 07.2).
+      // Agents reach the broker over WebSocket on the same port as the console (SPEC 07.2), and so does the
+      // remote assistance viewer's tunnel to the server.
       proxy:
         apiTarget && mqttTarget
           ? {
-              '/api': { target: apiTarget, xfwd: true },
+              '/api': { target: apiTarget, xfwd: true, ws: true },
               '/mqtt': { target: mqttTarget, ws: true },
             }
           : undefined,

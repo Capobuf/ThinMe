@@ -2,13 +2,14 @@ import {
   type HttpError,
   useCan,
   useCustomMutation,
+  useGetIdentity,
   useList,
   useShow,
   useWarnAboutChange,
 } from '@refinedev/core';
-import { MoreHorizontal } from 'lucide-react';
+import { MonitorPlay, MoreHorizontal } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { AdoptDialog } from '@/components/adopt-dialog';
 import {
   ConfigFields,
@@ -64,6 +65,7 @@ import type {
   Enrollment,
 } from '../../../server/src/devices/devices.types';
 import { useLiveDevices } from '../hooks/use-live-devices';
+import type { Identity } from '../providers';
 import { ActivityTable, TargetStatus } from './activities';
 import { DateTime, LastSeen, PresenceLabel, StaleNotice } from './devices';
 
@@ -255,6 +257,7 @@ export function DeviceShow() {
                 {access?.can && ADOPTABLE.includes(device.enrollment) && (
                   <Button onClick={() => setAdopting(true)}>Adotta</Button>
                 )}
+                <AssistAction device={device} />
               </>
             )
           }
@@ -363,6 +366,88 @@ export function DeviceShow() {
         </>
       )}
     </ListView>
+  );
+}
+
+/**
+ * Assistenza remota, the primary action of an adopted device (UI.md §5.5): opens the session and its viewer, or
+ * says why it cannot. The server checks role, device, agent and policy again.
+ */
+function AssistAction({ device }: { device: DeviceSummary }) {
+  const { data: access } = useCan({ resource: 'devices', action: 'assist' });
+  const { data: me } = useGetIdentity<Identity>();
+  const navigate = useNavigate();
+  const { mutate, mutation } = useCustomMutation<ActivityRef>();
+  if (!access?.can || device.enrollment !== 'adopted') return null;
+  const viewer = `/devices/${device.id}/assist`;
+  const { session, mode } = device.assist;
+  const unavailable = session
+    ? session.state === 'closing'
+      ? 'Assistenza in chiusura sul dispositivo'
+      : session.operator?.id !== me?.id &&
+        `Assistenza in corso: ${session.operator?.name ?? 'altro operatore'}`
+    : device.presence !== 'online'
+      ? 'Assistenza non disponibile: dispositivo offline'
+      : !device.capabilities.includes('assist')
+        ? 'Assistenza non disponibile: agent da aggiornare'
+        : mode === 'disabled' &&
+          'Assistenza disattivata dalla configurazione del dispositivo';
+  if (unavailable) {
+    return (
+      <>
+        <span role="status" className="text-sm text-muted-foreground">
+          {unavailable}
+        </span>
+        {/* A failed close is not repeated by itself: the operator sends it again. */}
+        {session?.state === 'closing' && device.presence === 'online' && (
+          <Button
+            variant="outline"
+            disabled={mutation.isPending}
+            onClick={() =>
+              mutate({
+                url: `/api/devices/${device.id}/assist/close`,
+                method: 'post',
+                values: {},
+                successNotification: false,
+                errorNotification: (error?: HttpError) => ({
+                  type: 'error',
+                  message: 'Chiusura non inviata',
+                  description: error?.message,
+                }),
+              })
+            }
+          >
+            Riprova chiusura
+          </Button>
+        )}
+      </>
+    );
+  }
+  return (
+    <Button
+      disabled={mutation.isPending}
+      onClick={() =>
+        session
+          ? void navigate(viewer)
+          : mutate(
+              {
+                url: `/api/devices/${device.id}/assist`,
+                method: 'post',
+                values: {},
+                successNotification: false,
+                errorNotification: (error?: HttpError) => ({
+                  type: 'error',
+                  message: 'Assistenza non avviata',
+                  description: error?.message,
+                }),
+              },
+              { onSuccess: () => void navigate(viewer) },
+            )
+      }
+    >
+      <MonitorPlay aria-hidden />
+      Assistenza remota
+    </Button>
   );
 }
 
