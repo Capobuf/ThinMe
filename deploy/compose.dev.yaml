@@ -44,6 +44,11 @@ services:
       MQTT_URL: mqtt://mosquitto:1883
       MQTT_USERNAME: admin
       MQTT_PASSWORD: thinme-dev-broker
+      BETTER_AUTH_SECRET: thinme-dev-session-secret-not-for-production
+      # The dev console is plain HTTP: cookies marked Secure would never be sent back.
+      SECURE_COOKIES: 'false'
+      # The Vite dev server is the one proxy in front: client addresses (sign-in rate limit) come from it.
+      TRUST_PROXY: '1'
     depends_on:
       deps:
         condition: service_completed_successfully

@@ -1770,7 +1770,8 @@ Stato: lo stack base è **deciso**. Architettura minima, librerie candidate e ri
 - **Rete**: LAN via IP:porta HTTP/WS, senza DNS, certificati o reverse proxy esterno obbligatori; HTTPS/WSS opzionale.
 - **RDP e assistenza**: RDP diretto dal thin client al server RDS, mai attraverso il manager. Assistenza web integrata obbligatoria; backend scelto dopo TM-03.
 - **Versioni base** (TM-01, 04/12/2026): Node.js **26 LTS** (decisione utente), TypeScript 6.0, NestJS 12 (ESM), Prisma 7 con adapter `pg`, React 19, Vite 8, Tailwind 4, PostgreSQL 18, Mosquitto 2.1, Go ≥ 1.26 (toolchain CI 1.27). Versioni esatte in `package-lock.json`, `deploy/compose.dev.yaml` e `agent/go.mod`. TypeScript 7.0 verificato e non adottato: `@nestjs/cli` 12 richiede l'API di compilazione (prevista in 7.1) e `tsc --watch` 7.0.2 non rileva le modifiche sui bind mount; da rivalutare con TS 7.1.
-- **Librerie qualificate** (TM-05, 04/12/2026): Mosquitto Dynamic Security per identità e ACL dei device; `paho.golang` autopaho nell'agent; Ajv (JSON Schema 2020-12) nel server e `santhosh-tekuri/jsonschema` nei test Go, sullo stesso schema in `protocol/`; auth senza libreria dedicata (10).
+- **Librerie qualificate** (TM-05, 04/12/2026): Mosquitto Dynamic Security per identità e ACL dei device; `paho.golang` autopaho nell'agent; Ajv (JSON Schema 2020-12) nel server e `santhosh-tekuri/jsonschema` nei test Go, sullo stesso schema in `protocol/`.
+- **Fondamenta applicative** (decisione 05/12/2026, TM-06): **Better Auth** con plugin Admin e adapter Prisma per account, sessioni e gestione utenti (10); **Refine** (core, router React Router, data provider `simple-rest`, React Hook Form, TanStack Table) con i blocchi shadcn ufficiali del registry Refine per la console (09.3); `@nestjs/swagger` per OpenAPI e `class-validator` con `ValidationPipe` per i DTO (12.4). Niente Passport né doppio sistema auth. **Regola di riuso** (`AGENTS.md` §4): prima di implementare una funzionalità comune si verificano framework, plugin ufficiali, blocchi e librerie mantenute. Nest Extended e pg-boss restano candidati da qualificare quando servono, non installati in anticipo. Versioni esatte nel lockfile.
 
 ### 09.1 — Architettura minima
 
@@ -1783,8 +1784,8 @@ Stato: lo stack base è **deciso**. Architettura minima, librerie candidate e ri
 ### 09.2 — Dipendenze e limiti
 
 - **Server**: Node.js 26 LTS (deciso, vedi Versioni base), NestJS stable, TypeScript strict, adapter Express, moduli/controller/service/guard ordinari. Vietati NestJS microservices, CQRS/event sourcing, DDD stratificato, repository generici sopra Prisma, DI aggiuntiva, plugin framework.
-- **Contratti**: REST con OpenAPI e DTO validati a runtime; client frontend generato se evita divergenze. Un solo meccanismo di validazione per contratto, senza duplicare a mano DTO, schema o tipi. Payload MQTT versionati e verificati in Go e TS (12).
-- **Auth**: un solo sistema locale con libreria mantenuta (scelta in 10). Nessun SSO, OIDC o Keycloak obbligatorio.
+- **Contratti**: REST con OpenAPI e DTO validati a runtime (12.4); client frontend generato se evita divergenze. Un solo meccanismo di validazione per contratto, senza duplicare a mano DTO, schema o tipi. Payload MQTT versionati e verificati in Go e TS (12).
+- **Auth**: un solo sistema locale, Better Auth (10). Nessun SSO, OIDC o Keycloak obbligatorio.
 - **Real-time**: SSE nativo NestJS verso il browser, REST per le azioni. Il browser non usa MQTT; nessun server WebSocket generale oltre al viewer. Riconnessione con resync dal DB, stream log a buffer limitato.
 - **Operazioni sui device**: record di attività con transizioni, ACK e scadenze nel DB (12), senza motore job/workflow. Scheduler semplice in-process per manutenzione/retention, a concorrenza limitata; stato persistito per il recovery, mai azioni critiche affidate solo a timer in RAM. Niente pg-boss, BullMQ, Redis o worker separato finché carico o affidabilità non ne dimostrano il bisogno. Idempotenza e anti-replay dei comandi disruptive obbligatori.
 - **Log**: strutturati (Pino candidato), ingest dagli agent a batch con quote e retention (07), in PostgreSQL. Elasticsearch, Loki e Grafana non obbligatori; partizionamento o worker separato solo su misure. L'ingest non deve saturare il controllo dei device.
@@ -1792,7 +1793,7 @@ Stato: lo stack base è **deciso**. Architettura minima, librerie candidate e ri
 
 ### 09.3 — Frontend
 
-- **Librerie**: React Router (unico), TanStack Query, React Hook Form dove utile. Esclusi Redux o altri store globali non necessari, Next.js/SSR, librerie UI concorrenti o enterprise a pagamento non richieste.
+- **Librerie**: Refine come base della console: `authProvider` sul client Better Auth, `dataProvider` `simple-rest` sull'API REST, `routerProvider` React Router (unico router), `accessControlProvider` che rispecchia i ruoli (il server resta l'autorità), TanStack Query solo tramite Refine, React Hook Form tramite `@refinedev/react-hook-form`, TanStack Table tramite `@refinedev/react-table`. Layout, login, tabelle, form e notifiche partono dai blocchi shadcn del registry Refine, adattati (italiano, solo tema chiaro). I flussi non CRUD (adozione, assistenza, MQTT) non si forzano nelle astrazioni Refine. Esclusi Redux o altri store globali non necessari, Next.js/SSR, librerie UI concorrenti o enterprise a pagamento non richieste.
 - **Tabelle e albero**: una DataTable riutilizzabile su TanStack Table (guida shadcn) per ricerca, filtri, ordinamento, paginazione, selezione e azioni necessarie. Albero dei gruppi semplice e accessibile; drag-and-drop e virtualizzazione solo se servono.
 - **Layout**: unico, con design token comuni; componenti condivisi solo con riuso reale. Vietati componenti ipergenerici, editor di layout, dashboard configurabili, grafici decorativi, temi multipli. Regole UX in 11 e `docs/UI.md`; shadcn da solo non garantisce la qualità estetica.
 
@@ -1816,12 +1817,12 @@ Recepite in `AGENTS.md` alla radice del repository, che fa fede.
 ### Gate e punti aperti
 
 - **Vertical slice minimo** (confluisce nel Gate B, 13.2): avvio dev, login locale IP:porta HTTP, adozione simulata e lista/albero dispositivi, profilo/override, comando MQTT con ACK e reconnect, log live via SSE, migrazione DB, modifiche frontend/backend senza rebuild manuale. In più un PoC di assistenza integrata e i test 04/06/07.
-- Da qualificare: versioni esatte, libreria auth, librerie UI complementari, layout Compose e reverse proxy, backend di assistenza (TM-03).
+- Da qualificare: layout Compose e reverse proxy di produzione (TM-12), backend di assistenza (TM-03).
 - Nessun confronto con altri stack, salvo incompatibilità concreta.
 
 ## 10 — Utenti, ruoli e autorizzazioni della console
 
-Stato: **baseline proposta** del 03/12/2026. Ruoli e matrice sono da confermare. Login, sessioni e primo admin sono implementati e testati in TM-05 (vedi Implementazione); ruoli e gestione utenti in TM-06.
+Stato: ruoli fissi Amministratore/Tecnico/Sola lettura confermati come baseline (05/12/2026); la matrice di dettaglio resta proposta. Setup, login, sessioni, utenti e ruoli sono implementati e testati in TM-06 (vedi Implementazione); i permessi delle funzioni future si applicano nelle rispettive slice.
 
 Vincoli (decisioni 00/07/09):
 
@@ -1831,10 +1832,10 @@ Vincoli (decisioni 00/07/09):
 
 ### Accesso
 
-- **Account**: username univoco + password, nome visualizzato, ruolo. Creati dall'admin, nessuna registrazione pubblica. Email e SMTP mai richiesti (email facoltativa come contatto).
+- **Account** (decisione 05/12/2026): email univoca e obbligatoria (un indirizzo reale, niente email fittizie) + password, nome visualizzato, ruolo. Creati dall'admin, nessuna registrazione pubblica. SMTP facoltativo: setup, login e reset da admin funzionano senza; il recupero via email richiede SMTP configurato (non ancora previsto).
 - **Primo admin**: creato nel setup iniziale, protetto da inizializzazione locale o token monouso. Nessuna password di default; il setup non si riapre dopo un restart. Recovery/reset admin documentato, dall'host Docker autorizzato.
 - **Gestione**: cambio password personale, cambio iniziale su richiesta admin (da confermare), reset da admin, attivazione/disattivazione. Disattivazione, reset e cambio ruolo revocano le sessioni. Vietato rimuovere, disattivare o declassare l'ultimo admin attivo. Attribuzione storica conservata; password mai visualizzabili.
-- **Sessioni**: server-side in PostgreSQL, cookie `HttpOnly`/`SameSite` (`Secure` con HTTPS), Origin/CSRF sulle mutazioni, throttling del login, hash con libreria consolidata. Niente JWT custom, Redis o servizi auth separati. Su HTTP solo un avviso breve, nessun blocco. Permessi sempre verificati lato server.
+- **Sessioni**: server-side in PostgreSQL, cookie `HttpOnly`/`SameSite` (`Secure` con HTTPS), Origin/CSRF sulle mutazioni, throttling del login, hash della libreria. Niente JWT custom, Redis o servizi auth separati. Su HTTP solo un avviso breve, nessun blocco. Permessi sempre verificati lato server.
 
 ### Ruoli fissi
 
@@ -1857,16 +1858,17 @@ Vincoli (decisioni 00/07/09):
 
 ### Implementazione
 
-- **Modulo**: un solo modulo auth NestJS (guard di autenticazione e di ruolo), sul PostgreSQL esistente.
-- **Scelta (TM-05, 04/12/2026, da confermare)**: niente Passport, `express-session` o Better Auth (il plugin Username richiede l'email). Per account locali con username e password aggiungerebbero dipendenze e uno store senza coprire requisiti in più. Nessun protocollo o crittografia proprietaria:
-  - sessioni in PostgreSQL via Prisma; cookie `HttpOnly`, `SameSite=Strict`, `Path=/api`, `Secure` con HTTPS, durata 12 h; nel DB solo lo SHA-256 del token casuale;
-  - password con `scrypt` di `node:crypto` (N=2^16, r=8, p=1, salt casuale), confronto a tempo costante;
-  - guard globale: autenticazione su ogni rotta salvo quelle marcate pubbliche; sulle mutazioni l'`Origin` deve coincidere con `Host`, quindi un reverse proxy deve conservare `Host`;
-  - throttling in memoria (un solo processo): 5 errori in 15 min per username → `429`. Limite: chiunque può bloccare il login di un username per 15 min.
-- **Primo admin** (TM-05): comando dall'host Docker (`cli admin`, README), password casuale mostrata una sola volta; rilanciarlo reimposta la password e chiude le sessioni (recovery). Pagina di setup in TM-06.
-- **Unicità**: mai due sistemi auth; scelta qualificata nel vertical slice.
+- **Libreria** (decisione 05/12/2026, TM-06): Better Auth con plugin Admin e adapter Prisma sul PostgreSQL esistente, montato direttamente su `/api/auth/*` (handler Node prima del body parser di Nest). La libreria gestisce hash delle password, sessioni, cookie, controllo Origin, rate limit, creazione utenti, reset/cambio password, disattivazione (`ban`) e revoca delle sessioni. ThinMe aggiunge solo le regole mancanti:
+  - guard globale Nest: sessione Better Auth su ogni rotta salvo quelle pubbliche, ruoli con `@Roles`, `Origin` uguale a `Host` sulle mutazioni (un reverse proxy deve conservare `Host`);
+  - `/api/users` con le regole ThinMe al posto delle rotte HTTP del plugin Admin, disabilitate insieme a `/update-user` (impersonation e gestione diretta non esposte; il server usa le stesse API lato server): ultimo amministratore attivo protetto anche con richieste concorrenti (lock transazionale `pg_advisory_xact_lock`), revoca delle sessioni dopo cambio ruolo, reset e disattivazione, audit di ogni modifica;
+  - lo stream SSE ricontrolla la sessione a ogni keepalive (10 s) e si chiude quando la sessione è terminata (logout, scadenza, revoca).
+- **Configurazione**: `BETTER_AUTH_SECRET` obbligatorio (firma dei cookie; cambiarlo chiude tutte le sessioni); `SECURE_COOKIES` obbligatorio, `true` quando i browser arrivano in HTTPS (cookie `__Secure-thinme.session_token`), `false` per HTTP in LAN (`thinme.session_token`); cookie `HttpOnly`, `SameSite=Strict`, sessione di 12 h rinnovata ogni ora. `baseURL` non è impostato perché la console si raggiunge per IP o per nome: l'origine si ricava dalla richiesta (Better Auth lo segnala con un warning all'avvio) e sono fidate solo `http://` e `https://` sull'Host della richiesta. Rate limit di Better Auth per indirizzo client: 3 tentativi di accesso ogni 10 s. L'indirizzo è il peer TCP; dietro un reverse proxy `TRUST_PROXY` (sintassi Express) indica gli hop fidati per `X-Forwarded-For`, da impostare solo se il server è raggiungibile esclusivamente attraverso il proxy.
+- **Setup** (TM-06): `setup-token` dall'host stampa un token monouso valido un'ora (nel DB solo lo SHA-256); la pagina di setup chiede token, nome azienda, indirizzo del server (`http://IP:porta` ammesso) e primo amministratore. Il completamento è atomico e non si riapre dopo un restart.
+- **Recovery** (TM-06): `admin <email>` dall'host imposta una nuova password casuale mostrata una volta, ruolo amministratore, account riattivato e sessioni chiuse (API interne di Better Auth); audit `user.recover`.
+- **Migrazione da TM-05**: l'auth custom (username, `scrypt`, sessioni proprie) è rimossa senza fallback. Gli account TM-05 non avevano email e usavano un hash incompatibile: la migrazione li elimina con le loro sessioni (nessun dato li referenziava), le identità dei dispositivi restano intatte e il setup si riapre per creare il primo amministratore.
+- **Audit**: tabella `AuditEvent` (attore, azione, target, data) per setup, impostazioni e utenti (`user.create`, `user.update`, `user.role`, `user.deactivate`, `user.activate`, `user.password_reset`, `user.recover`); consultazione in TM-16.
 - **Esclusi**: organization/impersonation, self-signup, social login, OAuth/LDAP/AD/SAML, MFA obbligatoria, API key utente, gestore ruoli generico. Token degli agent distinti (07, 12).
-- **UI Impostazioni > Utenti**: tabella nome/username/ruolo/stato con ricerca; crea, modifica, disattiva e reset in dialog; profilo personale e logout; menu per ruolo, nessun pannello permessi complesso.
+- **UI Impostazioni > Utenti**: tabella nome/email/ruolo/stato con ricerca e ordinamento; crea, modifica, reimposta password e disattiva/riattiva in dialog; profilo personale (cambio password, che chiude le altre sessioni) e logout nel menu utente; menu per ruolo, nessun pannello permessi complesso.
 
 ### Criteri di accettazione
 
@@ -1877,10 +1879,10 @@ Vincoli (decisioni 00/07/09):
 
 ### Punti aperti
 
-- Matrice dei ruoli e limiti specifici da confermare prima del freeze (TM-06).
+- Matrice di dettaglio dei ruoli per le funzioni delle slice successive.
 - Cambio password iniziale su richiesta admin da confermare.
-- Auth senza libreria dedicata (Implementazione): scelta da confermare.
-- Revoca: logout o scadenza della sessione non chiudono uno stream SSE già aperto; le richieste successive ricevono `401` e la console torna al login (TM-06).
+- Recupero password via email: richiede SMTP, non previsto nell'MVP.
+- Revoca: lo stream SSE si chiude entro un keepalive (10 s) dalla fine della sessione; il viewer di assistenza si verifica nella sua slice (TM-14).
 
 ## 12 — Modello dati, API e comunicazione agent-server
 
@@ -1902,8 +1904,8 @@ Vincoli:
 
 Entità minime (nomi indicativi):
 
-- **Settings**: singleton con nome azienda, URL manager, timezone, logging/retention globali, default previsti. La radice aziendale è l'unico `Group` root, che prende il nome da Settings: non due gerarchie né tenant.
-- **User**: username univoco normalizzato, `displayName`, ruolo fisso, `active`, hash e sessioni secondo la libreria auth (10). Storico attribuito anche dopo la disattivazione.
+- **Settings**: singleton con nome azienda, URL manager, timezone, logging/retention globali, default previsti (TM-06: nome azienda, URL manager, stato del setup). La radice aziendale è l'unico `Group` root, che prende il nome da Settings: non due gerarchie né tenant.
+- **User** (TM-06, modello Better Auth): email univoca, nome, ruolo fisso, `banned` per la disattivazione; password in `Account` e sessioni in `Session` secondo la libreria (10). Storico attribuito anche dopo la disattivazione (`AuditEvent`).
 - **Group**: UUID, `parentId`, nome, `policyMode` `INHERIT`/`ASSIGN`/`NONE`, `profileId` solo con `ASSIGN`, `overrides` JSONB sparsi, revisione, date.
   - Un solo root, non cancellabile, solo `ASSIGN` o `NONE`; `parentId` obbligatorio per gli altri.
   - Vietati cicli, orfani, self-parent ed eliminazione di gruppi/profili in uso senza riassegnazione.
@@ -2018,10 +2020,11 @@ Test anche su `false`/`0`/vuoto, cambio gruppo, concorrenza e override incompati
 - **Accesso**: cookie di sessione per la console (10); identità distinta per enrollment e agent. Autorizzazione server-side su ogni endpoint e risorsa: la UI non decide i permessi.
 - **Errori**: `code` stabile, `message`, `fieldErrors` se utili, `correlationId`. Codici: `400` validazione, `401`/`403` accesso, `404` assenza, `409` conflitto di revisione o operazione incompatibile, `5xx` errore effettivo. Mai `200` con errore nascosto.
 - **Liste**: paginazione coerente, filtri dichiarati, sorting in whitelist, limiti, cursor per i log.
+- **Contratto implementato** (TM-06): prefisso `/api`; OpenAPI generato da `@nestjs/swagger` (plugin del Nest CLI su `*.dto.ts` e `*.types.ts`), consultabile su `/api/docs` e `/api/openapi.json`. Liste nel formato del data provider `simple-rest` di Refine: `_start`/`_end` (massimo 100 righe), `_sort`/`_order` su una colonna in whitelist, ricerca libera `q`, totale nell'header `X-Total-Count`. `ValidationPipe` globale con whitelist dei campi (campi non previsti rifiutati). Errori `{ statusCode, message, errors? }`: `message` in italiano mostrabile all'utente, `errors` per campo nei `400`, `code` stabile per gli errori di autenticazione. `correlationId` non ancora introdotto.
 
 Famiglie indicative (nessun endpoint vuoto solo perché elencato):
 
-- **Setup e auth**: `/setup` (one-time), `/auth/login`, `/auth/logout`, `/auth/me`, `/users`, `/settings`, `/server/status`; recovery come in 10.
+- **Setup e auth** (TM-06): `/setup` (one-time), `/auth/*` di Better Auth (`sign-in/email`, `sign-out`, `get-session`, `change-password`), `/users`, `/settings/general`; `/server/status` in TM-16; recovery come in 10.
 - **Configurazione**: `/groups`, `/profiles`, `/devices`, `/applications`, `/assets` con CRUD tipizzati, assegnazioni, move, override/reset e vincoli di eliminazione.
   - `GET /devices/:id/configuration` restituisce valore effettivo redatto, origine, revisioni e stato.
   - Preview e save per gruppo/profilo/device passano dal resolver; mai accettare config effettiva calcolata nel browser.
@@ -2146,7 +2149,7 @@ Gli UUID sono segnaposto, non fixture.
 - **SSE**: un flusso autorizzato per sessione browser, più uno per il live log se serve al backpressure. REST resta autorevole.
 - **Eventi**: `device.changed`, `activity.changed`, `enrollment.changed`, `config.changed`, `support.changed`, `log.batch`. Solo ID e dati minimi redatti, per l'invalidazione selettiva (TanStack Query).
 - **Riconnessione SSE**: snapshot e storico con cursor. `Last-Event-ID` solo con buffer valido, altrimenti refetch dichiarato. Niente event store, replay infinito, reload o polling; selezione e filtri preservati.
-- **Revoca**: la revoca di sessione o ruolo chiude stream e viewer (10).
+- **Revoca**: la revoca di sessione o ruolo chiude stream e viewer (10). Implementato per lo stream (TM-06): la sessione è ricontrollata a ogni keepalive e lo stream chiuso se non è più valida; la console ricontrolla allora la sessione e torna al login.
 - **Keepalive del flusso** (TM-05): evento `keepalive` ogni 10 s, solo di trasporto e non legato alla presenza dei device. Se per 25 s non arriva nulla, la console riapre il flusso e ricarica i dati, perché un proxy o una rete caduta possono lasciare aperta una connessione morta (verificato con il proxy di sviluppo Vite). Un reverse proxy non deve bufferizzare `/api/events`.
 - **Storage**: log in PostgreSQL a batch con retention/quote e indici misurati.
 - **Ingest indisponibile**: buffer bounded sull'agent, limiti di rate, DEBUG a priorità bassa, gap/drop segnalati. Comandi e RDP non si bloccano.
@@ -2378,8 +2381,10 @@ Valgono le regole di `AGENTS.md` (scope, workflow Git, divieti, verifica). In pi
 
 - **Dipende da**: TM-01, TM-05 (auth e slice).
 - **Scope (09/10/11)**:
-  - **Auth**: un modulo con libreria qualificata; username/password, primo admin, azienda/URL, sessioni PostgreSQL, ruoli fissi (10), reset e revoca, ultimo admin protetto. HTTP LAN supportato; nessun SMTP/SSO/PKI obbligatorio.
-  - **UI**: AppShell shadcn, sidebar/menu, login/setup, utenti e profilo; componenti comuni DataTable/Form/Status/Error/Empty secondo `docs/UI.md`; nessuna UI alternativa.
+  - **Auth**: Better Auth + plugin Admin (decisione 05/12/2026); email/password, primo admin, azienda/URL, sessioni PostgreSQL, ruoli fissi (10), reset e revoca, ultimo admin protetto, migrazione dell'auth custom di TM-05. HTTP LAN supportato; nessun SMTP/SSO/PKI obbligatorio.
+  - **UI**: Refine + blocchi shadcn del registry Refine; AppShell, sidebar/menu, login/setup, utenti e profilo, Impostazioni › Generali, Panoramica senza contatori inventati; componenti comuni DataTable/Form/Status/Error/Empty secondo `docs/UI.md`; nessuna UI alternativa.
+  - **API**: OpenAPI, `ValidationPipe`, contratto unico per liste ed errori compatibile con Refine (12.4).
+- **Stato**: implementato nell'issue GitHub #1 (evidenze nella PR).
 - **Accettazione**: setup da zero e dopo restart; RBAC su API/UI e revoca; ruoli e stati; layout a 1280×720 e 1440×900; hot reload. La matrice dei ruoli va confermata prima del freeze.
 
 #### TM-07 — Gruppi, profili, resolver ed editor riutilizzabile

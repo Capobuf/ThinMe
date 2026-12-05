@@ -69,8 +69,8 @@ describe('device presence', () => {
     const prisma = app.get(PrismaService);
     await prisma.device.deleteMany();
     await prisma.user.deleteMany();
-    await createUser(app, 'admin', password);
-    cookie = await login(app, 'admin', password);
+    await createUser(app, 'admin@example.test', password, 'admin');
+    cookie = await login(app, 'admin@example.test', password);
     await connected();
     const { client } = app.get(MqttService);
     first = await createDevice(prisma, client, 'TC-A');
