@@ -12,7 +12,7 @@ import { Link, useSearchParams } from 'react-router';
 import { AdoptDialog } from '@/components/adopt-dialog';
 import { ConfigFields, SaveError } from '@/components/config-editor';
 import { useConfigSave, useConfiguration } from '@/hooks/use-config';
-import { MoveDialog } from '@/components/group-dialogs';
+import { FormDialog, MoveDialog } from '@/components/group-dialogs';
 import { groupPath } from '@/lib/groups';
 import {
   ListView,
@@ -66,6 +66,7 @@ import { DateTime, LastSeen, PresenceLabel, StaleNotice } from './devices';
 const CAPABILITIES: Record<string, string> = {
   adoption: 'Adozione',
   desktop: 'Desktop e autorizzazioni',
+  reboot: 'Riavvio',
 };
 
 // Devices with a configuration: approved, being adopted or adopted.
@@ -99,12 +100,18 @@ export function DeviceShow() {
   const device = data?.data;
   const { data: access } = useCan({ resource: 'devices', action: 'edit' });
   const { data: syncAccess } = useCan({ resource: 'devices', action: 'sync' });
+  const { data: rebootAccess } = useCan({
+    resource: 'devices',
+    action: 'reboot',
+  });
   const groups = useList<GroupSummary>({
     resource: 'groups',
     pagination: { mode: 'off' },
   }).result.data;
   const [moving, setMoving] = useState(false);
   const [adopting, setAdopting] = useState(false);
+  const [rebooting, setRebooting] = useState(false);
+  const canReboot = !!rebootAccess?.can && device?.enrollment === 'adopted';
   const sync = useCustomMutation<ActivityRef>();
   const configured = !!device && CONFIGURED.includes(device.enrollment);
   const path = device && groupPath(groups, device.groupId);
@@ -150,7 +157,7 @@ export function DeviceShow() {
                     Sincronizza
                   </Button>
                 )}
-                {access?.can && (
+                {(access?.can || canReboot) && (
                   <DropdownMenu>
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -167,9 +174,16 @@ export function DeviceShow() {
                       <TooltipContent>Altre azioni</TooltipContent>
                     </Tooltip>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => setMoving(true)}>
-                        Sposta
-                      </DropdownMenuItem>
+                      {access?.can && (
+                        <DropdownMenuItem onSelect={() => setMoving(true)}>
+                          Sposta
+                        </DropdownMenuItem>
+                      )}
+                      {canReboot && (
+                        <DropdownMenuItem onSelect={() => setRebooting(true)}>
+                          Riavvia
+                        </DropdownMenuItem>
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
@@ -264,6 +278,9 @@ export function DeviceShow() {
               onClose={() => setAdopting(false)}
             />
           )}
+          {rebooting && (
+            <RebootDialog device={device} onClose={() => setRebooting(false)} />
+          )}
           {moving && (
             <MoveDialog
               name={device.name}
@@ -277,6 +294,56 @@ export function DeviceShow() {
         </>
       )}
     </ListView>
+  );
+}
+
+/**
+ * Riavvia (UI.md §4.5): one device, with the interruption of the session. The server checks the same
+ * conditions again; the outcome arrives in the activities through SSE.
+ */
+function RebootDialog({
+  device,
+  onClose,
+}: {
+  device: DeviceSummary;
+  onClose: () => void;
+}) {
+  const { mutate, mutation } = useCustomMutation<ActivityRef>();
+  const blocker =
+    device.presence !== 'online'
+      ? 'Il dispositivo è offline: il riavvio parte solo con il dispositivo collegato.'
+      : !device.capabilities.includes('reboot') &&
+        'L’agent di questo dispositivo non supporta il riavvio: va aggiornato.';
+  return (
+    <FormDialog
+      title={`Riavvia ${device.name}`}
+      description="Il dispositivo si riavvia subito: la sessione dell’account operativo e la connessione RDP si interrompono e il lavoro non salvato va perso."
+      action="Riavvia"
+      destructive
+      pending={mutation.isPending}
+      disabled={!!blocker}
+      error={mutation.error as HttpError | null}
+      onSubmit={() =>
+        mutate(
+          {
+            url: `/api/devices/${device.id}/reboot`,
+            method: 'post',
+            values: {},
+            successNotification: {
+              type: 'success',
+              message: 'Riavvio richiesto',
+              description:
+                'L’esito compare nelle attività quando il dispositivo si ricollega dopo il riavvio.',
+            },
+            errorNotification: false,
+          },
+          { onSuccess: onClose },
+        )
+      }
+      onClose={onClose}
+    >
+      {blocker && <p className="text-sm text-destructive">{blocker}</p>}
+    </FormDialog>
   );
 }
 
@@ -445,8 +512,9 @@ function RecentActivities({ deviceId }: { deviceId: string }) {
                     </span>
                     <span className="text-xs text-muted-foreground">
                       <DateTime value={activity.createdAt} /> ·{' '}
-                      {activity.actor?.name ?? 'Sistema'} · revisione{' '}
-                      {target.revision}
+                      {activity.actor?.name ?? 'Sistema'}
+                      {target.revision !== null &&
+                        ` · revisione ${target.revision}`}
                     </span>
                   </div>
                   <TargetStatus target={target} />

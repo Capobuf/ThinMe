@@ -74,12 +74,24 @@ func decodeCommand(data []byte) (commandMessage, error) {
 		return c, fmt.Errorf("schemaVersion %d non supportata", c.SchemaVersion)
 	case !uuidPattern.MatchString(c.CommandID):
 		return c, fmt.Errorf("commandId non valido")
-	case c.Type != "device.adopt" && c.Type != "config.apply":
+	case c.ExpiresAt.IsZero():
+		return c, fmt.Errorf("scadenza mancante")
+	}
+	switch c.Type {
+	case "device.adopt", "config.apply":
+		if c.Revision < 1 || c.Payload.Config == nil {
+			return c, fmt.Errorf("revisione o configurazione mancanti")
+		}
+		if c.Type == "device.adopt" && c.Payload.Credentials == nil {
+			return c, fmt.Errorf("password mancanti")
+		}
+	case "device.reboot":
+		// A power command never carries configuration.
+		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil {
+			return c, fmt.Errorf("il riavvio non ha revisione né configurazione")
+		}
+	default:
 		return c, fmt.Errorf("tipo di comando %q non supportato", c.Type)
-	case c.ExpiresAt.IsZero() || c.Revision < 1 || c.Payload.Config == nil:
-		return c, fmt.Errorf("scadenza, revisione o configurazione mancanti")
-	case c.Type == "device.adopt" && c.Payload.Credentials == nil:
-		return c, fmt.Errorf("password mancanti")
 	}
 	if p := c.Payload.Credentials; p != nil {
 		if !hashPattern.MatchString(p.Admin) || (p.User != "" && !hashPattern.MatchString(p.User)) {
@@ -120,8 +132,10 @@ type state struct {
 	LogoutBoot     string   `json:"logoutBoot,omitempty"`
 	LogoutSessions []string `json:"logoutSessions,omitempty"`
 	// Command started and not finished: after a crash it is reported as interrupted, never run again.
-	Running  string    `json:"running,omitempty"`
-	Adoption *adoption `json:"adoption,omitempty"`
+	Running string `json:"running,omitempty"`
+	// Boot in which the running device.reboot called systemctl: its result comes from another boot.
+	RebootFrom string    `json:"rebootFrom,omitempty"`
+	Adoption   *adoption `json:"adoption,omitempty"`
 	// Final results of the latest commands: a duplicate gets the same answer, an unsent one goes at the
 	// next connection.
 	Done []done `json:"done,omitempty"`
@@ -220,17 +234,25 @@ func (d *device) publishHello(ctx context.Context) error {
 	return err
 }
 
-// resume settles what the previous run left: an adoption that rebooted is verified and reported,
-// any other unfinished command is reported as interrupted. Nothing is executed again.
+// resume settles what the previous run left: an adoption that rebooted is verified and reported, a reboot
+// succeeded only in another boot, any other unfinished command is reported as interrupted. Nothing is executed again.
 func (d *device) resume() {
 	d.mu.Lock()
-	id, a := d.state.Running, d.state.Adoption
+	id, a, rebootFrom := d.state.Running, d.state.Adoption, d.state.RebootFrom
 	d.mu.Unlock()
 	if id == "" {
 		return
 	}
 	if a != nil && a.CommandID == id && a.Phase == "reboot" && a.RebootFrom != d.bootID {
 		d.finish(id, d.verifyAdoption(a))
+		return
+	}
+	if rebootFrom != "" {
+		if rebootFrom != d.bootID {
+			d.finish(id, result{State: "succeeded"})
+		} else {
+			d.finish(id, failed("interrupted", "reboot", errors.New("l'agent è ripartito senza un nuovo avvio del sistema: il riavvio non è avvenuto")))
+		}
 		return
 	}
 	phase := ""
@@ -278,14 +300,14 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 			return
 		}
 	}
-	running := d.state.Running // only between the adoption's reboot command and the reboot
+	running := d.state.Running // only between a reboot command (adoption or device.reboot) and the reboot
 	d.mu.Unlock()
 	if running == c.CommandID {
-		return // a copy of the adoption itself: its result comes after the reboot
+		return // a copy of the command itself: its result comes after the reboot
 	}
 	busy := running != ""
 	if busy {
-		d.finish(c.CommandID, failed("apply", "", errors.New("riavvio dopo l'adozione in corso")))
+		d.finish(c.CommandID, failed("apply", "", errors.New("riavvio del dispositivo in corso")))
 		return
 	}
 	if time.Now().After(c.ExpiresAt) {
@@ -298,13 +320,40 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 	}
 	d.progress(ctx, c.CommandID, result{State: "accepted"})
 	d.logger.Printf("%s %s, revision %d", c.Type, c.CommandID, c.Revision)
-	if c.Type == "device.adopt" {
+	switch c.Type {
+	case "device.adopt":
 		if r, final := d.adopt(ctx, c); final {
 			d.finish(c.CommandID, r)
 		}
-		return
+	case "config.apply":
+		d.finish(c.CommandID, d.apply(ctx, c))
+	case "device.reboot":
+		if r, final := d.reboot(ctx, c); final {
+			d.finish(c.CommandID, r)
+		}
 	}
-	d.finish(c.CommandID, d.apply(ctx, c))
+}
+
+// runReboot is replaced in the tests.
+var runReboot = func() error { return run("", "systemctl", "reboot") }
+
+// reboot asks systemd for a clean reboot; the result comes from resume, in the next boot. The boot is saved
+// first: an agent that restarts in the same boot reports the reboot as not happened.
+func (d *device) reboot(ctx context.Context, c commandMessage) (result, bool) {
+	d.mu.Lock()
+	adopted := d.state.Adopted
+	d.mu.Unlock()
+	if !adopted {
+		return failed("not_adopted", "", errors.New("il dispositivo non è adottato")), true
+	}
+	if err := d.update(func(s *state) { s.RebootFrom = d.bootID }); err != nil {
+		return failed("apply", "reboot", err), true
+	}
+	d.progress(ctx, c.CommandID, result{State: "running", Phase: "reboot"})
+	if err := runReboot(); err != nil {
+		return failed("apply", "reboot", err), true
+	}
+	return result{}, false
 }
 
 // progress sends an intermediate state; it is not kept if the connection is down.
@@ -318,7 +367,7 @@ func (d *device) progress(ctx context.Context, commandID string, r result) {
 func (d *device) finish(commandID string, r result) {
 	err := d.update(func(s *state) {
 		if s.Running == commandID {
-			s.Running = ""
+			s.Running, s.RebootFrom = "", ""
 		}
 		s.Done = append(s.Done, done{CommandID: commandID, Result: r})
 		if len(s.Done) > keepResults {

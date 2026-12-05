@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "messageId": "3d5f7a9c-1b2e-4c4d-8f6a-5b7c9d1e3f86",
+  "type": "device.reboot",
+  "commandId": "4e6a8c0d-2f1b-4d3c-9a5e-7c9e1b3d5f97",
+  "timestamp": "2026-12-05T18:10:00Z",
+  "expiresAt": "2026-12-05T18:11:00Z",
+  "revision": 4,
+  "payload": {}
+}

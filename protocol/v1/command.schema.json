@@ -10,13 +10,12 @@
     "commandId",
     "timestamp",
     "expiresAt",
-    "revision",
     "payload"
   ],
   "properties": {
     "schemaVersion": { "const": 1 },
     "messageId": { "type": "string", "format": "uuid" },
-    "type": { "enum": ["device.adopt", "config.apply"] },
+    "type": { "enum": ["device.adopt", "config.apply", "device.reboot"] },
     "commandId": {
       "description": "Stable id of this command for this device: duplicates carry the same one.",
       "type": "string",
@@ -29,13 +28,30 @@
       "format": "date-time"
     },
     "revision": {
-      "description": "Desired configuration revision carried by the payload.",
+      "description": "Desired configuration revision carried by the payload (device.adopt, config.apply).",
       "type": "integer",
       "minimum": 1
     },
-    "payload": { "$ref": "#/$defs/payload" }
+    "payload": { "type": "object" }
   },
   "allOf": [
+    {
+      "if": {
+        "properties": { "type": { "enum": ["device.adopt", "config.apply"] } }
+      },
+      "then": {
+        "required": ["revision"],
+        "properties": { "payload": { "$ref": "#/$defs/payload" } }
+      }
+    },
+    {
+      "description": "Reboot with systemd. A power command carries no configuration revision; the agent reports succeeded from the next boot and the server checks the new bootId.",
+      "if": { "properties": { "type": { "const": "device.reboot" } } },
+      "then": {
+        "not": { "required": ["revision"] },
+        "properties": { "payload": { "type": "object", "maxProperties": 0 } }
+      }
+    },
     {
       "if": { "properties": { "type": { "const": "device.adopt" } } },
       "then": {

@@ -1,6 +1,6 @@
 import { NamedRef } from '../config/config.types.js';
 
-export type ActivityType = 'adopt' | 'config_apply';
+export type ActivityType = 'adopt' | 'config_apply' | 'reboot';
 export type TargetState =
   | 'queued'
   | 'dispatched'
@@ -15,8 +15,8 @@ export class TargetSummary {
   /** Also the commandId the agent answers with. */
   id!: string;
   device!: NamedRef;
-  /** Desired configuration revision the command carries. */
-  revision!: number;
+  /** Desired configuration revision the command carries; null for a reboot. */
+  revision!: number | null;
   state!: TargetState;
   /** Last phase the agent reported, e.g. cleanup. */
   phase!: string | null;
