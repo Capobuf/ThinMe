@@ -14,6 +14,7 @@ export function showValue(key: string, value: ConfigValue | null): string {
   const field = BY_KEY[key];
   if (value === null) return '—';
   if (typeof value === 'boolean') return value ? 'Sì' : 'No';
+  if (field?.image) return value ? 'immagine caricata' : 'nessuna immagine';
   if (value === '') return 'vuoto';
   if (field?.multiline) return 'caricato';
   return field?.options?.[value] ?? value;

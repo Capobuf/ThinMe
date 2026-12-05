@@ -420,6 +420,7 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
                 appliedRevision: revision,
                 configError: null,
                 pendingReboot: result.pendingReboot ?? false,
+                pendingLogout: result.pendingLogout ?? false,
               }
             : {
                 enrollment:
@@ -435,6 +436,7 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
           appliedRevision: revision,
           configError: null,
           pendingReboot: result.pendingReboot ?? false,
+          pendingLogout: result.pendingLogout ?? false,
         },
       });
     } else if (state === 'failed' && result.error?.code !== 'stale_revision') {

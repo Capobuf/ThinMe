@@ -27,6 +27,8 @@ export type StatusMessage =
         adopted?: boolean;
         appliedRevision?: number;
         pendingReboot?: boolean;
+        // Absent from agents before slice 06.
+        pendingLogout?: boolean;
       }
     >
   | Envelope<'status.offline', { sessionId: string }>
@@ -52,6 +54,7 @@ export type ResultMessage = Envelope<
     state: ResultState;
     phase?: string;
     pendingReboot?: boolean;
+    pendingLogout?: boolean;
     error?: { code: string; message: string };
   }
 > & { commandId: string };

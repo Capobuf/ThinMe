@@ -70,6 +70,10 @@
         "pendingReboot": {
           "description": "An applied setting takes effect only after a reboot.",
           "type": "boolean"
+        },
+        "pendingLogout": {
+          "description": "A session of the operativo account started before an applied setting that it reads only at login. Sent again when it ends. Absent from agents before slice 06.",
+          "type": "boolean"
         }
       }
     },

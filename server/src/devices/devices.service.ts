@@ -169,6 +169,7 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       !retained && {
         appliedRevision: hello.appliedRevision,
         pendingReboot: hello.pendingReboot,
+        pendingLogout: hello.pendingLogout,
       };
     const { count } = await this.prisma.device.updateMany({
       // Rejected and revoked devices have no broker identity: a late message must not bring them back.
@@ -278,6 +279,7 @@ const summary = (device: Device, tree: Tree): DeviceSummary => ({
   appliedRevision: device.appliedRevision,
   configError: device.configError,
   pendingReboot: device.pendingReboot,
+  pendingLogout: device.pendingLogout,
   rdp: device.rdp as DeviceSummary['rdp'],
 });
 

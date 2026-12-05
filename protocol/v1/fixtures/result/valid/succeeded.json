@@ -6,6 +6,7 @@
   "timestamp": "2026-12-05T18:00:01Z",
   "payload": {
     "state": "succeeded",
-    "pendingReboot": false
+    "pendingReboot": false,
+    "pendingLogout": true
   }
 }

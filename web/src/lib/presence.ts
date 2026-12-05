@@ -56,7 +56,11 @@ export function configState(device: DeviceSummary): string {
   // Also a failed Sincronizza of the revision already applied: the agent could not verify it.
   if (device.configError) return 'Errore';
   if (device.appliedRevision === device.desiredRevision) {
-    return device.pendingReboot ? 'Riavvio richiesto' : 'Applicata';
+    if (device.pendingReboot) return 'Riavvio richiesto';
+    if (device.pendingLogout) return 'Nuovo accesso richiesto';
+    // An agent before slice 06 applies the revision without the desktop policy.
+    if (!device.capabilities.includes('desktop')) return 'Agent da aggiornare';
+    return 'Applicata';
   }
   return device.presence === 'online' ? 'In corso' : 'In attesa di connessione';
 }

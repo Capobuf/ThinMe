@@ -10,9 +10,10 @@
     "hostname": "tc-01",
     "osName": "Ubuntu 26.04 LTS",
     "addresses": ["192.0.2.10", "2001:db8::10"],
-    "capabilities": ["adoption"],
+    "capabilities": ["adoption", "desktop"],
     "adopted": true,
     "appliedRevision": 4,
-    "pendingReboot": true
+    "pendingReboot": true,
+    "pendingLogout": false
   }
 }

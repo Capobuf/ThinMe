@@ -418,6 +418,40 @@ describe('groups, profiles and effective configuration', () => {
     await save(`groups/${ROOT_GROUP_ID}`, { policyMode: 'NONE' });
   });
 
+  it('stores wallpapers by hash and accepts only uploaded ones', async () => {
+    const png = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a', 'hex'),
+      Buffer.from('test image'),
+    ]);
+    const upload = (body: Buffer, type: string, cookie = admin) =>
+      http()
+        .post('/api/assets')
+        .set('Cookie', cookie)
+        .set('Content-Type', type)
+        .send(body);
+    const { sha256 } = (await upload(png, 'image/png').expect(201)).body as {
+      sha256: string;
+    };
+    expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+    // The agent's download: public, the same bytes, the type from the content.
+    const image = await http().get(`/api/agent/assets/${sha256}`).expect(200);
+    expect(image.headers['content-type']).toBe('image/png');
+    expect(Buffer.compare(image.body as Buffer, png)).toBe(0);
+    await upload(Buffer.from('not an image'), 'image/png').expect(400);
+    await upload(png, 'image/png', viewer).expect(403);
+    await http()
+      .get(`/api/agent/assets/${'0'.repeat(64)}`)
+      .expect(404);
+
+    const missing = await send('post', `groups/${tecnici}/preview`, {
+      overrides: { 'desktop.wallpaper': 'f'.repeat(64) },
+    }).expect(400);
+    expect(missing.body.errors).toHaveProperty(['desktop.wallpaper']);
+    await send('post', `groups/${tecnici}/preview`, {
+      overrides: { 'desktop.wallpaper': sha256 },
+    }).expect(200);
+  });
+
   it('lets every role read and only admins change', async () => {
     expect(await get<GroupSummary[]>('groups', viewer)).not.toHaveLength(0);
     expect(await get<ProfileSummary[]>('profiles', viewer)).toHaveLength(2);

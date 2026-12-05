@@ -107,6 +107,8 @@ export function setupApp(app: NestExpressApplication): void {
       return auth(request, response);
     });
   app.useBodyParser('json');
+  // Images for the configuration (POST /api/assets); the console checks type and size before sending.
+  app.useBodyParser('raw', { type: ['image/png', 'image/jpeg'], limit: '5mb' });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

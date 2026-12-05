@@ -105,7 +105,7 @@ VM di laboratorio: Ubuntu 26.04.1 LTS, GNOME 50.1 su Wayland (gdm3 50.1, poi 50.
 - Matrice permessi e default (§05), dopo l'inventario delle azioni native e i test GNOME/Wayland.
 - Reset della password iniziale; transizione distruttiva degli account (§02).
 - Prompt e uscita senza componenti superflui: §04 esclude un editor di hotkey e usa le combinazioni standard del client.
-- Percorso admin con uscita vietata: il login a tempo funziona (E7) ma a ogni boot attende il ritardo prima del kiosk; decidere fra login a tempo e autologin disattivato dalla console.
+- **Chiuso (05/12/2026, #6)** — percorso admin con uscita vietata: **solo dalla console**. L'autologin resta immediato, senza login a tempo, e non c'è un percorso admin offline. Per la manutenzione si riattiva l'accesso al desktop (oppure si disattiva l'accesso automatico) dalla console; vale dal prossimo accesso dell'operativo.
 
 ### Criteri di accettazione
 
@@ -310,7 +310,7 @@ Se cambia P-Uffici, Tecnici riceve i campi non sovrascritti e Amministrazione nu
 - **Modifiche**: ogni scrittura su gruppi, profili, override e posizione dei dispositivi passa da una sola transazione serializzata (advisory lock): applica la modifica, risolve di nuovo tutto l'albero, rifiuta combinazioni non valide per qualunque gruppo o dispositivo (`400` con errori per campo), poi salva. Cicli, spostamenti della radice, nomi duplicati, eliminazione di gruppi non vuoti o di profili assegnati danno `409`: niente eliminazioni o riassegnazioni implicite.
 - **Anteprima e conflitti**: l'anteprima è la stessa modifica annullata prima del commit; elenca i dispositivi registrati la cui configurazione effettiva cambia, campo per campo. `Settings.configRevision` cresce a ogni modifica: un salvataggio che cambia configurazioni deve riportare la revisione della sua anteprima, altrimenti `409` e nuova anteprima. Una revisione globale sostituisce le revisioni per profilo e per gruppo di §12.1: l'anteprima dipende da tutto l'albero, non dal solo oggetto modificato.
 - **Configurazione desiderata**: `Device.desiredConfig` e `Device.desiredRevision`. La revisione cresce solo se la configurazione effettiva cambia davvero. Senza profilo il dispositivo conserva l'ultima configurazione valida e la console lo segnala. Dalla slice 04 la configurazione e gli hash delle password del profilo vanno ai dispositivi adottati, con stati ricevuto e applicato (§02).
-- **Non incluso**: classificazione dell'impatto (a caldo, logout, reboot), che richiede altri campi applicati; per ora l'unico effetto segnalato è il riavvio richiesto dall'autologin.
+- **Non incluso**: classificazione dell'impatto (a caldo, logout, reboot), che richiede altri campi applicati; per ora l'unico effetto segnalato è il riavvio richiesto dall'autologin. Dalla slice 06 i campi dichiarano l'impatto (`impact`: sessione o riavvio, §05).
 
 ### Punti aperti
 
@@ -1152,6 +1152,81 @@ VM adottata con agent 0.3.0 (Remmina 1.4.43), operativo in autologin e console d
 - Crash; profili ed estensioni bloccati; webcam, microfono e condivisione RDP su Wayland.
 - Test sia con l'amministratore sia con l'utente. Con un JSON machine-wide non ci sono policy per singolo utente.
 
+### Implementazione (slice 06, #6 — 05/12/2026)
+
+Agent 0.4.0, capability `desktop`. Tutto vale **solo per l'account operativo**: l'amministratore non usa il profilo dconf, mantiene i default di Ubuntu e il terminale.
+
+- **Campi del profilo** (sezione Desktop e autorizzazioni, §12.2): sfondo, layout di tastiera, lingua, fuso orario, spegnimento dello schermo, blocco dello schermo, sospensione, reti Wi-Fi. Il server valida valori e combinazioni; l'agent rivalida tutto, perché i valori finiscono in file e argv.
+  - Tre stati solo dove sono reali. Per sfondo, layout e spegnimento dello schermo: "Non gestito" (nessuna chiave ThinMe), default modificabile (chiave nel system-db senza lock), imposto (con "Impedisci di cambiare…", lock). Gli altri campi sono un valore e basta.
+  - Lingua e fuso orario sono impostazioni di sistema (`localectl`, `timedatectl`): un utente standard non le cambia comunque (polkit `auth_admin` di Ubuntu). La lingua è il default del sistema: l'utente può sceglierne un'altra per sé dalle Impostazioni.
+  - I preferiti del dock sono rinviati a #7: derivano dal catalogo delle applicazioni.
+- **File sul dispositivo** (root, scritti in modo atomico, rilevati e verificati rileggendoli):
+  - `/etc/dconf/profile/thinme` (`user-db:user`, `system-db:thinme`, più eventuali `system-db:` locali già presenti, sotto);
+  - `/etc/tmpfiles.d/thinme-dconf.conf` con `L+ /run/dconf/user/<uid>` verso il profilo, applicato subito con `systemd-tmpfiles --create` e a ogni boot (E1);
+  - `/etc/dconf/db/thinme.d/00-thinme` e `locks/00-thinme`, poi `dconf update` solo se cambiano. Le chiavi e gli schemi si verificano prima con `gsettings list-schemas --print-paths`, `list-keys` e `range` (una chiave assente fa fallire l'applicazione, mai una scrittura alla cieca);
+  - `/etc/polkit-1/rules.d/50-thinme.rules`, scritto solo se serve una restrizione; altrimenti rimosso;
+  - `/usr/share/backgrounds/thinme/<sha256>.png|.jpg`: lo sfondo scaricato da `GET /api/agent/assets/<sha256>` (massimo 5 MB), accettato solo se l'hash coincide e il contenuto è PNG o JPEG. Le immagini di configurazioni precedenti si cancellano.
+- **Sempre applicati** (con lock): `disable-command-line=true`, `media-keys terminal=[]`, `disable-user-extensions=true`. Terminale negato con `dpkg-statoverride --update --add root sudo 0750` sui binari dei `.desktop` con categoria `TerminalEmulator`, compreso l'`Exec` del servizio D-Bus (G-30). Lo statoverride resta anche se la policy cambia: il terminale è vietato in ogni caso (§05.4).
+- **Uscita vietata** (server RDP configurato e accesso al desktop disattivato), con lock:
+  - tutte le chiavi `as` di `org.gnome.desktop.wm.keybindings`, `org.gnome.shell.keybindings`, `org.gnome.mutter.keybindings` e `org.gnome.mutter.wayland.keybindings` vuote (compresi `restore-shortcuts` e `switch-to-session-*`), lette dallo schema installato e non da un elenco fisso;
+  - `media-keys` di sessione vuote (logout, impostazioni, home, ricerca, browser, posta, aiuto, calcolatrice, salvaschermo);
+  - `overlay-key=''`, `enable-hot-corners=false`, `disabled-extensions=['ubuntu-dock@ubuntu.com', 'ding@rastersoft.com']` (G-24, G-29, G-32).
+- **Blocco dello schermo** (G-04): con l'accesso automatico, o con il blocco disattivato, `lock-enabled=false`, `ubuntu-lock-on-suspend=false` e `disable-lock-screen=true`; altrimenti `lock-enabled=true`. Sempre con lock.
+- **Sospensione** disattivata (default): `sleep-inactive-ac-type` e `-battery-type` = `'nothing'` con lock, e regola polkit che nega `org.freedesktop.login1.suspend*`/`hibernate*` all'operativo. Spegnimento e riavvio restano consentiti (default di Ubuntu per la sessione attiva).
+- **Reti Wi-Fi**: "consentito" (default di Ubuntu) oppure "con la password dell'amministratore": `AUTH_ADMIN` per `enable-disable-wifi`, `network-control`, `settings.modify.own` e `wifi.share.*`. Indirizzi IP, DNS e connessioni di sistema (`settings.modify.system`, `global-dns`) e stampanti (`cups-pk-helper`) richiedono già l'amministratore con i default di Ubuntu: ThinMe non aggiunge regole.
+- **Ordine e atomicità.** Lingua e fuso orario si controllano (installati sul dispositivo) prima di scrivere qualunque cosa: una lingua mancante fa fallire il comando senza toccare account, RDP o desktop. Ogni file è sostituito in modo atomico; il readback dopo l'applicazione rilegge file, link del profilo, statoverride e impostazioni di sistema, e le chiavi gestite **come l'operativo** (`runuser`): `gsettings get` e `writable` per quelle bloccate, `dconf read -d` e `writable` per i default.
+- **Nuovo accesso richiesto** (`pendingLogout`, §12.3): il profilo dconf, la lingua e l'uscita vietata valgono dalla sessione successiva. L'agent salva quali sessioni dell'operativo erano aperte quando sono cambiati (e la lingua effettiva del sistema, non il campo); finché una di quelle resta aperta nello stesso boot, il dispositivo lo segnala. Il resto (sfondo, layout, spegnimento, Wi-Fi, sospensione) vale a caldo.
+- **Aggiornamento da un agent senza la funzione desktop**: finché la policy desktop non è stata applicata da un agent che la conosce, l'hello riporta `appliedRevision` 0 e il server rimanda la configurazione desiderata da solo.
+- **Limiti**:
+  - recupero dell'amministratore con uscita vietata solo dalla console (§01);
+  - "Non gestito" per layout, lingua e fuso orario lascia il valore attuale del sistema, non ripristina quello originale: per tornarci si imposta esplicitamente;
+  - una lingua si può scegliere solo se è installata nell'immagine (`locale -a`), con le traduzioni dei language pack;
+  - le immagini caricate non si cancellano dal server e sono pubbliche per chi conosce l'hash (`GET /api/agent/assets/<sha256>`, senza autenticazione: l'agent non ha credenziali HTTP);
+  - il blocco del terminale non è una sandbox e dconf non è una barriera contro un utente ostile (§05.6);
+  - i preferiti del dock arrivano con #7; stampanti e Bluetooth restano ai default di Ubuntu.
+
+### Matrice dei controlli (slice 06)
+
+| Controllo | Classe | Meccanismo |
+|---|---|---|
+| Sfondo, layout, spegnimento dello schermo (default o imposto) | Nativo | system-db dconf, lock per l'operativo |
+| Blocco dello schermo, sospensione per inattività | Nativo | system-db dconf con lock (G-04) |
+| Scorciatoie, overview, angoli attivi, TTY (`switch-to-session-*`), uscita dal grab | Nativo | system-db dconf con lock (G-29, G-32) |
+| Dock e icone del desktop con uscita vietata | Nativo | `disabled-extensions` con lock (G-24) |
+| Estensioni dell'utente | Nativo | `disable-user-extensions` con lock |
+| Lingua, fuso orario, layout di sistema | Nativo | `localectl`, `timedatectl` |
+| Sospensione manuale, Wi-Fi con password admin | Integrabile | regola polkit per l'operativo |
+| IP/DNS/connessioni di sistema, stampanti, installazioni, account | Nativo (default Ubuntu) | polkit `auth_admin` già presente, nessuna regola ThinMe |
+| Terminale | Integrabile | `dpkg-statoverride root:sudo 0750` (G-30) |
+| Remmina e `shortcuts-inhibitor` | Integrabile | §04, slice 05 |
+| Preferiti del dock | Rinviato | #7, dal catalogo delle applicazioni |
+| Nessuno | Custom | nessuna estensione GNOME, nessun wrapper o prompt proprio |
+| Pulsante fisico di accensione, sandbox contro un utente ostile, nascondere ogni pannello di Impostazioni | Non supportato | — |
+
+### Collaudo slice 06 (VM di laboratorio, 05/12/2026)
+
+VM adottata (Ubuntu 26.04.1, GNOME 50 Wayland), agent 0.4.0, profilo con server RDP, accesso al desktop disattivato e operativo `cassa` in autologin; console di sviluppo.
+
+- **Prima applicazione: PASS.** File dconf, profilo, tmpfiles e regola polkit scritti; `dconf update` accetta il commento in `locks/`; link `/run/dconf/user/1004`; Ptyxis `root:sudo 0750`. Una seconda Sincronizza non riscrive nulla.
+- **Lock e readback: PASS.** Come `cassa`: `overlay-key=''`, `disable-command-line=true`, dock e DING disabilitati, `switch-applications=[]`, `sleep-inactive-ac-type='nothing'`, `lock-enabled=false`, tutti `writable=false`; `gsettings set` rifiutato ("La chiave non è scrivibile"). L'amministratore: `overlay-key='Super'`, scrivibile.
+- **Nuovo accesso richiesto: PASS.** Con la sessione di `cassa` aperta durante l'applicazione la console mostra "Nuovo accesso richiesto"; dopo il reboot torna "Applicata".
+- **Reboot: PASS.** tmpfiles ricrea il link; nella sessione in autologin dock e DING non sono attivi.
+- **Desktop consentito: PASS.** Spariscono le chiavi del kiosk e restano riga di comando, scorciatoia del terminale ed estensioni utente. Dopo il reboot: dock e DING attivi, `overlay-key='Super'`, Alt+Tab ripristinato, riga di comando ancora vietata. Ptyxis: `cassa` non lo esegue (`test -x` = 1), l'amministratore sì.
+- **Campi del desktop: PASS.** Sfondo caricato (hash verificato, file nel percorso di root), layout svizzero francese bloccato (`localectl`: `ch`/`fr`, `input-sources` bloccato), spegnimento a 10 minuti bloccato, fuso `Europe/Zurich`.
+- **Autorizzazioni: PASS** con `pkcheck` sul processo `gnome-shell` di `cassa`. Wi-Fi con password: `enable-disable-wifi`, `network-control` e `settings.modify.system` = autenticazione richiesta. Consentito: `enable-disable-wifi` = sì. Sospensione vietata: `suspend` e `hibernate` = no; spegnimento e riavvio = sì.
+- **Errore e atomicità: PASS** (dopo correzione). Lingua tedesca non installata: comando fallito con "lingua de_DE.UTF-8 non installata sul dispositivo". La prima versione aveva già scritto i file e il layout: il controllo ora precede ogni scrittura; nuovo collaudo, file e regole polkit invariati.
+- **Rimozione della policy: PASS.** Campi a "Non gestito": tornano i valori GNOME dell'utente (sfondo Adwaita, layout `it`, 300 s), di nuovo scrivibili; l'immagine è cancellata. Layout e fuso di sistema restano gli ultimi impostati (limite documentato).
+- **Falso "Nuovo accesso richiesto": corretto.** Impostare la lingua già attiva lo segnalava; ora conta la lingua effettiva del sistema.
+- **Aggiornamento da agent senza desktop: PASS** (dopo correzione). La migrazione aumenta la revisione e un agent 0.3.0 la "applica" ignorando il desktop; dopo l'aggiornamento la console mostrava Applicata senza policy. Simulato togliendo lo stato della policy: l'hello riporta revisione 0 e il server rimanda la configurazione da solo.
+- **Console: PASS** a 1280×720 e 1440×900 (Playwright): sezione Desktop e autorizzazioni, blocco visibile solo con il valore gestito, elenco IANA dei fusi, file non immagine rifiutato, anteprima e Rimuovi dello sfondo, conferma con "Effetto dal prossimo accesso dell'account operativo", capacità desktop e stato Applicata nel dettaglio; nessun errore in console o HTTP.
+- **Già coperte dal laboratorio §13.0 (DEV-27), stessa VM e stesse chiavi:** scorciatoie, Super, Super+Esc, Ctrl+Alt+F3, Alt+Tab prima della connessione e overview con uscita vietata (E1, G-29, G-32); dock fra due avvii di Remmina (E8, G-24); terminale via D-Bus (E1, G-30); sblocco senza password con l'autologin (B1.a, E1).
+- **NOT RUN:**
+  - prova interattiva alla console della VM delle scorciatoie con le chiavi generate dall'agent (le chiavi sono un sovrainsieme di quelle provate in E1);
+  - blocco dello schermo con l'accesso con password (il profilo di laboratorio usa l'autologin);
+  - cambio reale di lingua (nessun'altra lingua installata nella VM);
+  - Wi-Fi e stampa reali (la VM non ha Wi-Fi; CUPS resta ai default di Ubuntu);
+  - accesso dell'amministratore da GDM dopo aver riattivato il desktop (stessa via di E1, non ripetuta).
+
 ### Punti aperti
 
 - **05.1:** AppIndicator, dock standard e sfondo opzionale; nessuna estensione propria.
@@ -1168,7 +1243,7 @@ VM adottata con agent 0.3.0 (Remmina 1.4.43), operativo in autologin e console d
 - **Laboratorio:**
   - default di spegnimento dello schermo (G-05), che con lo shield attivo blocca anche l'assistenza (G-33, §07);
   - divieto di altre istanze di Remmina (G-22);
-  - polkit di NetworkManager e CUPS dall'account operativo.
+  - polkit di NetworkManager e CUPS dall'account operativo: NetworkManager verificato con `pkcheck` nella slice 06; Wi-Fi reale e CUPS ancora NOT RUN.
 
 ### Criteri di accettazione
 
@@ -1194,7 +1269,7 @@ VM adottata con agent 0.3.0 (Remmina 1.4.43), operativo in autologin e console d
 
 - **Confermati.** GNOME standard e Chrome come unico browser.
 - **Proposte.** Catalogo, default e implementazione: il supporto e l'efficacia di ogni chiave sulla LTS richiedono un PoC (TM-04).
-- **Laboratorio.** Provati system-db con lock, terminale, uscita vietata e Chrome dall'account operativo (E1, E2). Restano NOT RUN polkit NetworkManager/CUPS, meeting e monitor.
+- **Laboratorio.** Provati system-db con lock, terminale, uscita vietata e Chrome dall'account operativo (E1, E2). Slice 06 implementata e collaudata (sopra). Restano NOT RUN Wi-Fi reale e CUPS, meeting e monitor.
 - **Dipendenze.** La persistenza dei dati segue §06.
 
 **Riferimenti:** [dconf](https://help.gnome.org/system-admin-guide/dconf.html) · [Profili dconf](https://help.gnome.org/system-admin-guide/dconf-profiles.html) · [dconf lockdown](https://help.gnome.org/system-admin-guide/dconf-lockdown.html) · [Lockdown riga di comando](https://help.gnome.org/system-admin-guide/lockdown-command-line.html) · [Monitor Mutter](https://chromium.googlesource.com/external/gitlab.gnome.org/GNOME/mutter/+/refs/tags/upstream/48.3.1/doc/monitor-configuration.md) · [NetworkManager e polkit](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli-examples.html) · [Chrome policy Linux](https://support.google.com/chrome/a/answer/9027408) · [Elenco policy Chrome](https://chromeenterprise.google/policies/) · [WebAppInstallForceList](https://support.google.com/chrome/a/answer/9367354) · [Requisiti Teams](https://learn.microsoft.com/it-it/microsoftteams/teams-client-system-requirements) · [Requisiti Zoom Linux](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060748)
@@ -2085,6 +2160,7 @@ Entità minime (nomi indicativi):
   - `session.requirePasswordChange` (default `false`; ha effetto solo senza accesso automatico, e l'editor lo mostra solo allora);
   - `session.userName` (default `utente`) e `session.adminName` (default `thinme-admin`, confermato il 05/12/2026): da 1 a 31 caratteri, lettere minuscole, cifre e trattini, lettera iniziale; devono essere diversi tra loro.
   - Dalla slice 05 la sezione Connessione RDP (§04): `rdp.host` (default vuoto = nessuna sessione; nome DNS o IPv4), `rdp.port` (`3389`), `rdp.domain`, `rdp.security` (`auto`, `nla`, `tls`, `rdp`), `rdp.certificate` (`system`, `pinned`, `ignore`) con `rdp.certificatePem` (un solo certificato PEM, obbligatorio con `pinned`), `rdp.allMonitors` (`false`), `rdp.clipboard` (`true`), `rdp.audio` (`true`, comprende il microfono), `rdp.printers` (`false`), `rdp.reconnect` (`true`), `rdp.desktopAccess` (`false`), `rdp.rememberPassword` (`false`, mostrato solo senza accesso automatico). Gli altri campi RDP compaiono solo con un server. Un campo può avere valori ammessi (`options`, reso come menu) o testo su più righe (`multiline`). La migrazione dà i default ai profili e alle configurazioni desiderate esistenti senza nuove revisioni: la configurazione cambia quando un salvataggio la ricalcola.
+  - Dalla slice 06 la sezione Desktop e autorizzazioni (§05): `desktop.wallpaper` (SHA-256 di un'immagine caricata, vuoto = sfondo di Ubuntu) con `desktop.wallpaperLocked`, `desktop.keyboard` (`unmanaged` o layout xkb, anche `ch+fr`) con `desktop.keyboardLocked`, `desktop.language` (`unmanaged` o locale `xx_XX.UTF-8`), `desktop.timezone` (`unmanaged` o zona IANA), `desktop.screenOff` (`unmanaged`, `0`, `60`, `300`, `600`, `900`, `1800` secondi) con `desktop.screenOffLocked`, `desktop.screenLock` (`true`, solo senza accesso automatico), `desktop.suspend` (`false`), `desktop.wifi` (`allowed`, `admin`). I campi `…Locked` compaiono solo con il valore gestito. Un campo può essere un'immagine (`image`) e dichiarare l'impatto (`impact`: `session` per `rdp.desktopAccess` e la lingua, `reboot` per l'accesso automatico). Questi default cambiano il dispositivo (sospensione, terminale, lock dell'uscita vietata): la migrazione aumenta la revisione desiderata dei dispositivi.
   - **Aggiungere un campo**: una voce in `FIELDS` (chiave, sezione, etichetta, default, eventuale controllo e condizione di applicabilità) e una migrazione che dà il default ai profili esistenti; le regole tra campi stanno in `validateConfig`. L'editor lo mostra senza altro codice finché il tipo è booleano o stringa. Nessun framework di policy: un nuovo tipo di valore si aggiunge quando un campo lo richiede. `schemaVersion` sul profilo non è stato introdotto: serve quando esisterà una seconda versione.
   - **Credenziali**: non sono campi dello schema e non entrano nei JSON di profili, override o configurazione desiderata, che quindi non contengono segreti. La conservazione protetta delle password degli account locali arriva con #4, in un record separato con revisione propria; la password RDP dell'utente non passa mai dal server.
 
@@ -2141,6 +2217,7 @@ Test anche su `false`/`0`/vuoto, cambio gruppo, concorrenza e override incompati
   - Nuovo `bootId` = reboot confermato, non semplice reconnect.
   - Implementato (TM-05): `online` da hello live; `offline` da LWT, anche alla disconnessione pulita (l'agent chiude con reason code 0x04 e il broker pubblica il will). Hello retained aggiorna solo i dettagli. A ogni connessione del server al broker la presenza si riallinea ai client connessi secondo Dynamic Security (`listClients`); se il server perde il broker, tutti i device passano a `unknown`. Se una scrittura di presenza fallisce (es. DB in riavvio), dopo 5 s il server si riallinea di nuovo al broker, finché non riesce.
 - **Configurazione**: `no_profile`/`invalid`, `pending_connection`, `pending`/`applying`, `applied`, `pending_restart`, `error`, `unsupported`/`not_verified`; revisioni desired/received/applied e stato per sezione. Ricevuto ≠ applicato.
+  - Implementato (slice 06): `Device.pendingLogout` accanto a `pendingReboot`, da hello ed esito (`pendingLogout` nei due schemi). La console mostra Riavvio richiesto, poi Nuovo accesso richiesto, poi "Agent da aggiornare" se l'agent non annuncia la capability `desktop`, altrimenti Applicata.
 - **ActivityTarget**: `queued`, `dispatched`, `accepted`, `running`, `succeeded`, `failed`, `expired`, `skipped`/`cancelled` (solo se reali), `unknown`/`interrupted` (esito non verificabile).
   - Transizioni esplicite; nessuna regressione da stato terminale per messaggi duplicati o tardivi.
   - Scadenza prima dell'avvio ≠ timeout dopo l'avvio.
@@ -2183,6 +2260,7 @@ Famiglie indicative (nessun endpoint vuoto solo perché elencato):
 - **`/remote-sessions`**: creazione e terminazione autorizzate, stato, viewer integrato. Ticket limitato al device, mai proxy TCP generico; consenso/unattended secondo 07.
 - **Log ed eventi**: `/logs`, `/audit`, `/events` (SSE); `/devices/:id/debug` (o activity `debug.set`) con livello, durata e stato effettivo.
 - **Pacchetti**: `/agent/packages` e asset/bundle grandi via HTTP autenticato con checksum e versione. Nessun upload arbitrario di file utente.
+  - Implementato (slice 06): `POST /assets` (admin, corpo `image/png` o `image/jpeg` fino a 5 MB, tipo verificato dai magic byte) → `{ sha256 }`; tabella `Asset` indirizzata per hash. `GET /agent/assets/:sha256` pubblico e cache immutabile: l'agent non ha credenziali HTTP, l'hash fa da riferimento non indovinabile. Un override che cita un hash non caricato è rifiutato (`400` sul campo).
 
 Canali:
 
@@ -2214,7 +2292,7 @@ Canali:
   - Session/connection ID e `bootId` per scartare stati obsoleti; dopo un restart del broker si gestisce `unknown`.
   - Timestamp di ricezione dal server.
   - Niente heartbeat applicativo 30/90 s come meccanismo primario.
-  - Implementato (TM-05): schema `protocol/v1/status.schema.json` con fixture valide e non valide. `status.hello` porta `agentVersion`, `bootId`, `sessionId` e, dalla slice 02, `hostname`, `osName`, `addresses` (IP unicast globali, inventario e mai identità) e `capabilities` (vuota finché una slice non aggiunge funzioni opzionali); `status.offline` porta `sessionId`. Dalla slice 04 l'hello porta anche `adopted`, `appliedRevision` e `pendingReboot`, considerati solo se live, e la capability `adoption`; dalla slice 05 c'è anche `status.rdp` (§12.3), QoS 1 e non retained; l'hash inventario arriva con la slice che lo usa. Hello e will sono retained QoS 1, con un nuovo `sessionId` a ogni connessione. Il server scarta, con log, payload oltre 16 KiB, non validi o da device non registrati.
+  - Implementato (TM-05): schema `protocol/v1/status.schema.json` con fixture valide e non valide. `status.hello` porta `agentVersion`, `bootId`, `sessionId` e, dalla slice 02, `hostname`, `osName`, `addresses` (IP unicast globali, inventario e mai identità) e `capabilities` (vuota finché una slice non aggiunge funzioni opzionali); `status.offline` porta `sessionId`. Dalla slice 04 l'hello porta anche `adopted`, `appliedRevision` e `pendingReboot`, considerati solo se live, e la capability `adoption`; dalla slice 05 c'è anche `status.rdp` (§12.3), QoS 1 e non retained; dalla slice 06 l'hello porta `pendingLogout` e la capability `desktop`, e riporta `appliedRevision` 0 finché la policy desktop non è stata applicata da un agent che la conosce (§05); l'hash inventario arriva con la slice che lo usa. Hello e will sono retained QoS 1, con un nuovo `sessionId` a ogni connessione. Il server scarta, con log, payload oltre 16 KiB, non validi o da device non registrati.
 - **`events`**: cambi hardware/rete/sessione/RDP/pacchetti, `inventory.snapshot` o categorie su richiesta, policy drift, richiesta di supporto. Debounce/coalescenza; nessuna promessa su eventi che le API native non espongono.
 - **`command`**: comandi tipizzati verso un solo device: `config.apply`, `inventory.refresh`, `diagnostics.collect`, `agent.restart`, `power.reboot`/`power.shutdown`, `package.update` (scope 08), `support.start`/`support.stop`, `debug.set`/`debug.stop`, ecc.
   - **Nessuna shell arbitraria.**

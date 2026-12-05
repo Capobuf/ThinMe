@@ -236,6 +236,15 @@ func (d *device) watchRDP(ctx context.Context) {
 			}
 			lastErr = fmt.Sprint(err)
 			d.setRDP(ctx, s)
+			// The operativo logged in again: the server learns that the pending changes reached it.
+			d.mu.Lock()
+			announced := d.announced != nil && d.announced.PendingLogout
+			d.mu.Unlock()
+			if d.pendingLogout() != announced {
+				if err := d.publishHello(ctx); err != nil {
+					d.logger.Printf("publish hello: %v", err)
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():
