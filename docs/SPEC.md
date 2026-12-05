@@ -2010,7 +2010,7 @@ Entità minime (nomi indicativi):
 - **Implementato (slice 03)**: schema in `server/src/config/config-schema.ts` (`FIELDS`), importato anche dall'editor della console. Chiavi piatte `sezione.campo` in JSONB, valori booleani o stringa. Campi presenti, tutti della sezione Sessione e account, utili a #4:
   - `session.autologin` (default `true`);
   - `session.requirePasswordChange` (default `false`; ha effetto solo senza accesso automatico, e l'editor lo mostra solo allora);
-  - `session.userName` (default `utente`) e `session.adminName` (default `thinme-admin`): da 1 a 31 caratteri, lettere minuscole, cifre e trattini, lettera iniziale; devono essere diversi tra loro.
+  - `session.userName` (default `utente`) e `session.adminName` (default `thinme-admin`, confermato il 05/12/2026): da 1 a 31 caratteri, lettere minuscole, cifre e trattini, lettera iniziale; devono essere diversi tra loro.
   - **Aggiungere un campo**: una voce in `FIELDS` (chiave, sezione, etichetta, default, eventuale controllo e condizione di applicabilità) e una migrazione che dà il default ai profili esistenti; le regole tra campi stanno in `validateConfig`. L'editor lo mostra senza altro codice finché il tipo è booleano o stringa. Nessun framework di policy: un nuovo tipo di valore si aggiunge quando un campo lo richiede. `schemaVersion` sul profilo non è stato introdotto: serve quando esisterà una seconda versione.
   - **Credenziali**: non sono campi dello schema e non entrano nei JSON di profili, override o configurazione desiderata, che quindi non contengono segreti. La conservazione protetta delle password degli account locali arriva con #4, in un record separato con revisione propria; la password RDP dell'utente non passa mai dal server.
 
