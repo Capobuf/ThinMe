@@ -335,6 +335,7 @@ Pagina a larghezza leggibile, navigazione per sezioni verticali o `Tabs`, mai fo
   - Le descrizioni dicono i limiti reali: lingua solo se installata, spegnimento e riavvio sempre consentiti, rete e stampanti già protette dalla password dell'amministratore.
   - La conferma d'impatto aggiunge per dispositivo "Effetto dal prossimo accesso dell'account operativo (con l'accesso automatico: dopo il riavvio)" o "Effetto dopo il riavvio". Nei riepiloghi lo sfondo compare come "immagine caricata" o "nessuna immagine".
   - I preferiti del dock non ci sono: arrivano con il catalogo delle applicazioni (#7).
+- **Stato (#62)**: categorie in `Tabs` verticali a sinistra (Generale, Sessione e account con le credenziali, Connessione RDP, Desktop e autorizzazioni), sottogruppi con `FieldSet`, righe `Field` orizzontali con il controllo a destra. In testa nome, descrizione e uso del profilo. Salva/Annulla in una barra fissata in basso con "Modifiche non salvate"; tutte le categorie restano montate, quindi bozze e password digitate non si perdono. Un errore in un'altra categoria la segna e la apre con il focus sul campo.
 
 ### 5.9 Ereditarietà e override: stesso editor (11.8, 03, 12.2) — TM-07
 
@@ -345,6 +346,7 @@ Pagina a larghezza leggibile, navigazione per sezioni verticali o `Tabs`, mai fo
 - Mai modificare il profilo condiviso dall'editor override. Modificati evidenziati, filtro "Solo override" se utile, reset per campo; reset di tutti solo con conferma e scope. Valore sorgente e valore effettivo visibili; segreti mai esposti; nessun editor JSON generico.
 - Cambio gruppo/profilo: nuova configurazione effettiva, impatto su discendenti/dispositivi, conflitti, override dormienti se previsti, nessun wipe implicito. Salvataggio invalido bloccato; adottati senza profilo mantengono l'ultima configurazione valida con anomalia.
 - Il server calcola l'ereditarietà con la stessa API per anteprima e salvataggio; nessun resolver nel frontend; validazione backend obbligatoria.
+- **Stato (#62)**: stesso editor a categorie nel dialog largo Configura gruppo (Generale = scelta del profilo), nella scheda Configurazione del dispositivo e, in sola lettura, nell'anteprima di Adotta. Ogni campo mostra il valore effettivo bloccato e la provenienza ("Profilo X", "Gruppo X") o "Personalizzato su questo gruppo/dispositivo" con bordo d'accento; Personalizza e Ripristina (tooltip col valore ereditato) per riga; numero di personalizzazioni per categoria e filtro "Solo personalizzazioni". Il footer dei dialog di form resta visibile scorrendo.
 
 ### 5.10 Applicazioni (11.9, 05) — TM-11 · modifica A
 
