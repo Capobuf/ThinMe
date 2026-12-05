@@ -1629,17 +1629,21 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
 
 ### 07.4 — Backend assistenza (PoC obbligatorio)
 
-- **Primo candidato: GNOME Remote Desktop Desktop Sharing** (`grdctl`, systemd user).
+- **Backend qualificato (#34, prove Q1–Q10): GNOME Remote Desktop Desktop Sharing RDP** (`grdctl`, servizio systemd user) **+ `guacd` 1.6.0**. VNC/noVNC non adottati.
   - Su 26.04 è documentato il backend RDP: non presumere VNC.
   - Condivide la sessione attiva; Remote Login crea un'altra sessione e non è shadowing.
-  - Interruzione documentata al lock screen: l'unattended non implica accesso a GDM, pre-login o schermo bloccato. In laboratorio la sessione è rifiutata anche con lo schermo solo spento (shield attivo, G-33).
+  - Interruzione documentata al lock screen: l'unattended non implica accesso a GDM, pre-login o schermo bloccato. Con lo shield attivo la sessione è rifiutata e una sessione aperta viene chiusa (G-33, Q3, Q4).
+  - `guacd` serve ≥ 1.6.0: GRD richiede la Graphics Pipeline (RDPGFX), attiva di default in 1.6.0. Parametri provati: `security=nla`, `ignore-cert=true` (certificato GRD autofirmato), nessun `resize-method` (non ridimensionare il monitor della console).
+- **Comandi nativi per l'agent** (root, eseguiti come utente operativo con `XDG_RUNTIME_DIR` e `DBUS_SESSION_BUS_ADDRESS` della sua sessione):
+  - certificato: `grdctl rdp set-tls-cert`/`set-tls-key` su una coppia autofirmata nella home dell'operativo;
+  - credenziale dedicata per sessione: `grdctl rdp set-credentials` solo tramite pseudo-terminale, password mai in argv (G-35). Con l'autologin non esiste il keyring `login` e il comando fallisce; provato puntando l'alias `default` del Secret Service alla collezione `session` in memoria (`SetAlias default /org/freedesktop/secrets/collection/session`): credenziale mai su disco, persa al logout (Q5). Decisione del maintainer prima della #35;
+  - apertura: wake con `org.gnome.ScreenSaver.SetActive false`, inibizione dell'idle per tutta la sessione (`gnome-session-inhibit --inhibit idle`), `grdctl rdp enable`, `systemctl --user start gnome-remote-desktop`; porta 3389 su tutte le interfacce finché attivo;
+  - modalità: `grdctl rdp enable-view-only`/`disable-view-only`, applicata anche a sessione aperta (Q2);
+  - chiusura/revoca: `grdctl rdp disable` + `systemctl --user stop gnome-remote-desktop` chiudono sessione e porta; `clear-credentials` da solo non chiude la sessione aperta (Q6). Fuori dall'assistenza `enable` resta `false`: altrimenti GRD riparte al login e ascolta anche senza credenziali (Q8).
+- **Consenso e indicatore**: RDP di GRD non ha un prompt di consenso (metodi `credentials`/`kerberos`) e non passa dal portale (Q9); il consenso, se richiesto dalla policy, spetta al dialogo dell'agent. Indicatore GNOME coperto dal fullscreen (G-48, Q10 NOT RUN).
+- **Clipboard e audio**: GRD offre i canali CLIPRDR e audio; il viewer deve disattivarli (`disable-copy`, `disable-paste`, `disable-audio` di guacd) finché la policy non li consente.
 - **Viewer: Apache Guacamole integrato** (guacd, tunnel server, client JS in ThinMe; il solo JS non collega guacd).
   - Nessun login o UI Guacamole esterni.
-  - Con VNC: noVNC + websockify/bridge integrato.
-- **Alternative VNC**:
-  - TigerVNC 1.15 su 26.04 è senza `w0vncserver` (serie 1.16); eventuale prova via portal, niente pacchetti/fork custom prima di valutare GRD;
-  - x11vnc/x0vncserver non condividono GNOME Wayland; Xvnc crea una sessione separata; RustDesk non prioritario;
-  - un solo backend.
 - **Test**:
   - sessione fisica con RDP fullscreen, input contemporaneo, multimonitor;
   - autologin/keyring, login manuale, lock/logout/GDM;
@@ -1728,7 +1732,7 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
   - 400+ connessioni come scenario dimensionale, non capacità garantita;
   - timeout/keepalive/backoff da misurare.
 - **Trust certificati**: trust persistente di autofirmato/CA privata da provare.
-- **Backend assistenza** (TM-03): GRD + Guacamole, alternativa VNC/noVNC. GRD sulla sessione console provato (E6); da verificare schermo spento (G-33), pre-login, viewer web con guacd, HTTP locale.
+- **Backend assistenza** (TM-03): GRD Desktop Sharing RDP + guacd 1.6.0, qualificato in #34 (07.4, Q1–Q10). Da verificare nell'integrazione: viewer nella console su HTTP IP:porta, multimonitor.
 - **Da qualificare**: GTK/AppIndicator, proxy interno, log su PostgreSQL, durate e retention.
 - **Firewall locale** gestito dall'agent: da definire (G-10).
 
@@ -1771,6 +1775,17 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
   - nessuna richiesta di consenso e nessun indicatore visibile all'operativo: la barra di GNOME è coperta dal fullscreen (G-48). Avviso e consenso, se richiesti, spettano all'agent;
   - dopo il reboot GRD riparte da solo circa 8 s dopo l'autologin, con le credenziali conservate nel keyring;
   - NOT RUN: pre-login/GDM (G-08), viewer web (guacd).
+- **Qualificazione assistenza #34** (05/12/2026, stessa VM, GRD 50.2, agent 0.4.0, autologin dell'operativo, profilo slice 06, Remmina fullscreen; viewer: `guacd` 1.6.0 e client web Guacamole 1.6.0 temporanei in container, browser headless via HTTP):
+  - Q1 (PASS): guacd → GRD con NLA e RDPGFX mostra la console reale (1280×800) con Remmina fullscreen; nessun remote login o desktop separato. Remmina era al prompt credenziali: la sessione RDS reale con input via grab resta coperta da E6 (nessun account RDS di laboratorio);
+  - Q2 (PASS): view-only ignora clic e tasti; `disable-view-only` a sessione aperta abilita mouse e tastiera senza riconnessione;
+  - Q3 (FAIL, G-33 confermato): con lo shield attivo NLA riesce e GRD chiude con «Session creation inhibited»; dopo `ScreenSaver.SetActive false` da root la connessione riesce (PASS);
+  - Q4: sessione aperta senza input per 5 minuti (`idle-delay=300`): lo shield si attiva e GRD chiude la sessione (FAIL); con `gnome-session-inhibit --inhibit idle` nella sessione resta aperta dopo 6 minuti (PASS);
+  - Q5: con l'autologin manca il keyring `login` e `set-credentials` fallisce (FAIL); con l'alias `default` sulla collezione `session` in memoria PASS, credenziale persa al logout;
+  - Q6 (PASS): `disable` + stop del servizio chiudono sessione e porta; `clear-credentials` lascia aperta la sessione corrente;
+  - Q7 (NOT RUN): lock non raggiungibile, il profilo dell'operativo lo vieta («Screen lock is locked down»);
+  - Q8 (PASS): al logout la sessione di assistenza si chiude e al greeter nulla ascolta sulla 3389 (G-08); al nuovo login, con `enable=true`, GRD riparte e ascolta senza credenziali, rifiutando le connessioni;
+  - Q9 (PASS): nessun dialogo del portale; GRD usa direttamente `org.gnome.Mutter.RemoteDesktop`; nessun consenso nativo;
+  - Q10 (NOT RUN): indicatore GNOME (coperto dal fullscreen, G-48, serve l'osservazione a schermo) e multimonitor (VM con un solo monitor).
 - **Non eseguite**:
   - prove MQTT (Fase C): non eseguite;
   - WoL: non provato, la VM non lo certifica.
@@ -1978,7 +1993,7 @@ Stato: lo stack base è **deciso**. Architettura minima, librerie candidate e ri
 - **`thinme-server`**: unica app NestJS. Gestisce REST, auth, profili, dispositivi, inventario, attività, aggiornamenti, log, SSE, client MQTT e manutenzione; in produzione serve anche gli asset React. Nessun secondo backend, gateway Go o runtime Node per il frontend.
 - **`postgres`**: unica fonte autorevole (config, inventario, utenti, attività, audit, log). Prisma per ORM e migrazioni; SQL parametrizzato solo per batch e retention; nessun secondo ORM.
 - **`mosquitto`**: MQTT 5 con QoS, LWT, ACL ed expiry (12). MQTT.js gira direttamente in NestJS; nessun broker custom.
-- **Assistenza** (dopo il PoC): Guacamole + `guacd` per GNOME Remote Desktop, oppure noVNC + bridge per VNC. Una sola soluzione, nessuna implementazione proprietaria del protocollo.
+- **Assistenza**: Guacamole + `guacd` ≥ 1.6.0 per GNOME Remote Desktop (qualificato in #34, §07.4). Una sola soluzione, nessuna implementazione proprietaria del protocollo.
 - **Routing**: web, MQTT su WS/WSS e viewer su un unico endpoint/porta, se fattibile. Reverse proxy interno (Nginx/Caddy candidati) solo se semplifica routing, WebSocket, assistenza o TLS. Il numero di container dipende da backend di assistenza e routing. DB e porte admin di broker/`guacd` non esposti.
 
 ### 09.2 — Dipendenze e limiti
@@ -2463,7 +2478,7 @@ Copertura, nell'ordine di priorità della sequenza prove:
 | Dati, temporanei/retention, preferenze | Fatto (E3) | Limite di "Salvataggi vietati" (home scrivibile) |
 | USB e redirezione RDP | Parziale (E4) | Redirezione in sessione; hotplug fisico NOT RUN in VM |
 | Meeting locali e monitor | Non iniziato | Hardware dedicato |
-| Assistenza stessa sessione/unattended | Parziale (E6) | Schermo spento (G-33), pre-login, viewer web (guacd) |
+| Assistenza stessa sessione/unattended | Qualificato con limiti (E6, Q1–Q10) | Shield e idle gestiti dall'agent (Q3, Q4); credenziale con autologin (Q5); indicatore e multimonitor NOT RUN |
 | Update/hold, logging, offline | Fatto salvo voci (A1, C4, E5, E7) | Hold Remmina/FreeRDP specifico; avvio senza rete del kiosk |
 | Password Windows | NOT RUN | Solo con account RDS di laboratorio (G-14) |
 
@@ -2563,6 +2578,7 @@ Valgono le regole di `AGENTS.md` (scope, workflow Git, divieti, verifica). In pi
   - **Viewer**: nel frontend, senza programmi o login esterni, su HTTP IP:porta e HTTPS opzionale. Sessione autorizzata con fine e revoca, credenziali del backend protette, porte non pubbliche, raggiungibilità LAN/VPN. Nessun tunnel o relay se non necessario; RDP sempre diretto.
 - **Accettazione**: prova visibile sulla sessione console effettiva, con report; **un** backend scelto; configurazione minima riproducibile; limiti di lock, pre-login e HTTP documentati. Se il risultato non è ottenibile, decisione prima dello sviluppo.
 - **Evidenza laboratorio 13.0** (E6, PARTIAL): GRD sulla sessione console con RDP fullscreen, view-only e input PASS; FAIL con lo shield attivo (G-33); credenziali solo da terminale (G-35); nessun consenso né indicatore (G-48). Pre-login (G-08) e viewer web NOT RUN.
+- **Esito #34**: GRD Desktop Sharing RDP + guacd 1.6.0 qualificato con i limiti di §07.4 (Q1–Q10, §07 Evidenza laboratorio).
 
 #### TM-04 — PoC adozione, GNOME, Chrome, persistenza e periferiche
 
