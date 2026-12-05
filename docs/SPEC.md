@@ -435,13 +435,21 @@ VM adottata con agent 0.3.0 (Remmina 1.4.43), operativo in autologin e console d
   - i campi nascosti senza server;
   - gli errori inline per porta e PEM mancante;
   - la riga "Sessione RDP" nel dettaglio del dispositivo.
-- **NOT RUN.** Richiedono un account RDS di prova e la console della VM:
-  - login completo e stato "Connessa"; logoff con nuovo prompt immediato; credenziali errate;
-  - Ctrl_R+F9 con accesso consentito; scorciatoie con accesso negato; Ctrl+Alt+Fine e "Cambia password";
-  - caduta di rete e riconnessione; appunti, audio e microfono; due monitor; stampanti;
-  - assenza del dialogo certificato con il PEM caricato (già C2);
-  - "Ricorda password" con il login con password e la sua cancellazione;
-  - RDS 2025.
+- **Già coperte dal laboratorio §13.0 (DEV-27).** Stessa VM, stesse versioni di Remmina e FreeRDP, stesse opzioni native che l'agent ora genera; non ripetute:
+  - login con dominio e utente, fullscreen, avvio dopo il reboot (C1, C2, C3.f);
+  - nessun dialogo con il PEM caricato (C2);
+  - logoff con rilancio immediato (C3.c, E8);
+  - accesso consentito: Ctrl_R+F9 e ritorno alla stessa sessione (D1.b);
+  - accesso negato: scorciatoie a Windows (D1.d/e, E8.a), Alt+F4 = logoff (G-41);
+  - Ctrl+Alt+Canc apre "Cambia password" (E8, G-42); disconnessione e ripresa (D1.c);
+  - password non salvata e cancellazione (C3.b, C5).
+- **NOT RUN.**
+  - Con un login reale: lo stato "Connessa" ricavato dall'agent e il passaggio al nuovo prompt dopo un logoff. È l'unica verifica del codice della slice che richiede un login.
+  - Aperte anche in laboratorio, solo con un account RDS di laboratorio dedicato (G-14): credenziali errate (G-23), cambio password effettivo e Ctrl+Alt+Fine (G-42).
+  - Caduta di rete e riconnessione; disconnessione vera da Windows (G-41).
+  - "Ricorda password" nel keyring con il login con password (le prove C3 erano con l'autologin).
+  - Appunti, audio, microfono, stampanti e due monitor: hardware dedicato (§13.0).
+  - RDS 2022 e 2025 come server distinti.
 
 ### Client: candidati e selezione (gate TM-02 aperto)
 
