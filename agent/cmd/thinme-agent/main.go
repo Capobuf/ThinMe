@@ -118,7 +118,7 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 	if err := checkHost(); err != nil {
 		logger.Printf("adoption not available: %v", err)
 	} else {
-		capabilities = append(capabilities, "adoption", "desktop")
+		capabilities = append(capabilities, "adoption", "desktop", "reboot")
 		go d.watchRDP(ctx)
 	}
 	d.resume()

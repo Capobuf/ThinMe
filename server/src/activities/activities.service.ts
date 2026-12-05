@@ -51,10 +51,10 @@ const RANK: Record<TargetState, number> = {
   succeeded: 5,
   failed: 5,
 };
-const MESSAGE_TYPE: Record<ActivityType, CommandMessage['type']> = {
+const MESSAGE_TYPE = {
   adopt: 'device.adopt',
   config_apply: 'config.apply',
-};
+} as const;
 
 type Target = ActivityTarget & { activity: Activity };
 
@@ -94,9 +94,10 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
     tx: Prisma.TransactionClient,
     type: ActivityType,
     actorId: string | null,
-    devices: { id: string; desiredRevision: number }[],
+    devices: { id: string; desiredRevision: number; bootId?: string | null }[],
   ): Promise<{ activityId: string; targetIds: string[] }> {
     const expiresAt = new Date(Date.now() + COMMAND_TTL_S * 1000);
+    const reboot = type === 'reboot';
     const activity = await tx.activity.create({
       data: {
         type,
@@ -104,7 +105,8 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
         targets: {
           create: devices.map((device) => ({
             deviceId: device.id,
-            revision: device.desiredRevision,
+            revision: reboot ? null : device.desiredRevision,
+            bootId: reboot ? device.bootId : null,
             expiresAt,
           })),
         },
@@ -203,6 +205,50 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /**
+   * Riavvia (SPEC 12.6): only an adopted, online device whose agent can reboot, with no command in progress.
+   * The configuration revisions and the lifecycle stay as they are.
+   */
+  reboot(actorId: string, deviceId: string): Promise<ActivityRef> {
+    return this.inSerial(async () => {
+      const { activityId, targetIds } = await this.prisma.$transaction(
+        async (tx) => {
+          const device = await tx.device.findUnique({
+            where: { id: deviceId },
+            include: { targets: { where: { state: { in: OPEN } } } },
+          });
+          if (!device) throw new NotFoundException('Dispositivo non trovato.');
+          if (device.enrollment !== 'adopted') {
+            throw new ConflictException(
+              'Solo un dispositivo adottato si riavvia dalla console.',
+            );
+          }
+          if (device.presence !== 'online') {
+            throw new ConflictException(
+              'Il dispositivo non è online: il riavvio non viene accodato.',
+            );
+          }
+          if (!device.capabilities.includes('reboot')) {
+            throw new ConflictException(
+              'L’agent di questo dispositivo non supporta il riavvio: va aggiornato.',
+            );
+          }
+          if (device.targets.length > 0) {
+            throw new ConflictException(
+              'Un comando per questo dispositivo è già in corso.',
+            );
+          }
+          await tx.auditEvent.create({
+            data: { actorId, action: 'device.reboot', targetId: deviceId },
+          });
+          return this.create(tx, 'reboot', actorId, [device]);
+        },
+      );
+      await this.dispatch(targetIds);
+      return { activityId };
+    });
+  }
+
   /** An answer on a device's own result topic: `deviceId` comes from the topic, never from the payload. */
   async applyResult(deviceId: string, payload: Buffer): Promise<void> {
     let message: unknown;
@@ -219,16 +265,32 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
       );
       return;
     }
-    const { commandId, payload: result } = message;
+    const { commandId } = message;
+    let result = message.payload;
     const target = await this.prisma.activityTarget.findFirst({
       where: { id: commandId, deviceId },
-      include: { activity: true },
+      include: { activity: true, device: { select: { bootId: true } } },
     });
     if (!target) {
       this.logger.warn(
         `Result for unknown command ${commandId} of ${deviceId}`,
       );
       return;
+    }
+    // The agent reports a reboot from the next boot, after the hello of that connection (same queue).
+    if (
+      target.activity.type === 'reboot' &&
+      result.state === 'succeeded' &&
+      (!target.device.bootId || target.device.bootId === target.bootId)
+    ) {
+      result = {
+        state: 'failed',
+        phase: 'verify',
+        error: {
+          code: 'verify',
+          message: 'Il dispositivo non ha annunciato un nuovo avvio.',
+        },
+      };
     }
     const { state } = result;
     if (
@@ -317,8 +379,9 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
     });
     this.watch(target);
     const { device } = target;
+    const { type } = target.activity;
     // Saved again since the target was created: the command carries what is desired now.
-    if (target.revision !== device.desiredRevision) {
+    if (type !== 'reboot' && target.revision !== device.desiredRevision) {
       await this.prisma.activityTarget.update({
         where: { id },
         data: { revision: device.desiredRevision },
@@ -326,21 +389,28 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
     }
     // mqtt.js would queue it and send it after a reconnect, maybe late: it expires instead.
     if (!this.mqtt.connected) throw new Error('broker not connected');
-    const message: CommandMessage = {
+    const envelope = {
       schemaVersion: 1,
       messageId: randomUUID(),
-      type: MESSAGE_TYPE[target.activity.type],
       commandId: id,
       timestamp: new Date().toISOString(),
       expiresAt: target.expiresAt.toISOString(),
-      revision: device.desiredRevision,
-      payload: {
-        config: device.desiredConfig as ConfigValues,
-        ...(device.desiredCredentials !== null && {
-          credentials: device.desiredCredentials as unknown as Credentials,
-        }),
-      },
-    };
+    } as const;
+    const message: CommandMessage =
+      type === 'reboot'
+        ? { ...envelope, type: 'device.reboot', payload: {} }
+        : {
+            ...envelope,
+            type: MESSAGE_TYPE[type],
+            revision: device.desiredRevision,
+            payload: {
+              config: device.desiredConfig as ConfigValues,
+              ...(device.desiredCredentials !== null && {
+                credentials:
+                  device.desiredCredentials as unknown as Credentials,
+              }),
+            },
+          };
     const ttl = Math.ceil((target.expiresAt.getTime() - Date.now()) / 1000);
     if (ttl <= 0) throw new Error('already expired');
     await this.mqtt.client.publishAsync(
@@ -388,13 +458,17 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
     await this.realign(null, [target.deviceId]);
   }
 
-  /** What an outcome says about the device: lifecycle for adoption, configuration revisions otherwise. */
+  /**
+   * What an outcome says about the device: lifecycle for adoption, configuration revisions for a configuration,
+   * nothing for a reboot.
+   */
   private async updateDevice(
     target: Target,
     state: ResultState,
     result: ResultMessage['payload'],
   ): Promise<void> {
     const { deviceId: id, revision } = target;
+    if (revision === null) return;
     const { device } = this.prisma;
     // Any answer but expired means the agent got it, also when its `accepted` was lost.
     if (state !== 'expired') {

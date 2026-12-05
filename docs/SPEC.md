@@ -2371,6 +2371,7 @@ Gli UUID sono segnaposto, non fixture.
 - **Reboot/shutdown**: marker e `accepted` persistiti prima. Un nuovo `bootId` verifica il reboot; l'assenza di heartbeat non prova lo shutdown.
 - **Adozione**: fase per fase con marker (02), senza replay del wipe.
 - Implementato (slice 04): comandi `device.adopt` e `config.apply`, esiti `command.result`, dedup e outbox persistenti sull'agent, `interrupted` dopo un'interruzione, riallineamento all'hello e Sincronizza; dettagli in §02.
+- Implementato (#45): `device.reboot` su un solo dispositivo adottato, online, con capability `reboot` e senza comandi in corso (`POST /api/devices/{id}/reboot`, admin e tecnico, audit `device.reboot`). Il comando non porta revisione né configurazione: revisioni, errore di configurazione e lifecycle restano invariati. L'agent salva il `bootId` corrente, risponde `accepted` e `running`/`reboot`, esegue `systemctl reboot`; al boot successivo riporta `succeeded` solo se il `bootId` è cambiato, altrimenti `failed`/`interrupted`. Il server salva il `bootId` del dispositivo alla richiesta e accetta il `succeeded` solo se l'hello della riconnessione, applicato prima del risultato, ne porta un altro. Offline e PUBACK non provano nulla; come per l'adozione, dopo `accepted` non c'è timeout.
 - Nessuna garanzia exactly-once sugli effetti esterni dopo un crash; le ambiguità vanno testate.
 
 **Riconnessione**:

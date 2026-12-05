@@ -12,6 +12,7 @@ import type { Preview, ProfileSummary } from '../src/config/config.types.js';
 import { ROOT_GROUP_ID } from '../src/config/tree.js';
 import type { DeviceSummary } from '../src/devices/devices.types.js';
 import { dynsec } from '../src/dynsec.js';
+import { ActivitiesService } from '../src/activities/activities.service.js';
 import { MqttService } from '../src/mqtt.service.js';
 import { PrismaService } from '../src/prisma.service.js';
 import {
@@ -434,6 +435,113 @@ describe('adoption, commands and configuration push', () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(agent.commands).toHaveLength(1);
+  });
+
+  it('reboots one adopted, online device, confirmed by a new boot and without touching its configuration', async () => {
+    const reboot = (cookie = technician) =>
+      http()
+        .post(`/api/devices/${first.deviceId}/reboot`)
+        .set('Cookie', cookie);
+    // The agent connected in the previous test cannot reboot.
+    expect((await reboot().expect(409)).body.message).toMatch(/agent/);
+    await disconnect(agents.at(-1)!, first.deviceId);
+    expect((await reboot().expect(409)).body.message).toMatch(/online/);
+    const { desiredRevision } = await device(first.deviceId);
+    const hello = {
+      capabilities: ['adoption', 'reboot'],
+      adopted: true,
+      appliedRevision: desiredRevision,
+    };
+    const bootId = randomUUID();
+    let agent = await connectAgent(first, { ...hello, bootId });
+    await createUser(app, 'viewer@example.test', password, 'viewer');
+    await reboot(await login(app, 'viewer@example.test', password)).expect(403);
+    const before = await device(first.deviceId);
+    const audits = () =>
+      prisma.auditEvent.count({
+        where: { action: 'device.reboot', targetId: first.deviceId },
+      });
+
+    // Offline and back in the same boot: no reboot happened, whatever the agent says.
+    const sameBoot = (await reboot().expect(202)).body as ActivityRef;
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(1));
+    const [command] = agent.commands;
+    expect(validateCommandMessage(command), 'schema').toBe(true);
+    expect(command).toMatchObject({
+      type: 'device.reboot',
+      commandId: (await target(sameBoot.activityId)).id,
+      retained: false,
+      payload: {},
+    });
+    expect(command).not.toHaveProperty('revision');
+    expect(await target(sameBoot.activityId)).toMatchObject({
+      state: 'dispatched',
+      revision: null,
+    });
+    await reboot().expect(409); // one command at a time
+    await agent.answer(command!.commandId, { state: 'accepted' });
+    await agent.answer(command!.commandId, {
+      state: 'running',
+      phase: 'reboot',
+    });
+    await vi.waitFor(async () =>
+      expect(await target(sameBoot.activityId)).toMatchObject({
+        state: 'running',
+        phase: 'reboot',
+      }),
+    );
+    await disconnect(agent, first.deviceId);
+    expect((await target(sameBoot.activityId)).state).toBe('running');
+    agent = await connectAgent(first, { ...hello, bootId });
+    await agent.answer(command!.commandId, { state: 'succeeded' });
+    await vi.waitFor(async () =>
+      expect(await target(sameBoot.activityId)).toMatchObject({
+        state: 'failed',
+        error: 'Il dispositivo non ha annunciato un nuovo avvio.',
+      }),
+    );
+
+    // Back from another boot: succeeded, once.
+    const rebooted = (await reboot(admin).expect(202)).body as ActivityRef;
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(1));
+    const { commandId } = agent.commands[0]!;
+    await agent.answer(commandId, { state: 'accepted' });
+    await vi.waitFor(async () =>
+      expect((await target(rebooted.activityId)).state).toBe('accepted'),
+    );
+    await disconnect(agent, first.deviceId);
+    agent = await connectAgent(first, { ...hello, bootId: randomUUID() });
+    await agent.answer(commandId, { state: 'succeeded' });
+    await agent.answer(commandId, { state: 'succeeded' }); // the agent's resend
+    await vi.waitFor(async () =>
+      expect((await target(rebooted.activityId)).state).toBe('succeeded'),
+    );
+
+    // Never accepted: expired by the server and never sent again (the expiry timers, as after a restart).
+    const lost = (await reboot().expect(202)).body as ActivityRef;
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(1));
+    await prisma.activityTarget.updateMany({
+      where: { activityId: lost.activityId },
+      data: { expiresAt: new Date(Date.now() - 31_000) },
+    });
+    await app.get(ActivitiesService).onModuleInit();
+    await vi.waitFor(async () =>
+      expect((await target(lost.activityId)).state).toBe('expired'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(agent.commands).toHaveLength(1);
+
+    const after = await device(first.deviceId);
+    for (const key of [
+      'enrollment',
+      'desiredRevision',
+      'receivedRevision',
+      'appliedRevision',
+      'configError',
+    ] as const) {
+      expect(after[key], key).toEqual(before[key]);
+    }
+    expect(await audits()).toBe(3);
   });
 
   it('marks a failed adoption, retries it and trusts the agent that reports it adopted', async () => {

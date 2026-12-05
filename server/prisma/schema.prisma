@@ -223,6 +223,8 @@ enum ActivityType {
   adopt
   /// config.apply
   config_apply
+  /// device.reboot
+  reboot
 }
 
 /// Delivery and outcome of one command on one device (SPEC 12.3); only succeeded means verified.
@@ -257,8 +259,10 @@ model ActivityTarget {
   activity   Activity    @relation(fields: [activityId], references: [id], onDelete: Cascade)
   deviceId   String      @db.Uuid
   device     Device      @relation(fields: [deviceId], references: [id], onDelete: Cascade)
-  /// Desired revision carried by the command.
-  revision   Int
+  /// Desired revision carried by the command; null for power commands, which carry no configuration.
+  revision   Int?
+  /// Device boot when a reboot was requested: its success needs a hello from another boot.
+  bootId     String?     @db.Uuid
   expiresAt  DateTime
   state      TargetState @default(queued)
   /// Last phase the agent reported.
