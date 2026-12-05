@@ -15,7 +15,7 @@ export function useLiveDevices(): boolean {
   const [live, setLive] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const refresh = useEffectEvent(
-    () => void invalidate({ resource: 'devices', invalidates: ['list'] }),
+    () => void invalidate({ resource: 'devices', invalidates: ['all'] }),
   );
   // Re-checking the auth store remounts the console, so only do it when the session is really gone.
   const recheckSession = useEffectEvent(async () => {

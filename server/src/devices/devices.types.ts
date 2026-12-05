@@ -1,10 +1,34 @@
 export type Presence = 'unknown' | 'online' | 'offline';
+export type Enrollment = 'pending' | 'registered' | 'rejected' | 'revoked';
 
 // Response shapes, shared with the web app; `!` because the web build checks property initialization.
 export class DeviceSummary {
   id!: string;
   name!: string;
+  enrollment!: Enrollment;
   presence!: Presence;
   presenceChangedAt!: string;
+  /** Last time the device was known connected; null if never. */
+  lastSeenAt!: string | null;
+  hostname!: string | null;
+  osName!: string | null;
+  /** Last reported IP addresses. */
+  addresses!: string[];
+  capabilities!: string[];
   agentVersion!: string | null;
+  /** When the enrollment was requested. */
+  createdAt!: string;
+}
+
+export class EnrollmentCommand {
+  /** Shell command for Ubuntu: contains the enrollment token, shown only in this response. */
+  command!: string;
+  expiresAt!: string;
+  /** Where the command installs from: http:// means nothing is encrypted. */
+  managerUrl!: string;
+}
+
+export class EnrollmentCredentials {
+  /** The device's broker password, returned once. */
+  password!: string;
 }

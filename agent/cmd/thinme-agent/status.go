@@ -20,6 +20,8 @@ type helloPayload struct {
 	AgentVersion string `json:"agentVersion"`
 	BootID       string `json:"bootId"`
 	SessionID    string `json:"sessionId"`
+	facts
+	Capabilities []string `json:"capabilities"`
 }
 
 type offlinePayload struct {

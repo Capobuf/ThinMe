@@ -14,6 +14,8 @@ import { AuthErrorFilter } from './auth/auth-error.filter.js';
 import { AuthGuard } from './auth/auth.guard.js';
 import { DevicesController } from './devices/devices.controller.js';
 import { DevicesService } from './devices/devices.service.js';
+import { EnrollmentService } from './devices/enrollment.service.js';
+import { requiredEnv } from './env.js';
 import { HealthController } from './health/health.controller.js';
 import { MqttService } from './mqtt.service.js';
 import { PrismaService } from './prisma.service.js';
@@ -43,6 +45,7 @@ const FIELD_ERROR_MESSAGES: Record<string, string> = {
     PrismaService,
     MqttService,
     DevicesService,
+    EnrollmentService,
     SettingsService,
     UsersService,
     {
@@ -75,6 +78,11 @@ export function setupApp(app: NestExpressApplication): void {
       /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy,
     );
   }
+  // The agent installer and package (agent/package.sh): public, the console's command checks their hashes.
+  app.useStaticAssets(requiredEnv('AGENT_DIST_DIR'), {
+    prefix: '/api/agent/',
+    index: false,
+  });
   const auth = toNodeHandler(app.get<Auth>(AUTH));
   app
     .getHttpAdapter()

@@ -23,11 +23,37 @@
   "$defs": {
     "hello": {
       "type": "object",
-      "required": ["agentVersion", "bootId", "sessionId"],
+      "required": [
+        "agentVersion",
+        "bootId",
+        "sessionId",
+        "hostname",
+        "osName",
+        "addresses",
+        "capabilities"
+      ],
       "properties": {
         "agentVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
         "bootId": { "type": "string", "format": "uuid" },
-        "sessionId": { "type": "string", "format": "uuid" }
+        "sessionId": { "type": "string", "format": "uuid" },
+        "hostname": { "type": "string", "minLength": 1, "maxLength": 253 },
+        "osName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "addresses": {
+          "description": "Global unicast IP addresses of the device's interfaces: inventory, never identity.",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "anyOf": [{ "format": "ipv4" }, { "format": "ipv6" }]
+          }
+        },
+        "capabilities": {
+          "description": "Optional features this agent implements; empty until a slice adds one.",
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
       }
     },
     "offline": {

@@ -158,6 +158,17 @@ Obiettivo: il PC diventa un dispositivo esclusivamente ThinMe. L'adozione cancel
 
 **Fuori dall'MVP**: ISO ospitate, in cache o personalizzate, PXE, provisioning SSH, discovery, conservazione o migrazione di utenti e dati, ripristino del desktop precedente. Per tornare non gestiti si reinstalla Ubuntu; revoca e re-enrollment non cancellano il disco.
 
+### Implementazione (slice 02, #2 — 05/12/2026)
+
+- **Aggiungi dispositivo** (solo admin) genera un token di enrollment valido **24 h**, riusabile da più installazioni finché non scade (nel DB solo lo SHA-256), e un comando unico:
+  `wget -qO thinme-install.sh '<manager>/api/agent/install.sh' && echo '<sha256>  thinme-install.sh' | sha256sum -c --quiet && echo '<token>' | sudo sh thinme-install.sh '<manager>'`.
+  - **Integrità senza PKI**: l'hash dello script arriva dalla console autenticata; lo script contiene a sua volta l'hash del `.deb` (scritto da `agent/package.sh`). Su HTTP la catena protegge da sostituzioni del download, non dall'intercettazione del token: vale l'avviso HTTP. Nessuna firma GPG: da rivalutare con gli aggiornamenti (§08).
+  - Il token arriva allo script su stdin (`echo` è un builtin di bash): mai in URL o argv. Resta nella cronologia della shell dell'installatore, account che l'adozione elimina.
+- **Script** (`agent/packaging/install.sh`): richiede root, Ubuntu `26.04`, amd64, systemd attivo e `gnome-shell`, altrimenti si ferma con un messaggio. Installa il `.deb` (`/usr/bin/thinme-agent`, unit `thinme-agent.service` con `Restart=on-failure` ogni 10 s), scrive `/etc/thinme/agent.env` (`THINME_MANAGER`), registra e avvia il servizio. Nessuna modifica ad account, dati, autologin o profili.
+- **Identità**: UUID generato dall'agent e salvato in `/var/lib/thinme/credentials.json` (0600) **prima** della richiesta. Rieseguire il comando (retry) riusa l'UUID e non duplica il dispositivo; con le credenziali già salvate non fa nulla. Una reinstallazione da zero, o il comando rieseguito dopo aver eliminato il file (l'unico modo per tornare dopo un rifiuto o una revoca), genera una nuova identità e una nuova richiesta.
+- **Stati** (`Device.enrollment`): `pending` (richiesta), `registered` (approvata, non convertita: "In attesa di adozione"), `rejected`, `revoked`. La conversione distruttiva arriva con l'adozione (#4).
+- **Attesa senza polling**: alla richiesta il server crea sul broker un client con il ruolo `thinme-pending`, che può solo pubblicare il proprio `status`; la presenza della richiesta è quindi visibile in tempo reale. L'approvazione sostituisce il ruolo con `thinme-device` senza riconnessione; rifiuto e revoca eliminano il client, che viene disconnesso e non può più collegarsi. Una richiesta pending non scade da sola: scade il token che la autorizza.
+
 ### Evidenza laboratorio 13.0
 
 - **A0 — Inventario: PASS.** Raccolto in sola lettura con `os-release`, `hostnamectl`, `loginctl`, `dpkg-query`, `snap`, `systemctl`, `ip`, `nmcli`, `ss`, `ufw`. Un'installazione 26.04.1 parte con un solo account umano, l'installatore in `sudo`, autologin spento e sessione Wayland.
@@ -167,7 +178,7 @@ Obiettivo: il PC diventa un dispositivo esclusivamente ThinMe. L'adozione cancel
 
 ### Punti aperti
 
-- Token singolo o batch, scadenza, reinstallazione e revoca.
+- Token singolo o batch, scadenza, reinstallazione e revoca: decisi per la slice 02 (sopra). Installazione reale verificata sulla VM di laboratorio il 05/12/2026 (Ubuntu 26.04.1, `sudo-rs` 0.2.13, comando eseguito da terminale): registrazione, comando rieseguito senza duplicati, approvazione, riavvio del servizio e della VM, revoca (l'agent ritenta con backoff fino a 2 minuti) e nuova registrazione dopo aver eliminato le credenziali. Resta da verificare HTTPS con certificato autofirmato.
 - LTS e requisiti hardware; installazione su IP:porta senza certificato (§07); prova con HTTPS autofirmato.
 - Perimetro esatto della pulizia e sequenza con collisioni, da verificare con un PoC su installazione pulita. Nessuna UI per conservare i vecchi utenti.
 - Adozione verso un gruppo senza profilo (§03).
@@ -1373,6 +1384,7 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
   - proxy interno semplice per UI/API/MQTT su un'unica porta, se fattibile (09);
   - nessun proxy esterno o TLS obbligatorio: HTTP+WS su LAN fidata, HTTPS+WSS se configurato;
   - MQTT/TCP diretto solo se necessario.
+  - Implementato (slice 02): Mosquitto ha un listener WebSocket (9001, non pubblicato); l'agent si collega a `<manager>/mqtt` (`http`→`ws`, `https`→`wss`), sulla stessa porta della console. In sviluppo il proxy è quello di Vite; il proxy di produzione si qualifica in TM-12 e deve inoltrare `/mqtt` con upgrade WebSocket. Il server resta su MQTT/TCP interno.
   - HTTP(S) per enrollment, pacchetti/asset grandi, upload bundle, API console.
   - Niente RDP/VNC/video sul broker.
 - **URL del server**: da configurazione o bootstrap (es. `http://<IP>:<porta>`, `https://<nome-host>`).
@@ -1917,6 +1929,7 @@ Entità minime (nomi indicativi):
   - Device disattivato o rimosso: storico conservato, nessuna riadozione automatica.
 - **Enrollment**: `pending`/approvata/rifiutata/scaduta, credenziale temporanea revocabile, fingerprint/ID di installazione, hardware minimo, ultimo contatto, `deviceId` dopo l'associazione.
   - Approvazione ≠ esito dell'adozione.
+  - Implementato (slice 02) senza tabella separata: la richiesta è un `Device` con `enrollment = pending` (l'UUID dell'installazione è l'ID del device); `EnrollmentToken` conserva solo hash e scadenza dei token.
   - Nessuna credenziale di profilo prima dell'approvazione e della config validata.
   - Un retry non crea duplicati né ripete il wipe.
 - **Application**: catalogo (05), pacchetto o web app, nome, sorgente attendibile/URL, metadati; asset locali con riferimenti, versioni, checksum. Assegnata dal profilo, senza sistema di policy parallelo.
@@ -1998,6 +2011,7 @@ Test anche su `false`/`0`/vuoto, cambio gruppo, concorrenza e override incompati
 ### 12.3 — Stati separati (nessun `status` universale)
 
 - **Adozione**: `pending`, `approved`/`adopting`, `adopted`, `rejected`, `failed`, `revoked` (nomi finali in TM-05/TM-09).
+  - Implementato (slice 02): `Device.enrollment` = `pending`, `registered` (registrazione approvata, nessuna conversione), `rejected`, `revoked`. Gli stati dell'adozione vera e propria si aggiungono con #4. `Device.lastSeenAt` è l'ultimo contatto noto (hello o will ricevuti, client trovato connesso alla riconciliazione).
   - Approvato ≠ completato: identità, reboot e verifica finale secondo 02.
   - Il retry non ripete fasi irreversibili; lifecycle indipendente dalla connessione.
 - **Presenza**: `online`, `offline`, `unknown`, da connect/hello, LWT, disconnessione pulita, keepalive tecnico e timestamp server.
@@ -2033,6 +2047,7 @@ Famiglie indicative (nessun endpoint vuoto solo perché elencato):
   - Attesa dell'approvazione con **un solo flusso, scelto dopo il PoC**: credenziale temporanea limitata ai propri eventi, oppure wait HTTP bounded. Nessun polling permanente.
   - All'approvazione: identità e ACL definitive, conferma esplicita del wipe, config solo dopo validazione.
   - Rifiuto o scadenza revocano l'accesso. Idempotente, nessuna identità condivisa, segreti mai in query string o log.
+  - **Implementato (slice 02)**: `POST /enrollment-tokens` (admin) → `{ command, expiresAt, managerUrl }`; `POST /enrollments` (pubblico, autorizzato dal token nel body) con `deviceId`, `hostname`, `osName`, `addresses`, `agentVersion` → `201 { password }` una sola volta, `401` token non valido o scaduto, `409` se l'installazione è già stata approvata, rifiutata o revocata; un retry di una richiesta pending riceve una nuova password. `PATCH /devices/:id { enrollment }` (admin): `pending`→`registered`/`rejected`, `registered`→`revoked`, altrimenti `409`; audit `device.registered`/`device.rejected`/`device.revoked`/`device.enrollment_token`. `GET /devices` esclude i rifiutati; `GET /devices/:id`. `GET /agent/install.sh` e `/agent/thinme-agent.deb` pubblici (da `AGENT_DIST_DIR`). Flusso di attesa: credenziale temporanea limitata al proprio `status` (§02). Le richieste usano lo stesso evento SSE `device.changed` dei dispositivi.
 - **Attività**: `/devices/:id/inventory`, `/updates`, `/activities`, `/activities/:id` (risultati, target, log collegati).
   - `POST /activities` con tipo enumerato, target espliciti o gruppo confermato, payload validato. **Nessun endpoint di exec shell.**
   - Asincrono → `202` + `activityId`, mai "completata".
@@ -2061,7 +2076,7 @@ Canali:
 - **Isolamento**: broker interno; il browser non ha credenziali MQTT.
 - **Implementato (TM-05)**:
   - ruolo Dynamic Security `thinme-device` con ACL su `%u`: publish su `status`/`events`/`result`/`logs`, subscribe su `command`, solo del proprio ID;
-  - un client per device (username e client ID vincolati al `deviceId`, password casuale), creato con `cli device` (README): un device non può subentrare alla sessione di un altro;
+  - un client per device (username e client ID vincolati al `deviceId`, password casuale), creato dall'enrollment (slice 02) con il ruolo `thinme-pending` (solo publish sul proprio `status`) e passato a `thinme-device` all'approvazione: un device non può subentrare alla sessione di un altro. I ruoli mancanti si creano a ogni connessione del server al broker. Il comando host `cli device` di TM-05 è rimosso;
   - il server usa l'account admin del plugin: da separare prima della produzione.
 
 **Contenuto dei topic**:
@@ -2071,7 +2086,7 @@ Canali:
   - Session/connection ID e `bootId` per scartare stati obsoleti; dopo un restart del broker si gestisce `unknown`.
   - Timestamp di ricezione dal server.
   - Niente heartbeat applicativo 30/90 s come meccanismo primario.
-  - Implementato (TM-05): schema `protocol/v1/status.schema.json` con fixture valide e non valide. `status.hello` porta `agentVersion`, `bootId`, `sessionId`; `status.offline` porta `sessionId`. Capability, revisione applicata e hash inventario arrivano con le slice che li usano. Hello e will sono retained QoS 1, con un nuovo `sessionId` a ogni connessione. Il server scarta, con log, payload oltre 16 KiB, non validi o da device non registrati.
+  - Implementato (TM-05): schema `protocol/v1/status.schema.json` con fixture valide e non valide. `status.hello` porta `agentVersion`, `bootId`, `sessionId` e, dalla slice 02, `hostname`, `osName`, `addresses` (IP unicast globali, inventario e mai identità) e `capabilities` (vuota finché una slice non aggiunge funzioni opzionali); `status.offline` porta `sessionId`. Revisione applicata e hash inventario arrivano con le slice che li usano. Hello e will sono retained QoS 1, con un nuovo `sessionId` a ogni connessione. Il server scarta, con log, payload oltre 16 KiB, non validi o da device non registrati.
 - **`events`**: cambi hardware/rete/sessione/RDP/pacchetti, `inventory.snapshot` o categorie su richiesta, policy drift, richiesta di supporto. Debounce/coalescenza; nessuna promessa su eventi che le API native non espongono.
 - **`command`**: comandi tipizzati verso un solo device: `config.apply`, `inventory.refresh`, `diagnostics.collect`, `agent.restart`, `power.reboot`/`power.shutdown`, `package.update` (scope 08), `support.start`/`support.stop`, `debug.set`/`debug.stop`, ecc.
   - **Nessuna shell arbitraria.**
@@ -2168,7 +2183,7 @@ Gli UUID sono segnaposto, non fixture.
   - reconnect SSE, RBAC, HTTP IP:porta;
   - payload malformati, versione incompatibile, ACL cross-device.
 - **PoC reali**: RDP/Wayland/USB/adozione solo su VM disposable e hardware dedicato (04/06/07). Documentare capacità effettive e limiti.
-- **Punti aperti**: nomi finali, flusso di attesa dell'enrollment, parametri di sessione MQTT, generazione dei client, unicità dei nomi tra fratelli.
+- **Punti aperti**: nomi finali, parametri di sessione MQTT, generazione dei client, unicità dei nomi tra fratelli.
 
 ## 13 — PoC, roadmap e piano di implementazione
 

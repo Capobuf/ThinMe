@@ -148,7 +148,8 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 | `/setup` | Setup iniziale (solo finché non è completato) | pubblica, con token |
 | `/login` | Accesso | pubblica |
 | `/` | Panoramica | A/T/L |
-| `/devices` | Dispositivi | A/T/L |
+| `/devices` | Dispositivi (tab Dispositivi e Richieste) | A/T/L; Aggiungi, approva, rifiuta, revoca solo A |
+| `/devices/:id` | Dettaglio dispositivo minimo (slice 02) | A/T/L |
 | `/settings` | Impostazioni › Generali (modifica solo A) | A/T/L |
 | `/settings/users` | Impostazioni › Utenti | A |
 
@@ -161,7 +162,7 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 - Primitive shadcn: `Sidebar`, `Breadcrumb`, `Button`, `Table`, `Checkbox`, `DropdownMenu`, `Dialog`, `AlertDialog`, `Sheet`, `Tabs`, `Select`, `Switch`, `Input`, `Tooltip`, `Skeleton`, `sonner`.
 - Componenti ThinMe, creati solo con riuso effettivo: `AppShell`, `PageHeader`, `DataTable`, `Status`, `EmptyState`, campo form con errore, `ConfirmDialog`, `FilterBar`, `ActivityResult`, componenti di stato.
 - **Effettivi (TM-06)**:
-  - primitive shadcn in `components/ui/`: avatar, badge, button, card, collapsible, dialog, dropdown-menu, field, input, label, select, separator, sheet, sidebar, skeleton, table, tooltip;
+  - primitive shadcn in `components/ui/`: avatar, badge, button, card, collapsible, dialog, dropdown-menu, field, input, label, select, separator, sheet, sidebar, skeleton, table, tabs (slice 02), tooltip;
   - blocchi Refine adattati in `components/refine-ui/`: `Layout`, `Sidebar`, `Header` (solo mobile), `UserMenu`, `UserAvatar`, `ListView`/`ListViewHeader` (PageHeader), `DataTable` con `DataTablePagination` e `DataTableSorter`, `SignInForm`, `InputPassword`, notification provider con `Toaster` (sonner);
   - ThinMe: `FormField` (label, controllo, aiuto, errore inline sul componente shadcn `field`), regole di validazione client in `lib/form-rules.ts` con gli stessi limiti dei DTO server, etichette di presenza in `lib/presence.ts`, hook `useLiveDevices` per lo stream SSE.
   - `ConfirmDialog`, `EmptyState` e `Status` non sono componenti separati: un solo uso ciascuno finora (conferma di disattivazione, stato vuoto e stato di errore dentro `DataTable`).
@@ -220,7 +221,7 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 - Un flusso SSE autorizzato per sessione browser (più eventuale stream separato per i log); REST resta autorevole. Eventi leggeri e redatti (`device.changed`, `activity.changed`, `enrollment.changed`, `config.changed`, `support.changed`, `log.batch`; nomi indicativi) invalidano selettivamente le query TanStack Query.
 - Niente reload né polling generalizzato. Filtri, selezione, scroll e input preservati; righe non riordinate durante selezione o lettura.
 - Riconnessione: ricaricare lo snapshot pertinente, stato stale/riconnessione esplicito. Revoca di sessione o ruolo chiude stream e viewer, dove supportato (10).
-- **Implementato (TM-06)**: `useLiveDevices` apre `/api/events` sulle pagine che mostrano dispositivi, invalida la risorsa `devices` di Refine a ogni `device.changed` e alla riapertura, mostra un avviso di stato non aggiornato se lo stream cade o tace per 25 s. Quando il server rifiuta lo stream ricontrolla la sessione: se è terminata la console torna al login (verificato: disattivazione di un utente con la console aperta → login entro ~12 s).
+- **Implementato (TM-06)**: `useLiveDevices` apre `/api/events` sulle pagine che mostrano dispositivi, invalida la risorsa `devices` di Refine (lista e dettaglio) a ogni `device.changed` e alla riapertura, mostra un avviso di stato non aggiornato se lo stream cade o tace per 25 s. Quando il server rifiuta lo stream ricontrolla la sessione: se è terminata la console torna al login (verificato: disattivazione di un utente con la console aperta → login entro ~12 s).
 
 ### 4.9 Accessibilità (Vincolante 11.2)
 
@@ -249,10 +250,12 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 - **Gruppo selezionato**: filtra la lista, default proposto con discendenti e controllo "Includi sottogruppi" quando pertinente; mostra breadcrumb, profilo effettivo e provenienza sintetici, "Configura gruppo" (A); senza profilo, stato chiaro. Cambiare gruppo non ripete l'adozione.
 - **Lista**: toolbar con ricerca nome/hostname/IP/MAC, filtri online/offline, profilo, conformità/adozione, azione primaria Aggiungi dispositivo. Colonne: Nome (link, hostname secondario solo se diverso), Stato, IP, Gruppo (quando utile), Profilo effettivo, Configurazione, Ultimo contatto, azioni. Hardware solo nel dettaglio. Stato live; ora locale con valore assoluto accessibile; IP non aggiornati marcati ultimi noti; mai password o token.
 - **Bulk**: checkbox e barra con Sincronizza, Inventario, Aggiornamenti autorizzati, Riavvio, Spegni, WoL, Sposta; anteprima destinatari (online/offline) e impatto, conferma §4.5, esiti in Attività. Mai tutto il gruppo senza selezione o comando esplicito.
-- **Stato (TM-05, portata su Refine in TM-06)**: lista minima senza albero, toolbar e azioni. Colonne Nome, Stato, Ultimo cambio di stato, Versione agent; aggiornamento live via SSE; stati loading, empty, error e stale. Lo stato vuoto rimanda al README perché la registrazione si fa dall'host finché non c'è Aggiungi dispositivo (TM-09). Online con icona `success`, Offline e Sconosciuto neutri.
+- **Stato (slice 02, #2)**: azione primaria Aggiungi dispositivo (A). Tab **Dispositivi** (registrati e revocati) con colonne Nome (link al dettaglio, hostname sotto se diverso), Stato, IP (primo indirizzo riportato, ultimo noto), Adozione ("In attesa di adozione" o badge "Revocato"), Ultimo contatto ("Adesso" se online), Versione agent, menu Revoca (A). Tab **Richieste (N)** con Nome/hostname, Stato, IP, Sistema · agent, Identificativo, Richiesta e menu Approva registrazione / Rifiuta (A). Le due tab leggono la stessa risposta di `/api/devices` (filtro lato client); live via SSE, stati loading, empty, error e stale. **Albero non ancora presente**: senza gruppi avrebbe la sola radice e non filtrerebbe nulla; arriva con #3. Online con icona `success`, Offline e Sconosciuto neutri. La Panoramica conta solo i dispositivi registrati.
 - **Ruoli**: tutti consultano. T: sincronizzazione, inventario, diagnostica, riavvio agent/PC, spegnimento, WoL, aggiornamenti già consentiti dalla policy. A: anche gruppi, spostamenti, profili, adozione, rimozione/revoca.
 
 ### 5.4 Adozione e Aggiungi dispositivo (11.5, 02) — TM-09 (simulata in TM-05) · A
+
+- **Stato (slice 02, #2)**: Aggiungi dispositivo è un `Dialog`. All'apertura crea un nuovo token (24 h, più dispositivi) e mostra: istruzione breve (Ubuntu Desktop 26.04 LTS, account con sudo, nulla viene cancellato prima dell'adozione), comando in un campo di sola lettura con Copia (Clipboard API in HTTPS, selezione + `execCommand('copy')` in HTTP dove l'API non esiste), scadenza, avviso se l'indirizzo del server è `http://`; errori del server nel dialog con Riprova. La richiesta compare in Richieste senza ricaricare. Approva registrazione non chiede conferma e non tocca il dispositivo (toast: "Resta in attesa di adozione"); Rifiuta e Revoca chiedono conferma con l'impatto (disconnessione, nessuna cancellazione sul dispositivo). Adotta con nome, destinazione e conferma distruttiva arriva con #4.
 
 - **Tab "In attesa di adozione (N)"** in Dispositivi: pending separati dagli adottati e dalla connettività. Colonne: hostname, IP/MAC, modello se noto, versione OS/agent, identificativo, richiesta/ultimo contatto. Azioni Adotta, Rifiuta.
 - **Aggiungi dispositivo** (`Dialog`/`Sheet`): URL effettivo del manager, comando bootstrap generato con Copia, breve istruzione standard Ubuntu/sudo, stato di attesa; token a scadenza, mai nei log. Nessun download di ISO (02).
@@ -356,7 +359,7 @@ Stati separati per dominio, nessun campo di stato universale; management distint
 | Dominio | Etichette UI | Stati tecnici (12.3, indicativi) |
 |---|---|---|
 | Presenza | Online (verde), Offline (neutro), Sconosciuto (neutro) | `online`, `offline`, `unknown` |
-| Lifecycle | In attesa di adozione; Adozione in corso, Adottato, Rifiutato, Revocato (02) | `pending`, `approved/adopting`, `adopted`, `rejected`, `failed`, `revoked` |
+| Lifecycle | In attesa di approvazione (richiesta); In attesa di adozione (registrato, non convertito); Adozione in corso, Adottato, Rifiutato, Revocato (02) | `pending`, `registered` (slice 02), `adopting`, `adopted`, `rejected`, `failed`, `revoked` |
 | Configurazione | Applicata, In corso, In attesa di connessione, Riavvio/sessione richiesti, Errore, Non supportata/Non verificata; Senza profilo (03) | `applied`, `pending/applying`, `pending_connection`, `pending_restart`, `error`, `unsupported/not_verified`, `no_profile/invalid` |
 | Attività | In attesa, In esecuzione, Completata, Fallita, Scaduta/Annullata se supportato | `queued`, `dispatched`, `accepted`, `running`, `succeeded`, `failed`, `expired`, `skipped/cancelled`, `unknown/interrupted` |
 
@@ -388,7 +391,7 @@ Stati separati per dominio, nessun campo di stato universale; management distint
 6. Panoramica minima in TM-06 (§5.2), completata in TM-16; contatori da collegare alla lista filtrata quando la lista avrà i filtri. Paginazione 25/50/100 adottata.
 7. Etichette UI mancanti per stati di 12.3: adozione `failed`, attività `unknown/interrupted`, aggregato "completata con errori", conformità.
 8. Viewer di assistenza: backend da scegliere (TM-03, 07); controlli e limiti lock/pre-login ne dipendono. Evidenza laboratorio 13.0: voce "Assistenza stessa sessione/unattended, viewer web" NOT RUN (G-08: condivisione desktop GNOME funzionante solo con l'utente loggato graficamente; da decidere tra remote login e condivisione della sessione utente).
-9. Enrollment (02, 12.4): flusso di attesa del pending (credenziale temporanea limitata o wait HTTP bounded), token singolo/batch e scadenza, da cui dipende lo "stato di attesa" di Aggiungi dispositivo.
+9. Enrollment (02, 12.4): deciso nella slice 02 (credenziale temporanea limitata, token riusabile 24 h); lo "stato di attesa" è la tab Richieste aggiornata via SSE.
 10. Bozze/pubblicazione e rollback di configurazione (03.4) non introdotti salvo esigenza; duplicazione profili solo se confermata utile.
 11. Proposte da confermare: azione "Pulisci dati locali" da console (06, solo A); UI e permessi del server RDS alternativo (04); cambio password iniziale degli utenti console su richiesta admin (10).
 12. Mappa delle route: in §3.4, da estendere a ogni nuova schermata.

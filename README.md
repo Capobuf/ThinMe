@@ -2,7 +2,7 @@
 
 Piattaforma self-hosted per la gestione centralizzata di thin client basati su Ubuntu Desktop LTS: console web, server NestJS, broker MQTT 5 e agent Go sui dispositivi.
 
-Stato: TM-06 (fondamenta applicative): setup, accesso e utenti con Better Auth, console Refine + shadcn/ui, presenza dei dispositivi e agent simulato. Specifica consolidata in [docs/SPEC.md](docs/SPEC.md), regole UI in [docs/UI.md](docs/UI.md), regole per chi sviluppa in [AGENTS.md](AGENTS.md).
+Stato: slice 02 (#2): setup, accesso e utenti con Better Auth, console Refine + shadcn/ui, installazione dell'agent con enrollment (richiesta, approvazione, rifiuto, revoca) e presenza dei dispositivi via MQTT su WebSocket; agent simulato per lo sviluppo. Specifica consolidata in [docs/SPEC.md](docs/SPEC.md), regole UI in [docs/UI.md](docs/UI.md), regole per chi sviluppa in [AGENTS.md](AGENTS.md).
 
 ## Struttura
 
@@ -10,7 +10,7 @@ Stato: TM-06 (fondamenta applicative): setup, accesso e utenti con Better Auth, 
 | --------- | ------------------------------------------------------------------------- |
 | `server/` | NestJS 12, Prisma 7 (PostgreSQL), Better Auth, MQTT.js, OpenAPI su `/api/docs` |
 | `web/`    | React 19, Vite 8, Refine, shadcn/ui (Radix, preset Nova), Tailwind 4      |
-| `agent/`  | Agent Go per Ubuntu Desktop: connessione MQTT, hello e LWT (presenza)     |
+| `agent/`  | Agent Go per Ubuntu Desktop: enrollment, connessione MQTT su WebSocket, hello e LWT (presenza); pacchetto `.deb` e script di installazione |
 | `protocol/` | Schema JSON dei messaggi MQTT (v1) e fixture, usati da server e agent   |
 | `deploy/` | Compose di sviluppo: PostgreSQL 18, Mosquitto 2.1 (Dynamic Security), simulatore di agent |
 | `docs/`   | Specifica e regole UI                                                     |
@@ -41,17 +41,23 @@ Gli altri account li crea un amministratore da Impostazioni › Utenti. Se nessu
 docker compose -f deploy/compose.dev.yaml exec server npm run -s cli -w server -- admin <email>
 ```
 
-Un dispositivo si registra dall'host: il comando crea identità e ACL sul broker e stampa le credenziali, che vanno in `deploy/dev-agents/` (esclusa da git).
+I dispositivi si aggiungono dalla console, Dispositivi › Aggiungi dispositivo (solo amministratori): il comando mostrato si esegue su Ubuntu Desktop 26.04 LTS e installa l'agent, che compare in Richieste finché non viene approvato. Il pacchetto che il server offre (`agent/dist/`, `AGENT_DIST_DIR`) lo costruisce il servizio `agent-package` a ogni `up`; per ricostruirlo a mano:
+
+```bash
+docker compose -f deploy/compose.dev.yaml run --rm agent-package
+```
+
+Il simulatore avvia un agent per ogni file di credenziali in `deploy/dev-agents/` (esclusa da git). Un dispositivo simulato si registra con il token del comando di Aggiungi dispositivo (la parte tra apici dopo il secondo `echo`), passato su stdin; poi si approva dalla console:
 
 ```bash
 mkdir -p deploy/dev-agents
 ```
 
 ```bash
-docker compose -f deploy/compose.dev.yaml exec -T server npm run -s cli -w server -- device <nome> > deploy/dev-agents/<nome>.json
+docker compose -f deploy/compose.dev.yaml --profile sim run --rm -T agent-sim sh -c 'go run ./cmd/thinme-agent -manager http://web:5173 -enroll /src/deploy/dev-agents/<nome>.json' < <file-con-il-token>
 ```
 
-Il simulatore avvia un agent per ogni file in `deploy/dev-agents/`; dopo una nuova registrazione va riavviato (`restart` al posto di `up -d`).
+Dopo una nuova registrazione il simulatore va riavviato (`restart` al posto di `up -d`).
 
 ```bash
 docker compose -f deploy/compose.dev.yaml --profile sim up -d agent-sim
@@ -68,7 +74,7 @@ docker compose -f deploy/compose.dev.yaml exec server sh -c 'npm run format:chec
 Agent Go (i test leggono lo schema in `protocol/`, quindi si monta tutto il repository):
 
 ```bash
-docker run --rm -v "$PWD:/src" -w /src/agent golang:1.27.4-trixie sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test ./... && go build ./...'
+docker run --rm -v "$PWD:/src" -w /src/agent golang:1.27.4-trixie sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test ./... && go build ./... && sh package.sh 0.1.0'
 ```
 
 La CI (`.github/workflows/ci.yml`) esegue gli stessi comandi.

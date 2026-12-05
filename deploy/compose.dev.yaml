@@ -44,6 +44,7 @@ services:
       MQTT_URL: mqtt://mosquitto:1883
       MQTT_USERNAME: admin
       MQTT_PASSWORD: thinme-dev-broker
+      AGENT_DIST_DIR: /app/agent/dist
       BETTER_AUTH_SECRET: thinme-dev-session-secret-not-for-production
       # The dev console is plain HTTP: cookies marked Secure would never be sent back.
       SECURE_COOKIES: 'false'
@@ -62,11 +63,21 @@ services:
     command: npm run dev -w web
     environment:
       API_PROXY_TARGET: http://server:3000
+      MQTT_WS_PROXY_TARGET: ws://mosquitto:9001
     ports:
       - '5173:5173'
     depends_on:
       deps:
         condition: service_completed_successfully
+
+  # The agent package the server offers to installers (agent/dist/, see README): rebuilt at every `up`.
+  agent-package:
+    image: golang:1.27.4-trixie
+    working_dir: /src/agent
+    command: sh package.sh 0.1.0
+    volumes:
+      - ..:/src
+      - go-cache:/go/pkg/mod
 
   # Simulated devices: one agent connection per credentials file in deploy/dev-agents/ (see README).
   agent-sim:
@@ -74,12 +85,12 @@ services:
     profiles: [sim]
     working_dir: /src/agent
     # exec: the agent runs as PID 1 and gets SIGTERM from `docker compose stop` (clean disconnect).
-    command: sh -c 'go build -o /tmp/thinme-agent ./cmd/thinme-agent && exec /tmp/thinme-agent -broker mqtt://mosquitto:1883 /src/deploy/dev-agents/*.json'
+    command: sh -c 'go build -o /tmp/thinme-agent ./cmd/thinme-agent && exec /tmp/thinme-agent -manager http://web:5173 /src/deploy/dev-agents/*.json'
     volumes:
       - ..:/src
       - go-cache:/go/pkg/mod
     depends_on:
-      mosquitto:
+      web:
         condition: service_started
 
 volumes:

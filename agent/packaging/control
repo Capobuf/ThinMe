@@ -1,0 +1,8 @@
+Package: thinme-agent
+Version: @VERSION@
+Architecture: amd64
+Maintainer: ThinMe
+Section: admin
+Priority: optional
+Description: ThinMe agent for Ubuntu Desktop LTS
+ Connects the device to its ThinMe manager.

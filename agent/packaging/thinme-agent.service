@@ -1,0 +1,14 @@
+[Unit]
+Description=ThinMe agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Written by the installer: THINME_MANAGER=<manager URL>.
+EnvironmentFile=/etc/thinme/agent.env
+ExecStart=/usr/bin/thinme-agent -manager ${THINME_MANAGER} /var/lib/thinme/credentials.json
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

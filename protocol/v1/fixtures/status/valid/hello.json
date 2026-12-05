@@ -6,6 +6,10 @@
   "payload": {
     "agentVersion": "0.1.0",
     "bootId": "6f1c9e2a-8b3d-4e7f-a1c5-9d2e4b6f8a01",
-    "sessionId": "c4a7e9b2-1d3f-4c6a-8e5b-7f9a2c4e6d18"
+    "sessionId": "c4a7e9b2-1d3f-4c6a-8e5b-7f9a2c4e6d18",
+    "hostname": "tc-01",
+    "osName": "Ubuntu 26.04 LTS",
+    "addresses": ["192.0.2.10", "2001:db8::10"],
+    "capabilities": []
   }
 }
