@@ -100,6 +100,34 @@ export function Activities() {
     id: deviceId ?? '',
     queryOptions: { enabled: !!deviceId },
   }).result;
+
+  return (
+    <ListView>
+      <ListViewHeader title="Attività" />
+      <StaleNotice live={live} />
+      {deviceId && (
+        <div className="flex items-center gap-3 text-sm">
+          <span>
+            Attività di{' '}
+            <Link
+              to={`/devices/${deviceId}`}
+              className="font-medium hover:underline"
+            >
+              {device?.name ?? 'un dispositivo'}
+            </Link>
+          </span>
+          <Button variant="outline" size="sm" onClick={() => setParams({})}>
+            Mostra tutte
+          </Button>
+        </div>
+      )}
+      <ActivityTable deviceId={deviceId} />
+    </ListView>
+  );
+}
+
+/** The activities table with the detail sheet; with `deviceId`, one device's (also its detail page's tab). */
+export function ActivityTable({ deviceId }: { deviceId: string | null }) {
   const [openId, setOpenId] = useState<string>();
   const columns = useMemo<ColumnDef<ActivitySummary>[]>(
     () => [
@@ -176,25 +204,7 @@ export function Activities() {
   );
 
   return (
-    <ListView>
-      <ListViewHeader title="Attività" />
-      <StaleNotice live={live} />
-      {deviceId && (
-        <div className="flex items-center gap-3 text-sm">
-          <span>
-            Attività di{' '}
-            <Link
-              to={`/devices/${deviceId}`}
-              className="font-medium hover:underline"
-            >
-              {device?.name ?? 'un dispositivo'}
-            </Link>
-          </span>
-          <Button variant="outline" size="sm" onClick={() => setParams({})}>
-            Mostra tutte
-          </Button>
-        </div>
-      )}
+    <>
       <DataTable
         table={table}
         empty={
@@ -253,6 +263,6 @@ export function Activities() {
           )}
         </SheetContent>
       </Sheet>
-    </ListView>
+    </>
   );
 }
