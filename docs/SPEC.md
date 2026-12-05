@@ -272,6 +272,15 @@ Se cambia P-Uffici, Tecnici riceve i campi non sovrascritti e Amministrazione nu
   - preferenze locali consentite (display, tastiera, audio) non sovrascritte; si distingue imposto da libero;
   - conferma per le modifiche ad alto impatto. Bozze e rollback da valutare; nessun motore di workflow.
 
+### Implementazione (slice 03, #3 — 05/12/2026)
+
+- **Albero**: tabella `Group` con un solo padre; la radice ha un ID fisso, creata dalla migrazione, mostra il nome azienda di Impostazioni e non è mai "Eredita". Vincoli SQL: una sola radice, profilo presente se e solo se la policy è "Assegna", nome unico tra fratelli. Ogni dispositivo ha un `groupId` obbligatorio: alla registrazione sta sotto la radice.
+- **Resolver** (`server/src/config/resolver.ts`): funzione pura, l'unica che calcola l'ereditarietà; restituisce profilo, gruppo che lo assegna, valore e origine di ogni campo. Console e agent non la reimplementano.
+- **Modifiche**: ogni scrittura su gruppi, profili, override e posizione dei dispositivi passa da una sola transazione serializzata (advisory lock): applica la modifica, risolve di nuovo tutto l'albero, rifiuta combinazioni non valide per qualunque gruppo o dispositivo (`400` con errori per campo), poi salva. Cicli, spostamenti della radice, nomi duplicati, eliminazione di gruppi non vuoti o di profili assegnati danno `409`: niente eliminazioni o riassegnazioni implicite.
+- **Anteprima e conflitti**: l'anteprima è la stessa modifica annullata prima del commit; elenca i dispositivi registrati la cui configurazione effettiva cambia, campo per campo. `Settings.configRevision` cresce a ogni modifica: un salvataggio che cambia configurazioni deve riportare la revisione della sua anteprima, altrimenti `409` e nuova anteprima. Una revisione globale sostituisce le revisioni per profilo e per gruppo di §12.1: l'anteprima dipende da tutto l'albero, non dal solo oggetto modificato.
+- **Configurazione desiderata**: `Device.desiredConfig` e `Device.desiredRevision`. La revisione cresce solo se la configurazione effettiva cambia davvero. Senza profilo il dispositivo conserva l'ultima configurazione valida e la console lo segnala. Nulla viene inviato all'agent: l'attuazione e gli stati ricevuto/applicato arrivano con #4, quindi la console non parla mai di configurazione "applicata".
+- **Non incluso**: classificazione dell'impatto (a caldo, logout, reboot), che richiede campi realmente applicati (#4 e successive); credenziali gestite (§12.2).
+
 ### Punti aperti
 
 - **03.1** Profilo sulla radice, un gruppo per dispositivo, nuova assegnazione che azzera la catena.
@@ -1967,6 +1976,13 @@ Entità minime (nomi indicativi):
 - **Profili e override**: profili con valori completi e validi; override con i soli campi personalizzati, per foglie tipizzate (nessun editor JSON libero). Liste e oggetti atomici dove previsto.
 - **Ereditarietà**: **chiave assente = eredita**. `false`, `0`, `""` e `[]` sono override espliciti se ammessi. `null` solo dove il campo ne prevede la semantica, mai come "eredita". Reset = rimozione della chiave; niente uso ambiguo di `DbNull`/`JsonNull`.
 
+- **Implementato (slice 03)**: schema in `server/src/config/config-schema.ts` (`FIELDS`), importato anche dall'editor della console. Chiavi piatte `sezione.campo` in JSONB, valori booleani o stringa. Campi presenti, tutti della sezione Sessione e account, utili a #4:
+  - `session.autologin` (default `true`);
+  - `session.requirePasswordChange` (default `false`; ha effetto solo senza accesso automatico, e l'editor lo mostra solo allora);
+  - `session.userName` (default `utente`) e `session.adminName` (default `thinme-admin`): da 1 a 31 caratteri, lettere minuscole, cifre e trattini, lettera iniziale; devono essere diversi tra loro.
+  - **Aggiungere un campo**: una voce in `FIELDS` (chiave, sezione, etichetta, default, eventuale controllo e condizione di applicabilità) e una migrazione che dà il default ai profili esistenti; le regole tra campi stanno in `validateConfig`. L'editor lo mostra senza altro codice finché il tipo è booleano o stringa. Nessun framework di policy: un nuovo tipo di valore si aggiunge quando un campo lo richiede. `schemaVersion` sul profilo non è stato introdotto: serve quando esisterà una seconda versione.
+  - **Credenziali**: non sono campi dello schema e non entrano nei JSON di profili, override o configurazione desiderata, che quindi non contengono segreti. La conservazione protetta delle password degli account locali arriva con #4, in un record separato con revisione propria; la password RDP dell'utente non passa mai dal server.
+
 Resolver unico lato server:
 
 1. **Ricerca della base**: dal gruppo del device risale fino al primo `ASSIGN` o `NONE`, radice inclusa.
@@ -2048,6 +2064,12 @@ Famiglie indicative (nessun endpoint vuoto solo perché elencato):
   - All'approvazione: identità e ACL definitive, conferma esplicita del wipe, config solo dopo validazione.
   - Rifiuto o scadenza revocano l'accesso. Idempotente, nessuna identità condivisa, segreti mai in query string o log.
   - **Implementato (slice 02)**: `POST /enrollment-tokens` (admin) → `{ command, expiresAt, managerUrl }`; `POST /enrollments` (pubblico, autorizzato dal token nel body) con `deviceId`, `hostname`, `osName`, `addresses`, `agentVersion` → `201 { password }` una sola volta, `401` token non valido o scaduto, `409` se l'installazione è già stata approvata, rifiutata o revocata; un retry di una richiesta pending riceve una nuova password. `PATCH /devices/:id { enrollment }` (admin): `pending`→`registered`/`rejected`, `registered`→`revoked`, altrimenti `409`; audit `device.registered`/`device.rejected`/`device.revoked`/`device.enrollment_token`. `GET /devices` esclude i rifiutati; `GET /devices/:id`. `GET /agent/install.sh` e `/agent/thinme-agent.deb` pubblici (da `AGENT_DIST_DIR`). Flusso di attesa: credenziale temporanea limitata al proprio `status` (§02). Le richieste usano lo stesso evento SSE `device.changed` dei dispositivi.
+- **Implementato (slice 03)**: lettura per tutti i ruoli, modifiche solo admin; audit `group.*`, `profile.*`, `device.configure`.
+  - `GET /groups` (albero piatto con profilo effettivo), `POST /groups { name, parentId }`, `PATCH /groups/:id { name?, parentId?, policyMode?, profileId?, overrides?, revision? }`, `DELETE /groups/:id`, `GET /groups/:id/configuration` (con `policyMode`/`profileId` in query: valori ereditati con quella policy, prima di salvarla).
+  - `GET /profiles`, `GET /profiles/:id` (con numero di gruppi che lo assegnano e di dispositivi che lo usano), `POST /profiles { name, description?, config }`, `PATCH /profiles/:id { name?, description?, config?, revision? }`, `DELETE /profiles/:id`.
+  - `GET /devices/:id/configuration`, `PATCH /devices/:id/configuration { groupId?, overrides?, revision? }`; `GET /devices` e `GET /devices/:id` riportano `groupId`, profilo effettivo e `desiredRevision`.
+  - Anteprima: `POST /groups/:id/preview`, `/profiles/:id/preview`, `/devices/:id/configuration/preview` con lo stesso body del rispettivo `PATCH` → `{ revision, devices: [{ id, name, presence, changes: [{ key, from, to }] }] }` (`null` = senza profilo). `revision` è obbligatoria nei `PATCH` che possono cambiare configurazioni; non serve per rinominare.
+  - `overrides` sostituisce per intero gli override del nodo: il reset di un campo è l'assenza della chiave. Evento SSE `config.changed` a ogni modifica.
 - **Attività**: `/devices/:id/inventory`, `/updates`, `/activities`, `/activities/:id` (risultati, target, log collegati).
   - `POST /activities` con tipo enumerato, target espliciti o gruppo confermato, payload validato. **Nessun endpoint di exec shell.**
   - Asincrono → `202` + `activityId`, mai "completata".
@@ -2411,6 +2433,8 @@ Valgono le regole di `AGENTS.md` (scope, workflow Git, divieti, verifica). In pi
   - senza profilo valido l'adozione è bloccata; un device adottato mantiene l'ultima config valida;
   - resolver mai duplicato in frontend o agent.
 - **Accettazione**: test di cascata, interruzione, nuova assegnazione, `false`/`0`/vuoto, reset singolo, conflitti, spostamento, gruppi/profili in uso, cicli, nessun wipe. UI con valore effettivo e origine, stati e permessi reali; nessun editor arbitrario GSettings/JSON.
+
+- **Stato**: implementato nell'issue GitHub #3 (evidenze nella PR); dettagli in §03 e §12.2.
 
 #### TM-08 — Attività, dispatch MQTT, sincronizzazione e SSE
 

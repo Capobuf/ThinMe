@@ -82,6 +82,9 @@ model Settings {
   setupTokenHash      String?
   setupTokenExpiresAt DateTime?
   setupCompletedAt    DateTime?
+  /// Bumped by every change to groups, profiles, overrides or device placement: a preview made at an
+  /// older value must be verified again before saving (SPEC 12.2).
+  configRevision      Int       @default(0)
 }
 
 /// Who changed what in the console. Never secrets; users are deactivated, never deleted, so ids stay meaningful.
@@ -132,6 +135,56 @@ model Device {
   bootId            String?    @db.Uuid
   sessionId         String?    @db.Uuid
   createdAt         DateTime   @default(now())
+  /// New devices sit under the root group.
+  groupId           String     @db.Uuid
+  group             Group      @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  /// Sparse: only the fields customised for this device (absent key = inherit).
+  overrides         Json       @default("{}")
+  /// Last valid effective configuration computed by the server; kept while the device has no profile.
+  /// What the agent applied is a separate state (slice 04).
+  desiredConfig     Json?
+  /// Grows only when desiredConfig changes.
+  desiredRevision   Int        @default(0)
+}
+
+enum PolicyMode {
+  /// Profile and overrides come from the parent group.
+  INHERIT
+  /// Starts a new chain: this profile, without the ancestors' overrides.
+  ASSIGN
+  /// Stops inheritance: no profile below here until a descendant assigns one.
+  NONE
+}
+
+/// Reusable configuration: a complete, valid value for every field of the schema (src/config/config-schema.ts).
+model Profile {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  description String   @default("")
+  config      Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  groups      Group[]
+}
+
+/// Device tree. The root (ROOT_GROUP_ID, created by the migration) is the company: it has no parent, shows
+/// the company name from Settings and is never INHERIT. SQL checks keep these invariants.
+model Group {
+  id         String     @id @default(uuid()) @db.Uuid
+  parentId   String?    @db.Uuid
+  parent     Group?     @relation("GroupTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children   Group[]    @relation("GroupTree")
+  name       String
+  policyMode PolicyMode @default(INHERIT)
+  /// Set exactly when policyMode is ASSIGN.
+  profileId  String?    @db.Uuid
+  profile    Profile?   @relation(fields: [profileId], references: [id], onDelete: Restrict)
+  /// Sparse, like Device.overrides; kept but not applied while the group has no profile.
+  overrides  Json       @default("{}")
+  createdAt  DateTime   @default(now())
+  devices    Device[]
+
+  @@unique([parentId, name])
 }
 
 /// Lets agents request enrollment until it expires; several installations may use the same one.

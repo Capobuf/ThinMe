@@ -149,7 +149,9 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 | `/login` | Accesso | pubblica |
 | `/` | Panoramica | A/T/L |
 | `/devices` | Dispositivi (tab Dispositivi e Richieste) | A/T/L; Aggiungi, approva, rifiuta, revoca solo A |
-| `/devices/:id` | Dettaglio dispositivo minimo (slice 02) | A/T/L |
+| `/devices/:id` | Dettaglio dispositivo: identità, posizione e Configurazione (slice 03) | A/T/L; Sposta e override solo A |
+| `/profiles` | Profili | A/T/L; Nuovo ed Elimina solo A |
+| `/profiles/new`, `/profiles/:id` | Editor profilo | modifica A; T/L in sola lettura |
 | `/settings` | Impostazioni › Generali (modifica solo A) | A/T/L |
 | `/settings/users` | Impostazioni › Utenti | A |
 
@@ -166,6 +168,7 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
   - blocchi Refine adattati in `components/refine-ui/`: `Layout`, `Sidebar`, `Header` (solo mobile), `UserMenu`, `UserAvatar`, `ListView`/`ListViewHeader` (PageHeader), `DataTable` con `DataTablePagination` e `DataTableSorter`, `SignInForm`, `InputPassword`, notification provider con `Toaster` (sonner);
   - ThinMe: `FormField` (label, controllo, aiuto, errore inline sul componente shadcn `field`), regole di validazione client in `lib/form-rules.ts` con gli stessi limiti dei DTO server, etichette di presenza in `lib/presence.ts`, hook `useLiveDevices` per lo stream SSE.
   - `ConfirmDialog`, `EmptyState` e `Status` non sono componenti separati: un solo uso ciascuno finora (conferma di disattivazione, stato vuoto e stato di errore dentro `DataTable`).
+- **Aggiunti (slice 03)**: primitiva shadcn `switch`; `GroupTree` e `GroupSelect` (`components/groups.tsx`), dialog dei gruppi e `FormDialog` (`components/group-dialogs.tsx`), `ConfigFields` e `ImpactDialog` (`components/config-editor.tsx`), hook `useConfiguration` e `useConfigSave` (`hooks/use-config.tsx`).
 - Albero gruppi: componente semplice e accessibile con annidamento; drag-and-drop e virtualizzazione solo su esigenza effettiva.
 
 ### 4.2 DataTable (Vincolante 11.2; 09.3)
@@ -251,6 +254,8 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 - **Lista**: toolbar con ricerca nome/hostname/IP/MAC, filtri online/offline, profilo, conformità/adozione, azione primaria Aggiungi dispositivo. Colonne: Nome (link, hostname secondario solo se diverso), Stato, IP, Gruppo (quando utile), Profilo effettivo, Configurazione, Ultimo contatto, azioni. Hardware solo nel dettaglio. Stato live; ora locale con valore assoluto accessibile; IP non aggiornati marcati ultimi noti; mai password o token.
 - **Bulk**: checkbox e barra con Sincronizza, Inventario, Aggiornamenti autorizzati, Riavvio, Spegni, WoL, Sposta; anteprima destinatari (online/offline) e impatto, conferma §4.5, esiti in Attività. Mai tutto il gruppo senza selezione o comando esplicito.
 - **Stato (slice 02, #2)**: azione primaria Aggiungi dispositivo (A). Tab **Dispositivi** (registrati e revocati) con colonne Nome (link al dettaglio, hostname sotto se diverso), Stato, IP (primo indirizzo riportato, ultimo noto), Adozione ("In attesa di adozione" o badge "Revocato"), Ultimo contatto ("Adesso" se online), Versione agent, menu Revoca (A). Tab **Richieste (N)** con Nome/hostname, Stato, IP, Sistema · agent, Identificativo, Richiesta e menu Approva registrazione / Rifiuta (A). Le due tab leggono la stessa risposta di `/api/devices` (filtro lato client); live via SSE, stati loading, empty, error e stale. **Albero non ancora presente**: senza gruppi avrebbe la sola radice e non filtrerebbe nulla; arriva con #3. Online con icona `success`, Offline e Sconosciuto neutri. La Panoramica conta solo i dispositivi registrati.
+- **Stato (slice 03, #3)**: albero a sinistra (224 px) con radice azienda, espandi/comprimi, conteggio dei dispositivi compresi i sottogruppi e, per A, menu Nuovo sottogruppo, Configura, Rinomina, Sposta, Elimina (solo Nuovo sottogruppo e Configura sulla radice). Sopra la lista: percorso del gruppo, profilo effettivo con provenienza ("assegnato a questo gruppo", "ereditato", "Senza profilo", "ereditarietà interrotta") e numero di campi personalizzati, interruttore "Includi sottogruppi" (attivo di default, solo se il gruppo ne ha), Configura gruppo (A). Ricerca per nome, hostname o IP. Gruppo, sottogruppi e ricerca sono nei query params (`group`, `sub=0`, `q`) e restano al ritorno dal dettaglio; il filtro vale per la tab Dispositivi. Colonne a 1280 px: Nome, Stato (ultimo contatto sotto, se non online), IP, Adozione, Gruppo e profilo (profilo sotto il gruppo), menu con Sposta e Revoca (A; sui revocati solo Sposta, per poter svuotare un gruppo). Versione agent solo nel dettaglio. Stati vuoti distinti: nessun dispositivo, nessuno nel gruppo, nessun risultato.
+  - **Dialog** (A): nome per nuovo gruppo e rinomina; Sposta con selettore ad albero (per un gruppo non offre sé stesso né i suoi sottogruppi); Configura con la scelta Eredita / Assegna un profilo / Nessun profilo e, sotto, l'editor condiviso in modalità override con i valori che il server calcola per la scelta in corso; Elimina con conferma. Errori del server nel dialog.
 - **Ruoli**: tutti consultano. T: sincronizzazione, inventario, diagnostica, riavvio agent/PC, spegnimento, WoL, aggiornamenti già consentiti dalla policy. A: anche gruppi, spostamenti, profili, adozione, rimozione/revoca.
 
 ### 5.4 Adozione e Aggiungi dispositivo (11.5, 02) — TM-09 (simulata in TM-05) · A
@@ -262,6 +267,8 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 - **Adotta**: nome, destinazione (radice o gruppo), profilo effettivo e anteprima essenziale; avviso esplicito che account e dati locali precedenti saranno eliminati e non recuperabili tramite ThinMe; conferma distruttiva una tantum. Nessuna pulizia prima di approvazione e validazione del profilo; senza profilo valido niente conversione distruttiva (03). Poi avanzamento e risultato; retry sicuro, senza ripetere fasi distruttive (02). Un dispositivo solo registrato non è "aggiunto".
 
 ### 5.5 Dettaglio dispositivo (11.6) — TM-16; tab da TM-07/08/11/13/15
+
+- **Stato (slice 03, #3)**: al riepilogo si aggiungono Gruppo (percorso), Profilo e Configurazione desiderata (revisione; "ultima valida, senza profilo" quando il ramo non ha profilo). Azione Sposta (A); per i dispositivi registrati, sezione Configurazione con l'editor condiviso in modalità override; Salva e Annulla compaiono alla prima modifica, con avviso di modifiche non salvate. T e L vedono valori e origini senza controlli di modifica.
 
 - **Header**: nome, breadcrumb gruppo, stato connessione, ultima comunicazione. Azione primaria Assistenza (se abilitata dalla policy e consentita al ruolo); menu azioni strutturate: sincronizza, inventario, diagnostica, riavvia agent, power (riavvia/spegni/WoL), update, Debug live, sposta, rimuovi/revoca (A). Niente remote terminal o file manager; solo dati e permessi effettivi, nessuna icona inattiva.
 - **Riepilogo** (key-value, non mini-card): identità/OS/agent, IP e rete essenziali, profilo/origine/revisione, stato RDP, conformità, ultimo errore, ultimo reboot/cleanup, update/reboot richiesto, attività recenti.
@@ -282,6 +289,8 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 - Tabella: nome, descrizione breve opzionale, assegnazioni (gruppi), dispositivi che ereditano/usano, ultimo aggiornamento/revisione, azioni. Crea (primaria), Modifica; eliminazione solo se non assegnato o dopo riassegnazione esplicita (03).
 - Profilo = configurazione riusabile, non gruppo né elenco connessioni. Duplicazione solo se confermata utile; niente template marketplace. Modifica A; T consulta senza segreti.
 
+- **Stato (slice 03, #3)**: colonne Nome (link all'editor), Descrizione, Gruppi, Dispositivi, Ultima modifica; Nuovo profilo (A) e menu Elimina (A), rifiutato con messaggio se un gruppo lo assegna. Duplicazione non introdotta.
+
 ### 5.8 Editor profilo (11.7, 05, 06, 08) — TM-07; sezioni da TM-10/11/12/14/15 · A
 
 Pagina a larghezza leggibile, navigazione per sezioni verticali o `Tabs`, mai form monolitico; in testa nome/descrizione, assegnazioni, stato. Sezioni secondo lo schema di configurazione (12.2). Campi con supporto non qualificato non mostrati come funzionanti; nessun editor per policy inesistenti (TM-04).
@@ -294,6 +303,8 @@ Pagina a larghezza leggibile, navigazione per sezioni verticali o `Tabs`, mai fo
 6. **Assistenza e aggiornamenti**: abilitazione, consenso o unattended, modalità supportate; update automatico/manuale/sospeso, finestra, eventuale reboot; logging default se previsto. Nessuna duplicazione di retention globale o ruoli.
 
 **Salva e applica**: validazione → anteprima impatto solo per modifiche rilevanti (numero dispositivi, online/offline, campi cambiati, restart/logout/reboot, rischi distruttivi) → conferma → nuova revisione → propagazione event-driven. Nessuna promessa di applicazione istantanea agli offline; stato per dispositivo in Attività/Dispositivi. Nessun motore draft/publish salvo esigenza; Annulla e avviso dirty.
+
+- **Stato (slice 03, #3)**: pagina con Nome, Descrizione e la sola sezione Sessione e account (campi in SPEC §12.2); per un profilo esistente, in testa il numero di gruppi e dispositivi. Salva è attivo solo con modifiche; Annulla torna alla lista; avviso di modifiche non salvate. Salvando: anteprima dal server e, se cambia la configurazione di almeno un dispositivo, conferma con elenco dei dispositivi (quanti online) e dei campi "da → a"; altrimenti salva subito. Se nel frattempo l'albero è cambiato, la conferma mostra la nuova anteprima. Il testo parla di configurazione desiderata, mai di applicazione.
 
 ### 5.9 Ereditarietà e override: stesso editor (11.8, 03, 12.2) — TM-07
 
@@ -341,6 +352,8 @@ Pagina a larghezza leggibile, navigazione per sezioni verticali o `Tabs`, mai fo
 - **Stato del server**: versione, DB, MQTT, viewer, ingestione/attività, spazio/retention, ultima comunicazione/errore, azioni diagnostiche realmente supportate, backup/ripristino e aggiornamento se disponibili. Non una dashboard infrastrutturale/Grafana; nessun segreto Docker/env; nessuna UI di backup obbligatoria (08).
 - **Audit** (A, sola lettura): tabella utente, azione, target, data, esito; filtri e dettaglio; non duplica i log tecnici.
 - **Profilo personale** (menu utente, tutti): cambio password personale, logout.
+
+- **Stato (slice 03, #3)**: `ConfigFields` è l'unico editor, generato da `FIELDS` del server, usato per profilo, gruppo e dispositivo. In modalità override ogni campo mostra il valore ereditato con l'origine ("Sì · dal profilo Uffici", "No · dal gruppo Tecnici") e il comando Personalizza; personalizzato, diventa modificabile, è evidenziato ("Personalizzato su questo gruppo · valore ereditato: …") e offre Ripristina ereditarietà, che toglie l'override al salvataggio. Un campo non applicabile ai valori correnti è nascosto, salvo sia personalizzato. Senza profilo: avviso esplicito, valori "Nessun valore", override conservati ma non applicati. Non introdotti perché non ancora utili con quattro campi: filtro "Solo override" e reset di tutti gli override.
 
 ## 6 — Testi, microcopy, badge, card e grafici
 

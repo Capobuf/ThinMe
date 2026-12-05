@@ -1,0 +1,234 @@
+import type { HttpError } from '@refinedev/core';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
+import { FIELD_LABELS, showValue } from '@/lib/config';
+import { cn } from '@/lib/utils';
+import {
+  type ConfigValue,
+  type ConfigValues,
+  FIELDS,
+  SECTIONS,
+} from '../../../server/src/config/config-schema';
+import type { DeviceImpact } from '../../../server/src/config/config.types';
+import type { Sourced } from '../../../server/src/config/resolver';
+
+const ORIGIN = { profile: 'profilo', group: 'gruppo', device: 'dispositivo' };
+
+/**
+ * The one editor of configuration fields (UI.md §5.8–5.9), rendered from the server's schema.
+ * Without `inherited` it edits a profile: every field has a value. With it, it edits the overrides of a
+ * group or device: a field shows the inherited value and its origin until it is customised; `null` means
+ * the node has no profile.
+ */
+export function ConfigFields({
+  values,
+  onChange,
+  inherited,
+  own,
+  errors,
+  readOnly,
+}: {
+  values: ConfigValues;
+  onChange: (values: ConfigValues) => void;
+  inherited?: Record<string, Sourced> | null;
+  /** How an override made here is called, e.g. "questo gruppo". */
+  own?: string;
+  errors?: Record<string, string[]>;
+  readOnly?: boolean;
+}) {
+  const overriding = inherited !== undefined;
+  const effective: ConfigValues = {
+    ...Object.fromEntries(
+      Object.entries(inherited ?? {}).map(([key, { value }]) => [key, value]),
+    ),
+    ...values,
+  };
+  const reset = (key: string) =>
+    onChange(
+      Object.fromEntries(Object.entries(values).filter(([k]) => k !== key)),
+    );
+
+  return (
+    <div className="flex flex-col gap-6">
+      {inherited === null && (
+        <p role="status" className="rounded-lg border px-4 py-3 text-sm">
+          Senza profilo: nessuna configurazione da applicare. Le
+          personalizzazioni restano salvate e valgono quando un gruppo superiore
+          assegna un profilo.
+        </p>
+      )}
+      {Object.entries(SECTIONS).map(([section, title]) => (
+        <section key={section} className="flex flex-col gap-4">
+          <h2 className="text-base font-medium">{title}</h2>
+          {FIELDS.filter((field) => field.section === section).map((field) => {
+            const customised = field.key in values;
+            if (
+              field.appliesWhen &&
+              !field.appliesWhen(effective) &&
+              !(overriding && customised)
+            ) {
+              return null;
+            }
+            const id = `config-${field.key}`;
+            const source = inherited?.[field.key];
+            const value = customised ? values[field.key] : source?.value;
+            const disabled = readOnly || (overriding && !customised);
+            const set = (next: ConfigValue) =>
+              onChange({ ...values, [field.key]: next });
+            const error = errors?.[field.key]?.[0];
+            return (
+              <Field key={field.key} data-invalid={error ? true : undefined}>
+                <div className="flex items-center justify-between gap-4">
+                  <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+                  {overriding && !readOnly && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`${customised ? 'Ripristina ereditarietà' : 'Personalizza'}: ${field.label}`}
+                      onClick={() =>
+                        customised
+                          ? reset(field.key)
+                          : set(source?.value ?? field.default)
+                      }
+                    >
+                      {customised ? 'Ripristina ereditarietà' : 'Personalizza'}
+                    </Button>
+                  )}
+                </div>
+                {typeof field.default === 'boolean' ? (
+                  <Switch
+                    id={id}
+                    checked={value === true}
+                    disabled={disabled}
+                    aria-invalid={!!error}
+                    onCheckedChange={set}
+                  />
+                ) : (
+                  <Input
+                    id={id}
+                    value={(value as string | undefined) ?? ''}
+                    disabled={disabled}
+                    autoComplete="off"
+                    aria-invalid={!!error}
+                    onChange={(event) => set(event.target.value)}
+                  />
+                )}
+                {overriding && (
+                  <p
+                    className={cn(
+                      'text-sm',
+                      customised ? 'font-medium' : 'text-muted-foreground',
+                    )}
+                  >
+                    {customised
+                      ? `Personalizzato su ${own}` +
+                        (source
+                          ? ` · valore ereditato: ${showValue(source.value)}`
+                          : '')
+                      : source
+                        ? `${showValue(source.value)} · dal ${ORIGIN[source.origin.type]} ${source.origin.name}`
+                        : 'Nessun valore'}
+                  </p>
+                )}
+                {field.description && (
+                  <FieldDescription>{field.description}</FieldDescription>
+                )}
+                <FieldError errors={error ? [{ message: error }] : undefined} />
+              </Field>
+            );
+          })}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** Message of a failed save, unless the fields show it already. */
+export function SaveError({ error }: { error?: HttpError }) {
+  if (!error) return null;
+  return (
+    <p role="alert" className="text-sm text-destructive">
+      {error.message}
+    </p>
+  );
+}
+
+/** What a save would change on which devices; shown by useConfigSave before saving. */
+export function ImpactDialog({
+  devices,
+  again,
+  pending,
+  onCancel,
+  onConfirm,
+}: {
+  devices: DeviceImpact[];
+  again?: boolean;
+  pending: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const online = devices.filter((d) => d.presence === 'online').length;
+  return (
+    <Dialog open onOpenChange={(open) => !open && onCancel()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Confermare le modifiche?</DialogTitle>
+          <DialogDescription>
+            {again &&
+              'La configurazione è stata modificata nel frattempo: questo è il nuovo effetto. '}
+            Cambia la configurazione desiderata di{' '}
+            {devices.length === 1
+              ? '1 dispositivo'
+              : `${devices.length} dispositivi`}{' '}
+            ({online} online).
+          </DialogDescription>
+        </DialogHeader>
+        <ul className="flex max-h-72 flex-col gap-3 overflow-y-auto text-sm">
+          {devices.map((device) => (
+            <li key={device.id}>
+              <span className="font-medium">{device.name}</span>
+              {device.changes.every((change) => change.to === null) ? (
+                <p className="text-muted-foreground">
+                  Resta senza profilo: conserva l'ultima configurazione valida.
+                </p>
+              ) : (
+                <ul className="text-muted-foreground">
+                  {device.changes.map((change) => (
+                    <li key={change.key}>
+                      {FIELD_LABELS[change.key] ?? change.key}:{' '}
+                      {showValue(change.from)} → {showValue(change.to)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onCancel}>
+            Annulla
+          </Button>
+          <Button disabled={pending} onClick={onConfirm}>
+            Conferma
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

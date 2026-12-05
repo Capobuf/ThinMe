@@ -18,6 +18,11 @@ export class DeviceSummary {
   agentVersion!: string | null;
   /** When the enrollment was requested. */
   createdAt!: string;
+  groupId!: string;
+  /** Effective profile from the device's place in the tree; null = no profile. */
+  profile!: { id: string; name: string } | null;
+  /** Revision of the configuration the server wants on the device; 0 = none yet. Not what is applied. */
+  desiredRevision!: number;
 }
 
 export class EnrollmentCommand {

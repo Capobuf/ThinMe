@@ -2,7 +2,10 @@ import {
   ArrayMaxSize,
   IsArray,
   IsIn,
+  IsInt,
   IsIP,
+  IsObject,
+  IsOptional,
   IsString,
   IsUUID,
   Length,
@@ -12,6 +15,23 @@ import {
 export class UpdateDeviceDto {
   @IsIn(['registered', 'rejected', 'revoked'])
   enrollment: 'registered' | 'rejected' | 'revoked';
+}
+
+/** Where a device sits in the tree and its own customised fields. */
+export class ConfigureDeviceDto {
+  @IsOptional()
+  @IsUUID()
+  groupId?: string;
+
+  /** Replaces the device's customised fields; checked against the configuration schema. */
+  @IsOptional()
+  @IsObject()
+  overrides?: Record<string, unknown>;
+
+  /** From the preview; required to save. */
+  @IsOptional()
+  @IsInt()
+  revision?: number;
 }
 
 /** Sent by the agent at install time; the same facts then arrive with every hello. */

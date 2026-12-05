@@ -2,7 +2,7 @@
 
 Piattaforma self-hosted per la gestione centralizzata di thin client basati su Ubuntu Desktop LTS: console web, server NestJS, broker MQTT 5 e agent Go sui dispositivi.
 
-Stato: slice 02 (#2): setup, accesso e utenti con Better Auth, console Refine + shadcn/ui, installazione dell'agent con enrollment (richiesta, approvazione, rifiuto, revoca) e presenza dei dispositivi via MQTT su WebSocket; agent simulato per lo sviluppo. Specifica consolidata in [docs/SPEC.md](docs/SPEC.md), regole UI in [docs/UI.md](docs/UI.md), regole per chi sviluppa in [AGENTS.md](AGENTS.md).
+Stato: slice 03 (#3): setup, accesso e utenti con Better Auth, console Refine + shadcn/ui, installazione dell'agent con enrollment (richiesta, approvazione, rifiuto, revoca), presenza dei dispositivi via MQTT su WebSocket, gruppi annidati, profili e override con configurazione effettiva calcolata dal server (non ancora applicata dall'agent); agent simulato per lo sviluppo. Specifica consolidata in [docs/SPEC.md](docs/SPEC.md), regole UI in [docs/UI.md](docs/UI.md), regole per chi sviluppa in [AGENTS.md](AGENTS.md).
 
 ## Struttura
 

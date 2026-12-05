@@ -7,6 +7,8 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '../config/config.service.js';
+import { ROOT_GROUP_ID } from '../config/tree.js';
 import { dynsec } from '../dynsec.js';
 import { requiredEnv } from '../env.js';
 import { MqttService } from '../mqtt.service.js';
@@ -33,6 +35,7 @@ export class EnrollmentService {
     private readonly prisma: PrismaService,
     private readonly mqtt: MqttService,
     private readonly devices: DevicesService,
+    private readonly config: ConfigService,
   ) {}
 
   /** A new enrollment token, valid for a day, inside the command the admin runs on the device. */
@@ -119,6 +122,7 @@ export class EnrollmentService {
             name: facts.hostname,
             enrollment: 'pending',
             presence: 'offline',
+            groupId: ROOT_GROUP_ID,
             ...facts,
           },
         });
@@ -176,5 +180,6 @@ export class EnrollmentService {
       });
     });
     this.devices.changed(id);
+    if (enrollment === 'registered') await this.config.sync();
   }
 }

@@ -7,6 +7,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { Subject } from 'rxjs';
+import { loadTree, resolveDevice, type Tree } from '../config/tree.js';
 import { DYNSEC_RESPONSE_TOPIC, dynsec } from '../dynsec.js';
 import { MqttService } from '../mqtt.service.js';
 import { PrismaService } from '../prisma.service.js';
@@ -71,13 +72,14 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       where: { enrollment: { not: 'rejected' } },
       orderBy: { name: 'asc' },
     });
-    return devices.map(summary);
+    const tree = await loadTree(this.prisma);
+    return devices.map((device) => summary(device, tree));
   }
 
   async get(id: string): Promise<DeviceSummary> {
     const device = await this.prisma.device.findUnique({ where: { id } });
     if (!device) throw new NotFoundException('Dispositivo non trovato.');
-    return summary(device);
+    return summary(device, await loadTree(this.prisma));
   }
 
   changed(id?: string): void {
@@ -204,7 +206,7 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
   }
 }
 
-const summary = (device: Device): DeviceSummary => ({
+const summary = (device: Device, tree: Tree): DeviceSummary => ({
   id: device.id,
   name: device.name,
   enrollment: device.enrollment,
@@ -217,4 +219,10 @@ const summary = (device: Device): DeviceSummary => ({
   capabilities: device.capabilities,
   agentVersion: device.agentVersion,
   createdAt: device.createdAt.toISOString(),
+  groupId: device.groupId,
+  profile: profileRef(resolveDevice(tree, device)?.profile),
+  desiredRevision: device.desiredRevision,
 });
+
+const profileRef = (profile?: { id: string; name: string }) =>
+  profile ? { id: profile.id, name: profile.name } : null;

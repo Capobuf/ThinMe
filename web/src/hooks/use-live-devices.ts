@@ -1,4 +1,5 @@
 import { useInvalidate, useInvalidateAuthStore } from '@refinedev/core';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { currentUser, forgetSession } from '../providers';
 
@@ -6,7 +7,7 @@ import { currentUser, forgetSession } from '../providers';
 const SILENT_STREAM_MS = 25_000;
 
 /**
- * Keeps the `devices` resource current through the server's event stream (UI.md §4.8); false while the
+ * Keeps devices, groups and profiles current through the server's event stream (UI.md §4.8); false while the
  * stream is down. A refused stream re-checks the session, so a revoked one returns to the login.
  */
 export function useLiveDevices(): boolean {
@@ -14,9 +15,17 @@ export function useLiveDevices(): boolean {
   const invalidateAuth = useInvalidateAuthStore();
   const [live, setLive] = useState(true);
   const [attempt, setAttempt] = useState(0);
+  const queryClient = useQueryClient();
   const refresh = useEffectEvent(
     () => void invalidate({ resource: 'devices', invalidates: ['all'] }),
   );
+  // Groups, profiles or overrides changed, possibly from another console.
+  const refreshConfig = useEffectEvent(() => {
+    for (const resource of ['groups', 'profiles', 'devices']) {
+      void invalidate({ resource, invalidates: ['all'] });
+    }
+    void queryClient.invalidateQueries({ queryKey: ['configuration'] });
+  });
   // Re-checking the auth store remounts the console, so only do it when the session is really gone.
   const recheckSession = useEffectEvent(async () => {
     forgetSession();
@@ -42,7 +51,7 @@ export function useLiveDevices(): boolean {
     events.onopen = () => {
       setLive(true);
       alive();
-      refresh(); // changes missed while disconnected
+      refreshConfig(); // changes missed while disconnected
     };
     events.onerror = () => {
       setLive(false);
@@ -56,6 +65,10 @@ export function useLiveDevices(): boolean {
     events.addEventListener('device.changed', () => {
       alive();
       refresh();
+    });
+    events.addEventListener('config.changed', () => {
+      alive();
+      refreshConfig();
     });
     return () => {
       events.close();
