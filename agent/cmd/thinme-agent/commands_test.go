@@ -155,6 +155,13 @@ func TestHandle(t *testing.T) {
 			t.Errorf("unexpected state %+v", s)
 		}
 	})
+	t.Run("an unknown type is refused, not applied as a configuration", func(t *testing.T) {
+		d := testDevice(t, state{Adopted: true, AppliedRevision: 1})
+		d.handle(ctx, command(t, "device.shell", time.Now().Add(time.Minute)))
+		if s := saved(t, d); len(s.Done) != 1 || s.Done[0].Result.Error.Code != "invalid" || s.AppliedRevision != 1 {
+			t.Errorf("unexpected state %+v", s)
+		}
+	})
 	t.Run("an invalid command is refused", func(t *testing.T) {
 		d := testDevice(t, state{})
 		d.handle(ctx, command(t, "device.adopt", time.Now().Add(time.Minute))) // no credentials
@@ -173,5 +180,75 @@ func TestHelloAfterUpgrade(t *testing.T) {
 	d.state.SessionPolicy = "1004 it_IT.UTF-8 true"
 	if err := d.publishHello(context.Background()); err != nil || d.announced.AppliedRevision != 5 {
 		t.Errorf("revision applied by this agent: %d, %v", d.announced.AppliedRevision, err)
+	}
+}
+
+func rebootCommand(t *testing.T, expiresAt time.Time) []byte {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{
+		"schemaVersion": 1, "messageId": newUUID(), "type": "device.reboot", "commandId": "4e6a8c0d-2f1b-4d3c-9a5e-7c9e1b3d5f97",
+		"timestamp": time.Now().UTC(), "expiresAt": expiresAt.UTC(), "payload": map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestReboot(t *testing.T) {
+	const id = "4e6a8c0d-2f1b-4d3c-9a5e-7c9e1b3d5f97" // the one rebootCommand sends
+	ctx := t.Context()
+	var calls int
+	var rebootErr error
+	defer func(original func() error) { runReboot = original }(runReboot)
+	runReboot = func() error { calls++; return rebootErr }
+	t.Run("waits for the next boot without a result", func(t *testing.T) {
+		calls = 0
+		d := testDevice(t, state{Adopted: true, AppliedRevision: 3})
+		c := rebootCommand(t, time.Now().Add(time.Minute))
+		d.handle(ctx, c)
+		d.handle(ctx, c) // a duplicate while the system goes down
+		s := saved(t, d)
+		if calls != 1 || s.Running != id || s.RebootFrom != "boot-2" || len(s.Done) != 0 || s.AppliedRevision != 3 {
+			t.Errorf("calls %d, state %+v", calls, s)
+		}
+	})
+	t.Run("is not run when expired or on a device not adopted", func(t *testing.T) {
+		calls = 0
+		for _, tc := range []struct {
+			adopted bool
+			expires time.Time
+			want    string
+		}{{true, time.Now().Add(-time.Second), "expired"}, {false, time.Now().Add(time.Minute), "failed"}} {
+			d := testDevice(t, state{Adopted: tc.adopted})
+			d.handle(ctx, rebootCommand(t, tc.expires))
+			if s := saved(t, d); len(s.Done) != 1 || s.Done[0].Result.State != tc.want || s.Running != "" {
+				t.Errorf("unexpected state %+v", s)
+			}
+		}
+		if calls != 0 {
+			t.Errorf("rebooted %d times", calls)
+		}
+	})
+	t.Run("reports a refused systemctl", func(t *testing.T) {
+		rebootErr = errors.New("systemctl: Access denied")
+		defer func() { rebootErr = nil }()
+		d := testDevice(t, state{Adopted: true})
+		d.handle(ctx, rebootCommand(t, time.Now().Add(time.Minute)))
+		s := saved(t, d)
+		if len(s.Done) != 1 || s.Done[0].Result.Error.Code != "apply" || s.Running != "" || s.RebootFrom != "" {
+			t.Errorf("unexpected state %+v", s)
+		}
+	})
+	// testDevice runs in boot-2.
+	for from, want := range map[string]string{"boot-1": "succeeded", "boot-2": "failed"} {
+		t.Run("resumed after a run from "+from, func(t *testing.T) {
+			d := testDevice(t, state{Adopted: true, Running: id, RebootFrom: from})
+			d.resume()
+			s := saved(t, d)
+			if len(s.Done) != 1 || s.Done[0].Result.State != want || s.Running != "" || s.RebootFrom != "" {
+				t.Errorf("unexpected state %+v", s)
+			}
+		})
 	}
 }

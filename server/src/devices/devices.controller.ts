@@ -104,6 +104,17 @@ export class DevicesController {
     return this.activities.sync(request.session!.user.id, id);
   }
 
+  /** Riavvia: one adopted, online device; the outcome arrives with the activity, from the next boot. */
+  @Roles('admin', 'technician')
+  @Post('devices/:id/reboot')
+  @HttpCode(202)
+  reboot(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ActivityRef> {
+    return this.activities.reboot(request.session!.user.id, id);
+  }
+
   /** Aggiungi dispositivo: the install command with a new enrollment token. */
   @Roles('admin')
   @Post('enrollment-tokens')

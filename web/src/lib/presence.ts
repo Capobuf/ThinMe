@@ -115,6 +115,7 @@ export const rdpError = (code: string) => RDP_ERROR[code] ?? code;
 export const ACTIVITY_TYPE: Record<ActivityType, string> = {
   adopt: 'Adozione',
   config_apply: 'Applicazione configurazione',
+  reboot: 'Riavvio',
 };
 
 export const TARGET_STATE: Record<TargetState, string> = {

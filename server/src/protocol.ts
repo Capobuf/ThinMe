@@ -40,10 +40,18 @@ export type Credentials = {
   userPasswordHash?: string;
 };
 
-export type CommandMessage = Envelope<
-  'device.adopt' | 'config.apply',
-  { config: ConfigValues; credentials?: Credentials }
-> & { commandId: string; expiresAt: string; revision: number };
+type Command<Type extends string, Payload> = Envelope<Type, Payload> & {
+  commandId: string;
+  expiresAt: string;
+};
+
+export type CommandMessage =
+  | (Command<
+      'device.adopt' | 'config.apply',
+      { config: ConfigValues; credentials?: Credentials }
+    > & { revision: number })
+  // A power command carries no configuration revision.
+  | (Command<'device.reboot', Record<string, never>> & { revision?: never });
 
 export type ResultState =
   'accepted' | 'running' | 'succeeded' | 'failed' | 'expired';
