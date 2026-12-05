@@ -1,7 +1,8 @@
 // Command thinme-agent is the ThinMe endpoint agent for Ubuntu Desktop LTS.
 //
-// It keeps one MQTT 5 connection per credentials file: a real device passes one file,
-// the development simulator passes several.
+// With -enroll it registers the installation with the manager (token on stdin) and saves its credentials.
+// Otherwise it keeps one MQTT 5 connection per credentials file: a real device passes one file,
+// the development simulator passes several. The broker is reached over WebSocket at <manager>/mqtt.
 package main
 
 import (
@@ -35,9 +36,10 @@ type credentials struct {
 
 func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
-	broker := flag.String("broker", "", "MQTT broker URL, for example mqtt://<broker>:1883")
+	manager := flag.String("manager", "", "manager URL, for example http://<server>:<port>")
+	enrollPath := flag.String("enroll", "", "enroll with the token read from stdin and save the credentials to this file")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: thinme-agent -broker <url> <credentials.json>...")
+		fmt.Fprintln(os.Stderr, "usage: thinme-agent -manager <url> <credentials.json>...\n       thinme-agent -manager <url> -enroll <credentials.json> < token")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -45,14 +47,25 @@ func main() {
 		fmt.Println(version)
 		return
 	}
-	if *broker == "" || flag.NArg() == 0 {
+	if *manager == "" || (*enrollPath == "") == (flag.NArg() == 0) {
 		flag.Usage()
 		os.Exit(2)
 	}
-	brokerURL, err := url.Parse(*broker)
-	if err != nil {
-		log.Fatalf("invalid -broker: %v", err)
+	managerURL, err := url.Parse(*manager)
+	if err == nil && managerURL.Scheme != "http" && managerURL.Scheme != "https" {
+		err = fmt.Errorf("scheme must be http or https")
 	}
+	if err != nil {
+		log.Fatalf("invalid -manager: %v", err)
+	}
+	if *enrollPath != "" {
+		if err := enroll(managerURL, *enrollPath, os.Stdin); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	brokerURL := managerURL.JoinPath("mqtt")
+	brokerURL.Scheme = map[string]string{"http": "ws", "https": "wss"}[managerURL.Scheme]
 	bootID, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
 		log.Fatalf("read boot id: %v", err)
@@ -110,7 +123,14 @@ func run(ctx context.Context, broker *url.URL, c credentials, bootID string) {
 			return cp, err
 		},
 		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
-			hello, err := statusMessage("status.hello", helloPayload{AgentVersion: version, BootID: bootID, SessionID: sessionID})
+			// Facts are read again on every connection: addresses change with the network.
+			f, err := collectFacts()
+			var hello []byte
+			if err == nil {
+				hello, err = statusMessage("status.hello", helloPayload{
+					AgentVersion: version, BootID: bootID, SessionID: sessionID, facts: f, Capabilities: []string{},
+				})
+			}
 			if err != nil {
 				logger.Printf("build hello: %v", err)
 				return

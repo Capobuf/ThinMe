@@ -110,6 +110,10 @@ export const accessControlProvider: AccessControlProvider = {
     if (resource === 'settings' && action === 'edit') {
       return { can: role === 'admin' };
     }
+    // Adding devices and changing their lifecycle (SPEC 10).
+    if (resource === 'devices' && (action === 'create' || action === 'edit')) {
+      return { can: role === 'admin' };
+    }
     return { can: role !== undefined };
   },
 };

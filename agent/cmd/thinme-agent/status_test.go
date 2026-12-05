@@ -56,7 +56,10 @@ func TestFixtures(t *testing.T) {
 func TestStatusMessagesMatchSchema(t *testing.T) {
 	schema := statusSchema(t)
 	for messageType, payload := range map[string]any{
-		"status.hello":   helloPayload{AgentVersion: version, BootID: newUUID(), SessionID: newUUID()},
+		"status.hello": helloPayload{
+			AgentVersion: version, BootID: newUUID(), SessionID: newUUID(), Capabilities: []string{},
+			facts: facts{Hostname: "tc-01", OSName: "Ubuntu 26.04 LTS", Addresses: []string{"192.0.2.10"}},
+		},
 		"status.offline": offlinePayload{SessionID: newUUID()},
 	} {
 		data, err := statusMessage(messageType, payload)

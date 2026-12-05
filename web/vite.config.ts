@@ -4,8 +4,11 @@ import { defineConfig } from 'vite';
 
 export default defineConfig(({ command }) => {
   const apiTarget = process.env.API_PROXY_TARGET;
-  if (command === 'serve' && !apiTarget) {
-    throw new Error('API_PROXY_TARGET is required for the dev server');
+  const mqttTarget = process.env.MQTT_WS_PROXY_TARGET;
+  if (command === 'serve' && !(apiTarget && mqttTarget)) {
+    throw new Error(
+      'API_PROXY_TARGET and MQTT_WS_PROXY_TARGET are required for the dev server',
+    );
   }
   return {
     plugins: [react(), tailwindcss()],
@@ -14,10 +17,17 @@ export default defineConfig(({ command }) => {
       host: true,
       port: 5173,
       strictPort: true,
+      // The simulated agents reach the console by its Compose service name.
+      allowedHosts: ['web'],
       // Keeps the browser's Host header (the server compares it with Origin) and adds X-Forwarded-For.
-      proxy: apiTarget
-        ? { '/api': { target: apiTarget, xfwd: true } }
-        : undefined,
+      // Agents reach the broker over WebSocket on the same port as the console (SPEC 07.2).
+      proxy:
+        apiTarget && mqttTarget
+          ? {
+              '/api': { target: apiTarget, xfwd: true },
+              '/mqtt': { target: mqttTarget, ws: true },
+            }
+          : undefined,
     },
   };
 });

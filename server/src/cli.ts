@@ -1,17 +1,12 @@
 // Host-side administration: run inside the server container, prints secrets once on stdout.
 import { randomBytes } from 'node:crypto';
-import mqtt from 'mqtt';
 import { createAuth } from './auth/auth.js';
-import { createDevice } from './devices/provisioning.js';
-import { DYNSEC_RESPONSE_TOPIC } from './dynsec.js';
-import { requiredEnv } from './env.js';
 import { PrismaService } from './prisma.service.js';
 import { createSetupToken } from './settings/settings.service.js';
 
 const USAGE = `Uso:
   setup-token     stampa il token monouso (valido un'ora) per il setup iniziale dalla console
-  admin <email>   recupero: nuova password casuale, ruolo amministratore, account riattivato, sessioni chiuse
-  device <nome>   registra un dispositivo e stampa le sue credenziali`;
+  admin <email>   recupero: nuova password casuale, ruolo amministratore, account riattivato, sessioni chiuse`;
 
 const [command, argument] = process.argv.slice(2);
 const prisma = new PrismaService();
@@ -59,19 +54,6 @@ try {
       console.log(
         `Password di ${user.user.email} (mostrata una sola volta): ${password}`,
       );
-    }
-  } else if (command === 'device' && argument?.trim()) {
-    const client = await mqtt.connectAsync(requiredEnv('MQTT_URL'), {
-      protocolVersion: 5,
-      username: requiredEnv('MQTT_USERNAME'),
-      password: requiredEnv('MQTT_PASSWORD'),
-    });
-    try {
-      await client.subscribeAsync(DYNSEC_RESPONSE_TOPIC, { qos: 1 });
-      const credentials = await createDevice(prisma, client, argument.trim());
-      console.log(JSON.stringify(credentials, null, 2));
-    } finally {
-      await client.endAsync();
     }
   } else {
     console.error(USAGE);

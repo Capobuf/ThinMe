@@ -16,6 +16,7 @@ import { Layout } from '@/components/refine-ui/layout/layout';
 import { Toaster } from '@/components/refine-ui/notification/toaster';
 import { useNotificationProvider } from '@/components/refine-ui/notification/use-notification-provider';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { DeviceShow } from './pages/device-show';
 import { Devices } from './pages/devices';
 import { GeneralSettings } from './pages/general-settings';
 import { Overview } from './pages/overview';
@@ -48,6 +49,7 @@ export default function App() {
             {
               name: 'devices',
               list: '/devices',
+              show: '/devices/:id',
               meta: { label: 'Dispositivi', icon: <Monitor /> },
             },
             {
@@ -84,6 +86,7 @@ export default function App() {
             >
               <Route index element={<Overview />} />
               <Route path="/devices" element={<Devices />} />
+              <Route path="/devices/:id" element={<DeviceShow />} />
               <Route path="/settings" element={<GeneralSettings />} />
               <Route path="/settings/users" element={<Users />} />
               <Route path="*" element={<ErrorComponent />} />

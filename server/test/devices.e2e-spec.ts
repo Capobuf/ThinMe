@@ -5,14 +5,18 @@ import type { INestApplication } from '@nestjs/common';
 import mqtt, { type MqttClient } from 'mqtt';
 import request from 'supertest';
 import type { DeviceSummary } from '../src/devices/devices.types.js';
-import {
-  createDevice,
-  type DeviceCredentials,
-} from '../src/devices/provisioning.js';
 import { dynsec } from '../src/dynsec.js';
 import { MqttService } from '../src/mqtt.service.js';
 import { PrismaService } from '../src/prisma.service.js';
-import { createUser, login, startApp } from './app.js';
+import {
+  createUser,
+  type DeviceCredentials,
+  enroll,
+  enrollmentToken,
+  login,
+  setEnrollment,
+  startApp,
+} from './app.js';
 
 const fixture = (path: string) =>
   readFileSync(
@@ -69,12 +73,19 @@ describe('device presence', () => {
     const prisma = app.get(PrismaService);
     await prisma.device.deleteMany();
     await prisma.user.deleteMany();
+    await prisma.settings.update({
+      where: { id: 1 },
+      data: { managerUrl: 'http://192.0.2.1:5173' },
+    });
     await createUser(app, 'admin@example.test', password, 'admin');
     cookie = await login(app, 'admin@example.test', password);
     await connected();
-    const { client } = app.get(MqttService);
-    first = await createDevice(prisma, client, 'TC-A');
-    second = await createDevice(prisma, client, 'TC-B');
+    const token = await enrollmentToken(app, cookie);
+    first = await enroll(app, token);
+    second = await enroll(app, token);
+    for (const { deviceId } of [first, second]) {
+      await setEnrollment(app, cookie, deviceId, 'registered').expect(200);
+    }
   });
 
   afterAll(async () => {

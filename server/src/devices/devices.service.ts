@@ -2,6 +2,7 @@ import {
   Injectable,
   Logger,
   MessageEvent,
+  NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
@@ -10,8 +11,9 @@ import { DYNSEC_RESPONSE_TOPIC, dynsec } from '../dynsec.js';
 import { MqttService } from '../mqtt.service.js';
 import { PrismaService } from '../prisma.service.js';
 import { validateStatusMessage } from '../protocol.js';
+import type { Device } from '../generated/prisma/client.js';
 import type { DeviceSummary } from './devices.types.js';
-import { DEVICE_ROLE } from './provisioning.js';
+import { DEVICE_ROLE, ensureRoles, PENDING_ROLE } from './provisioning.js';
 
 const STATUS_TOPIC = /^thinme\/v1\/devices\/([0-9a-f-]{36})\/status$/;
 const MAX_STATUS_BYTES = 16 * 1024;
@@ -63,17 +65,23 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     return this.queue;
   }
 
+  /** Pending requests and devices; rejected requests are kept only for the record. */
   async list(): Promise<DeviceSummary[]> {
     const devices = await this.prisma.device.findMany({
+      where: { enrollment: { not: 'rejected' } },
       orderBy: { name: 'asc' },
     });
-    return devices.map((device) => ({
-      id: device.id,
-      name: device.name,
-      presence: device.presence,
-      presenceChangedAt: device.presenceChangedAt.toISOString(),
-      agentVersion: device.agentVersion,
-    }));
+    return devices.map(summary);
+  }
+
+  async get(id: string): Promise<DeviceSummary> {
+    const device = await this.prisma.device.findUnique({ where: { id } });
+    if (!device) throw new NotFoundException('Dispositivo non trovato.');
+    return summary(device);
+  }
+
+  changed(id?: string): void {
+    this.events.next({ type: 'device.changed', data: id ? { id } : {} });
   }
 
   private enqueue(name: string, task: () => Promise<void>): void {
@@ -94,6 +102,7 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       ['thinme/v1/devices/+/status', DYNSEC_RESPONSE_TOPIC],
       { qos: 1 },
     );
+    await ensureRoles(this.mqtt.client);
     await this.reconcile();
   }
 
@@ -119,14 +128,17 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     }
     // Retained status may predate a broker restart: it never sets presence, reconcile() does.
     if (retained && message.type === 'status.offline') return;
+    const now = new Date();
     const presence = retained
       ? {}
       : ({
           presence: message.type === 'status.hello' ? 'online' : 'offline',
-          presenceChangedAt: new Date(),
+          presenceChangedAt: now,
+          lastSeenAt: now,
         } as const);
     const { count } = await this.prisma.device.updateMany({
-      where: { id: deviceId },
+      // Rejected and revoked devices have no broker identity: a late message must not bring them back.
+      where: { id: deviceId, enrollment: { in: ['pending', 'registered'] } },
       data:
         message.type === 'status.hello'
           ? {
@@ -134,14 +146,18 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
               agentVersion: message.payload.agentVersion,
               bootId: message.payload.bootId,
               sessionId: message.payload.sessionId,
+              hostname: message.payload.hostname,
+              osName: message.payload.osName,
+              addresses: message.payload.addresses,
+              capabilities: message.payload.capabilities,
             }
           : presence,
     });
     if (count === 0) {
-      this.logger.warn(`Status from unregistered device ${deviceId}`);
+      this.logger.warn(`Status from unknown or revoked device ${deviceId}`);
       return;
     }
-    this.events.next({ type: 'device.changed', data: { id: deviceId } });
+    this.changed(deviceId);
   }
 
   private async reconcile(): Promise<void> {
@@ -153,14 +169,20 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       .filter(
         (c) =>
           c.connections.length > 0 &&
-          c.roles.some((r) => r.rolename === DEVICE_ROLE),
+          c.roles.some(
+            (r) => r.rolename === DEVICE_ROLE || r.rolename === PENDING_ROLE,
+          ),
       )
       .map((c) => c.username);
     const presenceChangedAt = new Date();
     const changed = await this.prisma.$transaction([
       this.prisma.device.updateMany({
         where: { id: { in: online }, presence: { not: 'online' } },
-        data: { presence: 'online', presenceChangedAt },
+        data: {
+          presence: 'online',
+          presenceChangedAt,
+          lastSeenAt: presenceChangedAt,
+        },
       }),
       this.prisma.device.updateMany({
         where: { id: { notIn: online }, presence: { not: 'offline' } },
@@ -168,7 +190,7 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       }),
     ]);
     if (changed.some(({ count }) => count > 0)) {
-      this.events.next({ type: 'device.changed', data: {} });
+      this.changed();
     }
   }
 
@@ -178,6 +200,21 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       where: { presence: { not: 'unknown' } },
       data: { presence: 'unknown', presenceChangedAt: new Date() },
     });
-    if (count > 0) this.events.next({ type: 'device.changed', data: {} });
+    if (count > 0) this.changed();
   }
 }
+
+const summary = (device: Device): DeviceSummary => ({
+  id: device.id,
+  name: device.name,
+  enrollment: device.enrollment,
+  presence: device.presence,
+  presenceChangedAt: device.presenceChangedAt.toISOString(),
+  lastSeenAt: device.lastSeenAt?.toISOString() ?? null,
+  hostname: device.hostname,
+  osName: device.osName,
+  addresses: device.addresses,
+  capabilities: device.capabilities,
+  agentVersion: device.agentVersion,
+  createdAt: device.createdAt.toISOString(),
+});

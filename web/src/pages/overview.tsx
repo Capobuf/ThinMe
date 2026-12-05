@@ -19,18 +19,20 @@ import { StaleNotice } from './devices';
 const COUNTERS: Presence[] = ['online', 'offline', 'unknown'];
 
 /**
- * Landing page (UI.md §5.2): only counters the server can already back. Adoption, configuration and
- * the problem queue arrive with their slices.
+ * Landing page (UI.md §5.2): only counters the server can already back, for registered devices.
+ * Adoption, configuration and the problem queue arrive with their slices.
  */
 export function Overview() {
   const live = useLiveDevices();
   const {
     query: { isLoading, isError, error, refetch },
-    result: { data: devices },
+    result: { data },
   } = useList<DeviceSummary>({
     resource: 'devices',
     pagination: { mode: 'off' },
   });
+  // Pending requests and revoked devices are not part of the fleet.
+  const devices = data.filter((device) => device.enrollment === 'registered');
 
   return (
     <ListView>
@@ -52,8 +54,11 @@ export function Overview() {
         </div>
       ) : !isLoading && devices.length === 0 ? (
         <div className="rounded-lg border px-4 py-10 text-center text-sm text-muted-foreground">
-          Nessun dispositivo registrato. I dispositivi si registrano dall'host
-          con il comando indicato nel README.
+          Nessun dispositivo registrato. Aggiungine uno da{' '}
+          <Link to="/devices" className="underline">
+            Dispositivi
+          </Link>
+          .
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-3">
