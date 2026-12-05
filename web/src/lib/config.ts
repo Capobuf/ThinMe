@@ -3,7 +3,9 @@ import {
   FIELDS,
 } from '../../../server/src/config/config-schema';
 
-const BY_KEY = Object.fromEntries(FIELDS.map((field) => [field.key, field]));
+export const BY_KEY = Object.fromEntries(
+  FIELDS.map((field) => [field.key, field]),
+);
 
 export const FIELD_LABELS = Object.fromEntries(
   FIELDS.map((field) => [field.key, field.label]),

@@ -11,9 +11,12 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { MoreHorizontal, Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ConfigFields, SaveError } from '@/components/config-editor';
+import {
+  ConfigFields,
+  ConfigRow,
+  EditorActions,
+} from '@/components/config-editor';
 import { useConfigSave } from '@/hooks/use-config';
-import { FormField } from '@/components/form-field';
 import { FormDialog } from '@/components/group-dialogs';
 import { DataTable } from '@/components/refine-ui/data-table/data-table';
 import { InputPassword } from '@/components/refine-ui/form/input-password';
@@ -28,12 +31,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from '@/components/ui/field';
+import { FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { REQUIRED } from '@/lib/form-rules';
@@ -198,9 +196,24 @@ export function ProfileEdit() {
 
   return (
     <ListView>
-      <ListViewHeader
-        title={id ? (profile?.name ?? 'Profilo') : 'Nuovo profilo'}
-      />
+      <div className="flex flex-col gap-1">
+        <ListViewHeader
+          title={id ? (profile?.name ?? 'Profilo') : 'Nuovo profilo'}
+        />
+        {profile && (
+          <p className="text-sm text-muted-foreground">
+            {profile.description && `${profile.description} · `}
+            Assegnato a{' '}
+            {profile.groupCount === 1
+              ? '1 gruppo'
+              : `${profile.groupCount} gruppi`}
+            , in uso su{' '}
+            {profile.deviceCount === 1
+              ? '1 dispositivo'
+              : `${profile.deviceCount} dispositivi`}
+          </p>
+        )}
+      </div>
       {query.isError ? (
         <div role="alert" className="rounded-lg border px-4 py-3 text-sm">
           <p className="text-destructive">{query.error.message}</p>
@@ -213,7 +226,7 @@ export function ProfileEdit() {
           </Button>
         </div>
       ) : id && !profile ? (
-        <Skeleton className="h-64 max-w-xl" />
+        <Skeleton className="h-64" />
       ) : (
         // A saved profile comes back with a new date: the form starts again from it, not dirty.
         <ProfileForm key={profile?.updatedAt} profile={profile} />
@@ -232,13 +245,10 @@ function ProfileForm({ profile }: { profile?: ProfileSummary }) {
     config: profile?.config ?? DEFAULT_CONFIG,
   };
   const [values, setValues] = useState(initial);
-  const [nameError, setNameError] = useState<string>();
   // Typed passwords only: the profile tells whether one is set, never what it is.
   const [passwords, setPasswords] = useState({ admin: '', user: '' });
-  const [passwordErrors, setPasswordErrors] = useState<{
-    admin?: string;
-    user?: string;
-  }>({});
+  // Checked here before sending: name and passwords; a new object at every submit.
+  const [checks, setChecks] = useState<Record<string, string[]>>({});
   const passwordMode = values.config['session.autologin'] === false;
   const dirty =
     JSON.stringify(values) !== JSON.stringify(initial) ||
@@ -253,21 +263,30 @@ function ProfileForm({ profile }: { profile?: ProfileSummary }) {
   const create = useCreate<ProfileSummary, HttpError>();
   const update = useConfigSave(`profiles/${profile?.id}`);
   const error = profile ? update.error : (create.mutation.error ?? undefined);
-  const fieldErrors = error?.errors as Record<string, string[]> | undefined;
-  const nameMessage = nameError ?? fieldErrors?.name?.[0];
+  const serverErrors = error?.errors as Record<string, string[]> | undefined;
+  const errors = useMemo(
+    () => ({ ...serverErrors, ...checks }),
+    [serverErrors, checks],
+  );
   const submit = () => {
     const name = values.name.trim();
-    setNameError(name ? undefined : 'Campo obbligatorio.');
-    const errors = {
-      admin: passwordError(passwords.admin, 12, !profile?.adminPasswordSet),
-      user: passwordError(
+    const found = Object.entries({
+      name: name ? undefined : REQUIRED,
+      adminPassword: passwordError(
+        passwords.admin,
+        12,
+        !profile?.adminPasswordSet,
+      ),
+      userPassword: passwordError(
         passwords.user,
         8,
         passwordMode && !profile?.userPasswordSet,
       ),
-    };
-    setPasswordErrors(errors);
-    if (!name || errors.admin || errors.user) return;
+    }).filter((entry): entry is [string, string] => !!entry[1]);
+    setChecks(
+      Object.fromEntries(found.map(([key, message]) => [key, [message]])),
+    );
+    if (found.length > 0) return;
     const secrets = {
       ...(passwords.admin && { adminPassword: passwords.admin }),
       ...(passwords.user && { userPassword: passwords.user }),
@@ -292,104 +311,92 @@ function ProfileForm({ profile }: { profile?: ProfileSummary }) {
   return (
     <form
       noValidate
-      className="max-w-xl"
+      className="flex flex-col gap-6"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
     >
-      <FieldGroup>
-        {profile && (
-          <p className="text-sm text-muted-foreground">
-            Assegnato a{' '}
-            {profile.groupCount === 1
-              ? '1 gruppo'
-              : `${profile.groupCount} gruppi`}
-            , in uso su{' '}
-            {profile.deviceCount === 1
-              ? '1 dispositivo'
-              : `${profile.deviceCount} dispositivi`}
-            .
-          </p>
-        )}
-        <FormField
-          id="profile-name"
-          label="Nome"
-          error={nameMessage ? { message: nameMessage } : undefined}
-        >
-          <Input
-            id="profile-name"
-            autoComplete="off"
-            maxLength={100}
-            readOnly={readOnly}
-            aria-invalid={!!nameMessage}
-            value={values.name}
-            onChange={(event) =>
-              setValues({ ...values, name: event.target.value })
+      <ConfigFields
+        values={values.config}
+        onChange={(config) => setValues({ ...values, config })}
+        errors={errors}
+        readOnly={readOnly}
+        general={
+          <FieldGroup className="gap-5">
+            <ConfigRow id="profile-name" label="Nome" error={errors.name?.[0]}>
+              <Input
+                id="profile-name"
+                autoComplete="off"
+                maxLength={100}
+                readOnly={readOnly}
+                aria-invalid={!!errors.name}
+                value={values.name}
+                onChange={(event) =>
+                  setValues({ ...values, name: event.target.value })
+                }
+              />
+            </ConfigRow>
+            <ConfigRow id="profile-description" label="Descrizione">
+              <Input
+                id="profile-description"
+                autoComplete="off"
+                maxLength={200}
+                readOnly={readOnly}
+                value={values.description}
+                onChange={(event) =>
+                  setValues({ ...values, description: event.target.value })
+                }
+              />
+            </ConfigRow>
+          </FieldGroup>
+        }
+        credentials={
+          <>
+            <PasswordField
+              id="profile-admin-password"
+              label="Password dell’amministratore locale"
+              description="Comune ai dispositivi del profilo; il server ne conserva solo l’hash. Si applica all’adozione e quando la cambi, mai a ogni sincronizzazione. Almeno 12 caratteri."
+              isSet={!!profile?.adminPasswordSet}
+              readOnly={readOnly}
+              value={passwords.admin}
+              onChange={(admin) => setPasswords({ ...passwords, admin })}
+              error={errors.adminPassword?.[0]}
+            />
+            <PasswordField
+              id="profile-user-password"
+              label="Password dell’account operativo"
+              description={`Per l’accesso senza autologin${passwordMode ? '' : ', se un gruppo o un dispositivo lo disattiva'}. Si applica all’adozione e quando la cambi; con il cambio al primo accesso l’utente ne sceglie una sua. Almeno 8 caratteri.`}
+              isSet={!!profile?.userPasswordSet}
+              readOnly={readOnly}
+              value={passwords.user}
+              onChange={(user) => setPasswords({ ...passwords, user })}
+              error={errors.userPassword?.[0]}
+            />
+          </>
+        }
+      />
+      {readOnly ? (
+        <p className="text-sm text-muted-foreground">
+          Solo un amministratore può modificare i profili.
+        </p>
+      ) : (
+        <EditorActions dirty={dirty} error={error}>
+          <Button variant="outline" asChild>
+            <Link to="/profiles">Annulla</Link>
+          </Button>
+          <Button
+            type="submit"
+            disabled={
+              create.mutation.isPending ||
+              update.pending ||
+              (!!profile && !dirty)
             }
-          />
-        </FormField>
-        <FormField id="profile-description" label="Descrizione">
-          <Input
-            id="profile-description"
-            autoComplete="off"
-            maxLength={200}
-            readOnly={readOnly}
-            value={values.description}
-            onChange={(event) =>
-              setValues({ ...values, description: event.target.value })
-            }
-          />
-        </FormField>
-        <ConfigFields
-          values={values.config}
-          onChange={(config) => setValues({ ...values, config })}
-          errors={fieldErrors}
-          readOnly={readOnly}
-        />
-        <PasswordField
-          id="profile-admin-password"
-          label="Password dell’amministratore locale"
-          description="Comune ai dispositivi del profilo; il server ne conserva solo l’hash. Si applica all’adozione e quando la cambi, mai a ogni sincronizzazione. Almeno 12 caratteri."
-          isSet={!!profile?.adminPasswordSet}
-          readOnly={readOnly}
-          value={passwords.admin}
-          onChange={(admin) => setPasswords({ ...passwords, admin })}
-          error={passwordErrors.admin ?? fieldErrors?.adminPassword?.[0]}
-        />
-        <PasswordField
-          id="profile-user-password"
-          label="Password dell’account operativo"
-          description={`Per l’accesso senza autologin${passwordMode ? '' : ', se un gruppo o un dispositivo lo disattiva'}. Si applica all’adozione e quando la cambi; con il cambio al primo accesso l’utente ne sceglie una sua. Almeno 8 caratteri.`}
-          isSet={!!profile?.userPasswordSet}
-          readOnly={readOnly}
-          value={passwords.user}
-          onChange={(user) => setPasswords({ ...passwords, user })}
-          error={passwordErrors.user ?? fieldErrors?.userPassword?.[0]}
-        />
-        <SaveError error={error} />
-        {readOnly ? (
-          <p className="text-sm text-muted-foreground">
-            Solo un amministratore può modificare i profili.
-          </p>
-        ) : (
-          <div className="flex gap-2">
-            <Button
-              type="submit"
-              disabled={
-                create.mutation.isPending ||
-                update.pending ||
-                (!!profile && !dirty)
-              }
-            >
-              {profile ? 'Salva' : 'Crea profilo'}
-            </Button>
-            <Button variant="outline" asChild>
-              <Link to="/profiles">Annulla</Link>
-            </Button>
-          </div>
-        )}
-      </FieldGroup>
+          >
+            {profile ? 'Salva' : 'Crea profilo'}
+          </Button>
+        </EditorActions>
+      )}
       {update.dialog}
     </form>
   );
@@ -424,10 +431,40 @@ function PasswordField({
   error?: string;
 }) {
   const [changing, setChanging] = useState(!isSet);
-  if (readOnly || !changing) {
-    return (
-      <Field>
-        <FieldLabel>{label}</FieldLabel>
+  const editing = !readOnly && changing;
+  return (
+    <ConfigRow
+      id={editing ? id : undefined}
+      label={label}
+      description={description}
+      error={error}
+    >
+      {editing ? (
+        <div className="flex w-full gap-2">
+          <div className="flex-1">
+            <InputPassword
+              id={id}
+              autoComplete="new-password"
+              maxLength={128}
+              aria-invalid={!!error}
+              value={value}
+              onChange={(event) => onChange(event.target.value)}
+            />
+          </div>
+          {isSet && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                onChange('');
+                setChanging(false);
+              }}
+            >
+              Non cambiare
+            </Button>
+          )}
+        </div>
+      ) : (
         <div className="flex items-center gap-3 text-sm">
           <span>{isSet ? 'Impostata' : 'Non impostata'}</span>
           {!readOnly && (
@@ -441,41 +478,7 @@ function PasswordField({
             </Button>
           )}
         </div>
-        <FieldDescription>{description}</FieldDescription>
-      </Field>
-    );
-  }
-  return (
-    <FormField
-      id={id}
-      label={label}
-      description={description}
-      error={error ? { message: error } : undefined}
-    >
-      <div className="flex gap-2">
-        <div className="flex-1">
-          <InputPassword
-            id={id}
-            autoComplete="new-password"
-            maxLength={128}
-            aria-invalid={!!error}
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-          />
-        </div>
-        {isSet && (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              onChange('');
-              setChanging(false);
-            }}
-          >
-            Non cambiare
-          </Button>
-        )}
-      </div>
-    </FormField>
+      )}
+    </ConfigRow>
   );
 }

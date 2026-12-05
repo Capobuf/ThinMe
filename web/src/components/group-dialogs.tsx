@@ -7,7 +7,8 @@ import {
 } from '@refinedev/core';
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
-import { ConfigFields, SaveError } from '@/components/config-editor';
+import { cn } from '@/lib/utils';
+import { ConfigFields, ConfigRow, SaveError } from '@/components/config-editor';
 import { useConfigSave, useConfiguration } from '@/hooks/use-config';
 import { FormField } from '@/components/form-field';
 import { GroupSelect } from '@/components/groups';
@@ -22,6 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   Select,
   SelectContent,
@@ -46,6 +48,7 @@ export function FormDialog({
   error,
   onSubmit,
   onClose,
+  className,
   children,
 }: {
   title: string;
@@ -57,11 +60,15 @@ export function FormDialog({
   error?: HttpError | null;
   onSubmit: () => void;
   onClose: () => void;
+  /** Of the dialog, e.g. a wider one for the configuration editor. */
+  className?: string;
   children?: ReactNode;
 }) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+      <DialogContent
+        className={cn('max-h-[85vh] overflow-y-auto sm:max-w-lg', className)}
+      >
         <form
           noValidate
           onSubmit={(event) => {
@@ -79,7 +86,8 @@ export function FormDialog({
             {children}
             <SaveError error={error ?? undefined} />
           </FieldGroup>
-          <DialogFooter className="mt-6">
+          {/* Pinned over the dialog padding (-bottom-4) and opaque: Salva stays reachable. */}
+          <DialogFooter className="sticky -bottom-4 mt-6 bg-muted">
             <Button type="button" variant="outline" onClick={onClose}>
               Annulla
             </Button>
@@ -249,6 +257,7 @@ export function ConfigureGroupDialog({
         pending={pending}
         disabled={incomplete}
         error={error}
+        className="sm:max-w-5xl"
         onSubmit={() =>
           void save({
             policyMode,
@@ -258,68 +267,80 @@ export function ConfigureGroupDialog({
         }
         onClose={onClose}
       >
-        <FormField id="group-policy" label="Profilo">
-          <Select
-            value={policyMode}
-            onValueChange={(mode) => setPolicyMode(mode as PolicyMode)}
-          >
-            <SelectTrigger id="group-policy" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {modes.map((mode) => (
-                <SelectItem key={mode} value={mode}>
-                  {POLICY_LABELS[mode]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </FormField>
-        {policyMode === 'ASSIGN' && (
-          <FormField
-            id="group-profile"
-            label="Profilo assegnato"
-            description={
-              profiles.result.data.length === 0 && !profiles.query.isLoading ? (
-                <>
-                  Nessun profilo: creane uno in{' '}
-                  <Link to="/profiles" className="underline">
-                    Profili
-                  </Link>
-                  .
-                </>
-              ) : (
-                'Apre una catena nuova: le personalizzazioni dei gruppi superiori non si applicano.'
-              )
-            }
-          >
-            <Select value={profileId} onValueChange={setProfileId}>
-              <SelectTrigger id="group-profile" className="w-full">
-                <SelectValue placeholder="Scegli un profilo" />
-              </SelectTrigger>
-              <SelectContent>
-                {profiles.result.data.map((profile) => (
-                  <SelectItem key={profile.id} value={profile.id}>
-                    {profile.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FormField>
-        )}
-        {configuration.error ? (
-          <SaveError error={configuration.error} />
+        <SaveError error={configuration.error ?? undefined} />
+        {!configuration.data && !configuration.error ? (
+          <Skeleton className="h-64" />
         ) : (
-          configuration.data &&
-          !incomplete && (
-            <ConfigFields
-              values={overrides}
-              onChange={setOverrides}
-              inherited={configuration.data.inherited}
-              own="questo gruppo"
-              errors={error?.errors as Record<string, string[]> | undefined}
-            />
-          )
+          <ConfigFields
+            values={overrides}
+            onChange={setOverrides}
+            // A profile still to choose: nothing is inherited yet.
+            inherited={
+              incomplete || !configuration.data
+                ? null
+                : configuration.data.inherited
+            }
+            own="questo gruppo"
+            errors={error?.errors as Record<string, string[]> | undefined}
+            general={
+              <FieldGroup className="gap-5">
+                <ConfigRow id="group-policy" label="Profilo">
+                  <Select
+                    value={policyMode}
+                    onValueChange={(mode) => setPolicyMode(mode as PolicyMode)}
+                  >
+                    <SelectTrigger id="group-policy" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {modes.map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {POLICY_LABELS[mode]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </ConfigRow>
+                {policyMode === 'ASSIGN' && (
+                  <ConfigRow
+                    id="group-profile"
+                    label="Profilo assegnato"
+                    error={
+                      (error?.errors as Record<string, string[]> | undefined)
+                        ?.profileId?.[0]
+                    }
+                    description={
+                      profiles.result.data.length === 0 &&
+                      !profiles.query.isLoading ? (
+                        <>
+                          Nessun profilo: creane uno in{' '}
+                          <Link to="/profiles" className="underline">
+                            Profili
+                          </Link>
+                          .
+                        </>
+                      ) : (
+                        'Apre una catena nuova: le personalizzazioni dei gruppi superiori non si applicano.'
+                      )
+                    }
+                  >
+                    <Select value={profileId} onValueChange={setProfileId}>
+                      <SelectTrigger id="group-profile" className="w-full">
+                        <SelectValue placeholder="Scegli un profilo" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {profiles.result.data.map((profile) => (
+                          <SelectItem key={profile.id} value={profile.id}>
+                            {profile.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </ConfigRow>
+                )}
+              </FieldGroup>
+            }
+          />
         )}
       </FormDialog>
       {dialog}
