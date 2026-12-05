@@ -287,6 +287,8 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 
 - **Stato (#45)**: nel menu "Altre azioni" Riavvia (A e T, adottati). Dialog di conferma del solo dispositivo con l'avviso che sessione dell'operativo e RDP si interrompono; offline o agent senza la funzione bloccano il pulsante. Toast "Riavvio richiesto"; l'esito reale (Ricevuta, In esecuzione · riavvio, Completata dopo il nuovo avvio) arriva nelle attività via SSE.
 
+- **Stato (#63)**: nello stesso menu e con lo stesso dialog Spegni (avviso che si riaccende solo sul posto) e Riavvia agent (azione non distruttiva: sessione e RDP continuano). Attività "Spegnimento" (Ricevuta, In esecuzione · spegnimento, Completata quando l'agent conferma; offline senza conferma: nota "esito non confermabile") e "Riavvio dell'agent" (Completata dalla nuova sessione).
+
 - **Header**: nome, breadcrumb gruppo, stato connessione, ultima comunicazione. Azione primaria Assistenza (se abilitata dalla policy e consentita al ruolo); menu azioni strutturate: sincronizza, inventario, diagnostica, riavvia agent, power (riavvia/spegni/WoL), update, Debug live, sposta, rimuovi/revoca (A). Niente remote terminal o file manager; solo dati e permessi effettivi, nessuna icona inattiva.
 - **Riepilogo** (key-value, non mini-card): identità/OS/agent, IP e rete essenziali, profilo/origine/revisione, stato RDP, conformità, ultimo errore, ultimo reboot/cleanup, update/reboot richiesto, attività recenti.
 - **Hardware e rete**: CPU, RAM, storage/spazio, GPU/driver, NIC/IP/MAC/prefix/gateway/DNS, monitor/risoluzioni, periferiche; data ultimo inventario, Aggiorna inventario, Diagnostica; nessun controllo remoto complesso non supportato.

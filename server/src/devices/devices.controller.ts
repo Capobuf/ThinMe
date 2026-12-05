@@ -112,7 +112,29 @@ export class DevicesController {
     @Req() request: Request,
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<ActivityRef> {
-    return this.activities.reboot(request.session!.user.id, id);
+    return this.activities.power(request.session!.user.id, id, 'reboot');
+  }
+
+  /** Spegni: one adopted, online device; succeeded once its agent saw systemd accept the poweroff. */
+  @Roles('admin', 'technician')
+  @Post('devices/:id/shutdown')
+  @HttpCode(202)
+  shutdown(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ActivityRef> {
+    return this.activities.power(request.session!.user.id, id, 'shutdown');
+  }
+
+  /** Riavvia agent: one adopted, online device; succeeded from the restarted agent's new MQTT session. */
+  @Roles('admin', 'technician')
+  @Post('devices/:id/agent-restart')
+  @HttpCode(202)
+  agentRestart(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ActivityRef> {
+    return this.activities.power(request.session!.user.id, id, 'agent_restart');
   }
 
   /** Aggiungi dispositivo: the install command with a new enrollment token. */

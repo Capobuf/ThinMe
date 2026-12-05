@@ -225,6 +225,10 @@ enum ActivityType {
   config_apply
   /// device.reboot
   reboot
+  /// device.shutdown
+  shutdown
+  /// agent.restart
+  agent_restart
 }
 
 /// Delivery and outcome of one command on one device (SPEC 12.3); only succeeded means verified.
@@ -263,6 +267,8 @@ model ActivityTarget {
   revision   Int?
   /// Device boot when a reboot was requested: its success needs a hello from another boot.
   bootId     String?     @db.Uuid
+  /// Agent MQTT session when an agent restart was requested: its success needs a hello from another session.
+  sessionId  String?     @db.Uuid
   expiresAt  DateTime
   state      TargetState @default(queued)
   /// Last phase the agent reported.

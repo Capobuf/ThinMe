@@ -15,7 +15,15 @@
   "properties": {
     "schemaVersion": { "const": 1 },
     "messageId": { "type": "string", "format": "uuid" },
-    "type": { "enum": ["device.adopt", "config.apply", "device.reboot"] },
+    "type": {
+      "enum": [
+        "device.adopt",
+        "config.apply",
+        "device.reboot",
+        "device.shutdown",
+        "agent.restart"
+      ]
+    },
     "commandId": {
       "description": "Stable id of this command for this device: duplicates carry the same one.",
       "type": "string",
@@ -45,8 +53,14 @@
       }
     },
     {
-      "description": "Reboot with systemd. A power command carries no configuration revision; the agent reports succeeded from the next boot and the server checks the new bootId.",
-      "if": { "properties": { "type": { "const": "device.reboot" } } },
+      "description": "Reboot, shutdown and agent restart with systemd: no configuration revision. device.reboot succeeds from the next boot (the server checks the new bootId), device.shutdown once systemd accepted the poweroff, agent.restart from the new agent process (the server checks the new sessionId).",
+      "if": {
+        "properties": {
+          "type": {
+            "enum": ["device.reboot", "device.shutdown", "agent.restart"]
+          }
+        }
+      },
       "then": {
         "not": { "required": ["revision"] },
         "properties": { "payload": { "type": "object", "maxProperties": 0 } }

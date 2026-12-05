@@ -90,7 +90,7 @@ function ActivityStatus({ targets }: { targets: TargetSummary[] }) {
 
 const actor = (activity: ActivitySummary) => activity.actor?.name ?? 'Sistema';
 
-/** Attività (UI.md §5.12): adoptions, configuration pushes and reboots, newest first; `?device=` filters one device. */
+/** Attività (UI.md §5.12): adoptions, configuration pushes and power commands, newest first; `?device=` filters one device. */
 export function Activities() {
   const live = useLiveDevices();
   const [params, setParams] = useSearchParams();

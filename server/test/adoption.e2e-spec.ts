@@ -181,12 +181,11 @@ describe('adoption, commands and configuration push', () => {
     });
     await prisma.profile.deleteMany();
     for (const { client } of agents) await client.endAsync(true);
-    for (const { deviceId } of [first, second]) {
-      await dynsec(app.get(MqttService).client, {
-        command: 'deleteClient',
-        username: deviceId,
-      });
-    }
+    // The first device was revoked: its identity is already gone.
+    await dynsec(app.get(MqttService).client, {
+      command: 'deleteClient',
+      username: second.deviceId,
+    });
     await app.close();
   });
 
@@ -542,6 +541,171 @@ describe('adoption, commands and configuration push', () => {
       expect(after[key], key).toEqual(before[key]);
     }
     expect(await audits()).toBe(3);
+  });
+
+  it('shuts down and restarts the agent of one device, verified by the agent, never repeated', async () => {
+    const power = (action: string, cookie = technician) =>
+      http()
+        .post(`/api/devices/${first.deviceId}/${action}`)
+        .set('Cookie', cookie);
+    const viewer = await login(app, 'viewer@example.test', password);
+    for (const action of ['shutdown', 'agent-restart']) {
+      await power(action, viewer).expect(403);
+      // The agent connected in the previous test can only reboot.
+      expect((await power(action).expect(409)).body.message).toMatch(/agent/);
+    }
+    await disconnect(agents.at(-1)!, first.deviceId);
+    expect((await power('shutdown').expect(409)).body.message).toMatch(
+      /online/,
+    );
+    const { desiredRevision } = await device(first.deviceId);
+    const hello = {
+      capabilities: ['adoption', 'reboot', 'shutdown', 'agent_restart'],
+      adopted: true,
+      appliedRevision: desiredRevision,
+    };
+    const bootId = randomUUID();
+    let agent = await connectAgent(first, { ...hello, bootId });
+    const before = await device(first.deviceId);
+    // Answers the next command the agent received.
+    const answered = new Set<string>();
+    const answer = async (...payloads: object[]) => {
+      const command = await vi.waitFor(() => {
+        const next = agent.commands.find((c) => !answered.has(c.commandId));
+        expect(next).toBeDefined();
+        return next!;
+      });
+      answered.add(command.commandId);
+      for (const payload of payloads) {
+        await agent.answer(command.commandId, payload);
+      }
+      return command;
+    };
+
+    // Shutdown: succeeded when the agent reports it, without waiting for the device to come back.
+    const shutdown = (await power('shutdown').expect(202)).body as ActivityRef;
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(1));
+    const [command] = agent.commands;
+    expect(validateCommandMessage(command), 'schema').toBe(true);
+    expect(command).toMatchObject({
+      type: 'device.shutdown',
+      commandId: (await target(shutdown.activityId)).id,
+      retained: false,
+      payload: {},
+    });
+    await power('agent-restart').expect(409); // one command at a time
+    await answer(
+      { state: 'accepted' },
+      { state: 'running', phase: 'shutdown' },
+      { state: 'succeeded', phase: 'shutdown' },
+      { state: 'succeeded', phase: 'shutdown' }, // the agent's resend
+    );
+    await vi.waitFor(async () =>
+      expect(await target(shutdown.activityId)).toMatchObject({
+        state: 'succeeded',
+        revision: null,
+        error: null,
+      }),
+    );
+    await disconnect(agent, first.deviceId);
+    expect((await target(shutdown.activityId)).state).toBe('succeeded');
+
+    // Offline before the agent's answer: open and not confirmable, until the agent reports it from the next boot.
+    agent = await connectAgent(first, { ...hello, bootId: randomUUID() });
+    const unconfirmed = (await power('shutdown').expect(202))
+      .body as ActivityRef;
+    const { commandId: unconfirmedId } = await answer(
+      { state: 'accepted' },
+      { state: 'running', phase: 'shutdown' },
+    );
+    await vi.waitFor(async () =>
+      expect((await target(unconfirmed.activityId)).state).toBe('running'),
+    );
+    await disconnect(agent, first.deviceId);
+    await vi.waitFor(async () =>
+      expect(await target(unconfirmed.activityId)).toMatchObject({
+        state: 'running',
+        error: expect.stringMatching(/non confermabile/),
+      }),
+    );
+    agent = await connectAgent(first, { ...hello, bootId: randomUUID() });
+    await agent.answer(unconfirmedId, { state: 'succeeded' });
+    await vi.waitFor(async () =>
+      expect(await target(unconfirmed.activityId)).toMatchObject({
+        state: 'succeeded',
+        error: null,
+      }),
+    );
+
+    // Agent restart: a succeeded from the same MQTT session proves nothing.
+    const sessionId = randomUUID();
+    await disconnect(agent, first.deviceId);
+    agent = await connectAgent(first, { ...hello, bootId, sessionId });
+    const sameSession = (await power('agent-restart', admin).expect(202))
+      .body as ActivityRef;
+    expect(
+      await answer({ state: 'accepted' }, { state: 'succeeded' }),
+    ).toMatchObject({ type: 'agent.restart', payload: {} });
+    await vi.waitFor(async () =>
+      expect(await target(sameSession.activityId)).toMatchObject({
+        state: 'failed',
+        error: 'L’agent non si è ricollegato con una nuova sessione.',
+      }),
+    );
+
+    // From the restarted agent's new session, in the same boot: succeeded, once, and not sent again.
+    const restarted = (await power('agent-restart').expect(202))
+      .body as ActivityRef;
+    const { commandId: restartId } = await answer(
+      { state: 'accepted' },
+      { state: 'running', phase: 'restart' },
+    );
+    await disconnect(agent, first.deviceId);
+    agent = await connectAgent(first, { ...hello, bootId });
+    await agent.answer(restartId, { state: 'succeeded' });
+    await agent.answer(restartId, { state: 'succeeded' });
+    await vi.waitFor(async () =>
+      expect((await target(restarted.activityId)).state).toBe('succeeded'),
+    );
+
+    // Never accepted: expired by the server and never sent again.
+    const lost = (await power('agent-restart').expect(202)).body as ActivityRef;
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(1));
+    await prisma.activityTarget.updateMany({
+      where: { activityId: lost.activityId },
+      data: { expiresAt: new Date(Date.now() - 31_000) },
+    });
+    await app.get(ActivitiesService).onModuleInit();
+    await vi.waitFor(async () =>
+      expect((await target(lost.activityId)).state).toBe('expired'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(agent.commands).toHaveLength(1);
+
+    const after = await device(first.deviceId);
+    for (const key of [
+      'enrollment',
+      'desiredRevision',
+      'receivedRevision',
+      'appliedRevision',
+      'configError',
+    ] as const) {
+      expect(after[key], key).toEqual(before[key]);
+    }
+    const audits = async (action: string) =>
+      prisma.auditEvent.count({
+        where: { action, targetId: first.deviceId },
+      });
+    expect(await audits('device.shutdown')).toBe(2);
+    expect(await audits('agent.restart')).toBe(3);
+
+    // A revoked device gets nothing.
+    await setEnrollment(app, admin, first.deviceId, 'revoked').expect(200);
+    for (const action of ['reboot', 'shutdown', 'agent-restart']) {
+      expect((await power(action).expect(409)).body.message).toMatch(
+        /adottato/,
+      );
+    }
   });
 
   it('marks a failed adoption, retries it and trusts the agent that reports it adopted', async () => {
