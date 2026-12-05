@@ -4,13 +4,14 @@ Regole UI/UX della console web: dettaglio della sezione 11 della specifica (UI/U
 
 Legenda: **Decisione** = approvata (stack 09, `AGENTS.md`). **Vincolante (11.2)** = regole che 11.2 dichiara vincolanti per gli agent. **Proposta** = baseline da confermare (della sezione 11 è approvato solo lo stack shadcn/ui; alberatura, layout, token, schermate e interazioni sono proposta; nessun mockup né collaudo eseguito). **Aperto** = §8.
 
-Ruoli (Proposta, 10): **A** Amministratore, **T** Tecnico, **L** Sola lettura. La UI adatta menu e azioni al ruolo; l'autorizzazione è sempre verificata dal server, mai solo dalla visibilità dei menu.
+Ruoli fissi (10, confermati in TM-06): **A** Amministratore, **T** Tecnico, **L** Sola lettura. La UI adatta menu e azioni al ruolo; l'autorizzazione è sempre verificata dal server, mai solo dalla visibilità dei menu.
 
 ## 1 — Principi e vincoli
 
 ### 1.1 Stack (Decisione)
 
 - React + TypeScript strict + Vite; shadcn/ui + Tailwind + Lucide, **unico design system**; React Router (un solo router), TanStack Query per i dati server, TanStack Table per le tabelle complesse, React Hook Form dove utile.
+- **Refine** (decisione 05/12/2026, TM-06): `@refinedev/core` con `authProvider` (client Better Auth), `dataProvider` `simple-rest`, `routerProvider` React Router, `accessControlProvider`, `i18nProvider` italiano; TanStack Query, React Hook Form e TanStack Table solo tramite Refine (`@refinedev/react-hook-form`, `@refinedev/react-table`). Layout, login, tabelle, viste e notifiche partono dai blocchi shadcn del registry Refine (`npx shadcn add https://ui.refine.dev/r/<blocco>.json`), adattati in `web/src/components/refine-ui/` (italiano, solo tema chiaro). Versioni esatte nel lockfile.
 - Vietati: secondo design system o libreria UI concorrente o proprietaria, Redux o altro store globale non necessario, Next.js/SSR, librerie enterprise a pagamento senza richiesta, componenti ipergenerici, editor di layout, dashboard configurabili, temi multipli.
 - Una sola variante di primitive (quella scelta al bootstrap shadcn). Versioni puntuali fissate in TM-01 dopo verifica di compatibilità, con lockfile.
 - **Fissato in TM-01** (`web/package.json`, `web/components.json`): Tailwind 4 CSS-first (`@theme`), shadcn/ui con primitive **Radix** e preset **Nova** (`style: radix-nova`, `baseColor: neutral`, icone Lucide), font Geist Variable da `@fontsource-variable/geist` incluso nel bundle. Componenti aggiunti con `npx shadcn add <componente>` e poi `npm run format`.
@@ -47,12 +48,12 @@ Ruoli (Proposta, 10): **A** Amministratore, **T** Tecnico, **L** Sola lettura. L
 | `muted`, `muted-foreground` | superfici secondarie, metadata | default shadcn `neutral` |
 | `border`, `input` | bordi sottili, campi | default shadcn `neutral` |
 | `ring` | focus visibile | default shadcn `neutral` |
-| `primary`, `primary-foreground` | accento unico (proposta blu/indaco): azione primaria, selezione | da fissare in TM-06 |
+| `primary`, `primary-foreground` | accento unico: azione primaria, voce di menu selezionata, ordinamento attivo | **TM-06**: indaco `oklch(0.511 0.262 276.966)` (indigo-600) su testo `oklch(0.985 0 0)`, contrasto ≥ 4.5:1 |
 | `destructive` | errore, azioni distruttive | default shadcn |
-| `success`, `warning` | stati semantici (**Proposta**: token aggiunti, assenti nel default shadcn) | da fissare in TM-06 |
+| `success`, `warning` | stati semantici (token aggiunti, assenti nel default shadcn) | **TM-06**: `success` `oklch(0.527 0.154 150.069)` (green-700), `warning` `oklch(0.555 0.163 48.998)` (amber-700), leggibili anche come testo su bianco |
 
 - Palette semantica successo/avviso/errore/neutro; il colore non è mai l'unico veicolo, c'è sempre un'etichetta testuale.
-- **Proposta**: l'accento ThinMe è `primary`; il token shadcn `accent` resta superficie neutra di hover. `card`, `popover`, `secondary`, `accent`, `sidebar-*` sulla stessa palette neutra.
+- L'accento ThinMe è `primary`; il token shadcn `accent` resta superficie neutra di hover. `card`, `popover`, `secondary`, `accent`, `sidebar-*` sulla stessa palette neutra; `sidebar-primary` = `primary`. Token dei grafici rimossi finché non esistono grafici.
 
 ### 2.2 Tipografia (Proposta, 11.1)
 
@@ -63,33 +64,33 @@ Ruoli (Proposta, 10): **A** Amministratore, **T** Tecnico, **L** Sola lettura. L
 | Titolo di sezione | 16 px | `text-base` |
 | Titolo di pagina | 24 px | `text-2xl` |
 
-TM-01: Geist Variable incluso nel bundle (`--font-sans`, preset Nova), mai da CDN; conferma o sostituzione in TM-06. Monospace solo per log e codici.
+Geist Variable incluso nel bundle (`--font-sans`, preset Nova), mai da CDN: **confermato in TM-06**. Metadata a 12 px (`text-xs`). Monospace solo per log e codici.
 
 ### 2.3 Spaziature, dimensioni, raggi (Proposta, 11.1)
 
 - Spaziature 4/8/12/16/24 px (step Tailwind `1/2/3/4/6`); padding contenuto 20–24 px (`p-5`/`p-6`); header contenuto ~48–56 px (`h-12`–`h-14`); righe tabella 40–44 px (`h-10`–`h-11`).
-- Sidebar ~240 px aperta, richiudibile a icone (default shadcn `Sidebar` 16rem = 256 px: mantenerlo o impostare `--sidebar-width` è da fissare in TM-06). Pannello albero dispositivi ~240–280 px, indipendente dalla sidebar.
-- Un solo `--radius` coerente con le varianti del template (default shadcn, da fissare in TM-06). Bordi sottili (`border`), nessuna ombra pesante.
+- Sidebar aperta **256 px** (default shadcn, fissato in TM-06), richiudibile a icone (48 px); stato ricordato dal componente shadcn. Pannello albero dispositivi ~240–280 px, indipendente dalla sidebar.
+- Un solo `--radius`: **0.625rem** (default shadcn, fissato in TM-06). Bordi sottili (`border`), nessuna ombra pesante. Contenuto con padding 16/24 px (`p-4`, `lg:p-6`) e larghezza massima `max-w-7xl`.
 
 ### 2.4 Tema
 
-Light come base. Dark mode non requisito MVP: ammessa solo con gli stessi token ridefiniti in `.dark`, senza duplicare stili o test (11.1; 09.3 esclude temi multipli).
+Solo tema chiaro (TM-06: blocco `.dark`, theme provider e toggle del registry rimossi). Dark mode non requisito MVP: ammessa in futuro solo con gli stessi token ridefiniti in `.dark`, senza duplicare stili o test (11.1; 09.3 esclude temi multipli).
 
 ### 2.5 CSS variables (Proposta)
 
-Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 da `shadcn init` (Radix, Nova, `neutral`) e da adattare in TM-06: variabili in `:root`, esposte a Tailwind con `@theme inline`. I componenti usano solo utility semantiche (`bg-background`, `text-muted-foreground`, `border-border`, `bg-primary`, `text-destructive`), mai esadecimali o colori della palette Tailwind (es. `blue-600`).
+Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 da `shadcn init` (Radix, Nova, `neutral`) e adattato in TM-06 (valori in §2.1–2.3): variabili in `:root`, esposte a Tailwind con `@theme inline`. I componenti usano solo utility semantiche (`bg-background`, `text-muted-foreground`, `border-border`, `bg-primary`, `text-destructive`), mai esadecimali o colori della palette Tailwind (es. `blue-600`).
 
 ```css
 @import "tailwindcss";
 
 :root {
-  /* baseline: default shadcn `neutral`; accento, success/warning, radius da fissare in TM-06 */
+  /* default shadcn `neutral`; accento, success/warning e radius fissati in TM-06 (§2.1–2.3) */
   --background: …; --foreground: …;
   --muted: …; --muted-foreground: …;
   --border: …; --input: …; --ring: …;
   --primary: …; --primary-foreground: …;   /* accento unico */
   --destructive: …;
-  --success: …; --warning: …;              /* aggiunte proposte */
+  --success: …; --warning: …;              /* aggiunte ThinMe */
   --radius: …;
   /* + card, popover, secondary, accent, sidebar-* generati da shadcn */
 }
@@ -107,6 +108,7 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 ### 3.1 AppShell (Proposta, 11.1, 11.3)
 
 - Un solo AppShell: sidebar globale richiudibile a icone; header del contenuto con percorso corrente (breadcrumb) e azioni di contesto; main fluido. Menu utente in fondo alla sidebar: Profilo personale, Logout.
+- **Implementato (TM-06)**: `Layout` e `Sidebar` del registry Refine (`refine-ui/layout/`). In alto nome e icona ThinMe con il comando per chiudere la sidebar (da chiusa il comando prende il posto del nome); voci da `resources` di Refine, filtrate per ruolo con `CanAccess`; in fondo `UserMenu` (nome, email, ruolo, Cambia password, Esci). Nessun header sul desktop: titolo e azioni stanno nel PageHeader. Sotto 768 px un header di 48 px apre la sidebar come `Sheet`. Breadcrumb non usato finché non ci sono pagine annidate.
 - Esclusi: ricerca globale, command palette e notifiche complesse (MVP, salvo necessità); switcher azienda (una sola azienda) e team switcher. Il nome azienda compare solo nella radice dell'albero e in Impostazioni.
 - Landing proposta Panoramica; Dispositivi sempre a un click.
 - Deep link e back del browser funzionanti; filtri, gruppo e pagina preferibilmente nei query params; nessuna navigazione che perda i filtri o cambi scope senza avviso.
@@ -135,8 +137,22 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 ### 3.3 PageHeader e azioni (Vincolante 11.2)
 
 - Ordine: breadcrumb (solo se utile, es. gruppo del dispositivo), titolo, azione primaria, contenuto. Titolo non ripetuto in header, card e sottotitoli.
+- **Implementato (TM-06)**: `ListView` + `ListViewHeader` (`refine-ui/views/list-view.tsx`): titolo `text-2xl` a sinistra, azioni a destra (primaria per ultima), contenuto a 24 px.
 - Una sola azione primaria per contesto (es. Aggiungi, Crea, Salva, Adotta); secondarie esplicite; menu `…` (`DropdownMenu`) solo per azioni infrequenti, mai per le principali; azioni pericolose separate.
 - Icon-only solo se riconoscibile, con accessible name e tooltip. Link per navigare, button per agire. Nessun controllo finto o inattivo; se disabilitato, motivo visibile quando utile.
+
+### 3.4 Mappa delle route (TM-06)
+
+| Route | Schermata | Ruoli |
+|---|---|---|
+| `/setup` | Setup iniziale (solo finché non è completato) | pubblica, con token |
+| `/login` | Accesso | pubblica |
+| `/` | Panoramica | A/T/L |
+| `/devices` | Dispositivi | A/T/L |
+| `/settings` | Impostazioni › Generali (modifica solo A) | A/T/L |
+| `/settings/users` | Impostazioni › Utenti | A |
+
+- Le route protette passano da `Authenticated` di Refine: senza sessione si va a `/login`, o a `/setup` se il setup non è completato. Paginazione, ordinamento e ricerca delle tabelle sono nei query params (`syncWithLocation`), quindi deep link e back del browser li conservano.
 
 ## 4 — Componenti condivisi e pattern
 
@@ -144,11 +160,17 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 
 - Primitive shadcn: `Sidebar`, `Breadcrumb`, `Button`, `Table`, `Checkbox`, `DropdownMenu`, `Dialog`, `AlertDialog`, `Sheet`, `Tabs`, `Select`, `Switch`, `Input`, `Tooltip`, `Skeleton`, `sonner`.
 - Componenti ThinMe, creati solo con riuso effettivo: `AppShell`, `PageHeader`, `DataTable`, `Status`, `EmptyState`, campo form con errore, `ConfirmDialog`, `FilterBar`, `ActivityResult`, componenti di stato.
+- **Effettivi (TM-06)**:
+  - primitive shadcn in `components/ui/`: avatar, badge, button, card, collapsible, dialog, dropdown-menu, field, input, label, select, separator, sheet, sidebar, skeleton, table, tooltip;
+  - blocchi Refine adattati in `components/refine-ui/`: `Layout`, `Sidebar`, `Header` (solo mobile), `UserMenu`, `UserAvatar`, `ListView`/`ListViewHeader` (PageHeader), `DataTable` con `DataTablePagination` e `DataTableSorter`, `SignInForm`, `InputPassword`, notification provider con `Toaster` (sonner);
+  - ThinMe: `FormField` (label, controllo, aiuto, errore inline sul componente shadcn `field`), regole di validazione client in `lib/form-rules.ts` con gli stessi limiti dei DTO server, etichette di presenza in `lib/presence.ts`, hook `useLiveDevices` per lo stream SSE.
+  - `ConfirmDialog`, `EmptyState` e `Status` non sono componenti separati: un solo uso ciascuno finora (conferma di disattivazione, stato vuoto e stato di errore dentro `DataTable`).
 - Albero gruppi: componente semplice e accessibile con annidamento; drag-and-drop e virtualizzazione solo su esigenza effettiva.
 
 ### 4.2 DataTable (Vincolante 11.2; 09.3)
 
 - Una `DataTable` condivisa su TanStack Table, mai una grid per pagina. Toolbar ricerca/filtri/azione primaria; colonne esplicite per schermata; ordinamento dove sensato (whitelist server, 12.4); paginazione proposta 25/50/100, cursor per i log.
+- **Implementato (TM-06)**: `useTable` di `@refinedev/react-table` + `DataTable` del registry. Paginazione server 25/50/100 con numero di risultati; ordinamento su una colonna alla volta (icona nell'intestazione, etichetta accessibile "Ordina per …"); ricerca libera `q`; skeleton durante il caricamento, riga di errore con dettaglio e Riprova, stato vuoto passato dalla pagina (`empty`), distinto da "nessun risultato" della ricerca. Risorse elencate per intero (Dispositivi, finché non c'è la paginazione server) con `paginated={false}`: solo il conteggio. Le colonne devono avere identità stabile (`useMemo` senza dipendenze, azioni di riga via `meta`): l'adapter Refine riallinea i filtri quando cambiano.
 - Mostra numero di risultati e selezionati; filtri, gruppo e pagina conservati al ritorno dal dettaglio (query params).
 - Selezione solo per azioni massive autorizzate, sempre esplicita: mai record nascosti da paginazione o filtri, mai selezione globale implicita. Azione su un intero gruppo: ambito, numero destinatari, sottogruppi inclusi/esclusi, conferma; destinatari congelati alla conferma (12.1).
 - Niente drag/drop, virtualizzazione, export o column builder generico se non necessari.
@@ -158,6 +180,7 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 - Label persistenti sopra o accanto; placeholder solo esempio; switch per booleani, select/radio per alternative; sezioni coerenti; campi condizionali solo se applicabili; niente configurazioni irrilevanti o input tecnici non supportati; aiuto solo per conseguenze, limiti o formato non ovvio.
 - Validazione di campo e form; valori preservati su errore, focus sul primo errore. Validazione backend obbligatoria: errori strutturati (`code`, `message`, `fieldErrors`, `correlationId`, 12.4) mostrati inline, non solo in toast.
 - Salva/Annulla sempre riconoscibili, avviso modifiche non salvate; niente autosave implicito per policy o operazioni irreversibili; submit disabilitato durante la richiesta (no doppio invio).
+- **Implementato (TM-06)**: `useForm`/`useModalForm` di `@refinedev/react-hook-form`; errori per campo del server mostrati inline dall'adapter, errori non di campo (es. `409` ultimo amministratore, token di setup non valido) in un messaggio `role="alert"` nel form, senza toast. Avviso modifiche non salvate sulle pagine (Impostazioni › Generali) e non nei dialog, che si chiudono solo con Annulla o dopo il salvataggio. I dialog di modifica inviano solo i campi modificabili.
 - Segreti mascherati, modifica/reset esplicito, mai placeholder inviati come password; nessun segreto in liste, diff o SSE (12.1). Conflitto di revisione (409) → nuova anteprima (12.2).
 
 ### 4.4 Dialog, Sheet o pagina (`AGENTS.md` §6)
@@ -197,6 +220,7 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 - Un flusso SSE autorizzato per sessione browser (più eventuale stream separato per i log); REST resta autorevole. Eventi leggeri e redatti (`device.changed`, `activity.changed`, `enrollment.changed`, `config.changed`, `support.changed`, `log.batch`; nomi indicativi) invalidano selettivamente le query TanStack Query.
 - Niente reload né polling generalizzato. Filtri, selezione, scroll e input preservati; righe non riordinate durante selezione o lettura.
 - Riconnessione: ricaricare lo snapshot pertinente, stato stale/riconnessione esplicito. Revoca di sessione o ruolo chiude stream e viewer, dove supportato (10).
+- **Implementato (TM-06)**: `useLiveDevices` apre `/api/events` sulle pagine che mostrano dispositivi, invalida la risorsa `devices` di Refine a ogni `device.changed` e alla riapertura, mostra un avviso di stato non aggiornato se lo stream cade o tace per 25 s. Quando il server rifiuta lo stream ricontrolla la sessione: se è terminata la console torna al login (verificato: disattivazione di un utente con la console aperta → login entro ~12 s).
 
 ### 4.9 Accessibilità (Vincolante 11.2)
 
@@ -208,13 +232,14 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 
 ### 5.1 Login e setup (11.13, 10) — TM-06
 
-- **Login**: logo/nome ThinMe, username, password, submit, errori inline; niente social login, registrazione pubblica, promesse commerciali; in HTTP avviso breve (traffico e credenziali non cifrati), non blocco.
-- **Stato (TM-05)**: login implementato come sopra; il primo admin si crea dall'host (10), la schermata di setup resta a TM-06.
+- **Login**: logo/nome ThinMe, email, password, submit, errori comprensibili; niente social login, registrazione pubblica, promesse commerciali; in HTTP avviso breve (traffico e credenziali non cifrati), non blocco.
 - **Setup one-time**: azienda, indirizzo server, account admin; schermata unica se possibile, niente wizard marketing; procedura protetta (inizializzazione locale o token monouso, 10), nessuna password di default, non si riapre dopo restart.
+- **Stato (TM-06)**: login = `SignInForm` del registry (email e password, errori in italiano come notifica, avviso HTTP). Setup su schermata unica: token generato dall'host, sezioni Azienda (nome, indirizzo del server precompilato con l'indirizzo corrente) e Primo amministratore (nome, email, password); errori inline; al termine si va al login.
 
 ### 5.2 Panoramica (11.4) — TM-16 · A/T/L
 
 - Dashboard operativa, non analytics. In alto 3–4 contatori cliccabili verso la lista filtrata: Online; Offline/Sconosciuti distinguibili; Da adottare; Configurazioni con problemi/riavvio richiesto. Stati sovrapposti mai sommati in un totale.
+- **Stato (TM-06)**: landing con i soli contatori che il server già sostiene (Online, Offline, Sconosciuto, aggiornati via SSE, senza totale); portano alla lista Dispositivi, non ancora filtrata. Senza dispositivi uno stato vuoto rimanda al README. Da adottare, configurazioni e coda dei problemi arrivano con le loro slice.
 - Coda dei problemi che richiedono intervento, ultimi job falliti/in corso, richieste di assistenza, aggiornamenti/riavvii da gestire; righe con dispositivo, motivo, data/ora, link a filtro o dettaglio.
 - Niente grafici decorativi, storico CPU/RAM continuo, trend fittizi, percentuali di salute non definite. Dati live con indicazione di stale; vuota, aiuta l'adozione iniziale.
 
@@ -224,7 +249,7 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 - **Gruppo selezionato**: filtra la lista, default proposto con discendenti e controllo "Includi sottogruppi" quando pertinente; mostra breadcrumb, profilo effettivo e provenienza sintetici, "Configura gruppo" (A); senza profilo, stato chiaro. Cambiare gruppo non ripete l'adozione.
 - **Lista**: toolbar con ricerca nome/hostname/IP/MAC, filtri online/offline, profilo, conformità/adozione, azione primaria Aggiungi dispositivo. Colonne: Nome (link, hostname secondario solo se diverso), Stato, IP, Gruppo (quando utile), Profilo effettivo, Configurazione, Ultimo contatto, azioni. Hardware solo nel dettaglio. Stato live; ora locale con valore assoluto accessibile; IP non aggiornati marcati ultimi noti; mai password o token.
 - **Bulk**: checkbox e barra con Sincronizza, Inventario, Aggiornamenti autorizzati, Riavvio, Spegni, WoL, Sposta; anteprima destinatari (online/offline) e impatto, conferma §4.5, esiti in Attività. Mai tutto il gruppo senza selezione o comando esplicito.
-- **Stato (TM-05, slice 1)**: lista minima senza albero, toolbar e azioni. Colonne Nome, Stato, Ultimo cambio di stato, Versione agent; aggiornamento live via SSE; stati loading, empty, error e stale. Lo stato vuoto rimanda al README perché la registrazione si fa dall'host finché non c'è Aggiungi dispositivo (TM-09). Online resta senza verde finché TM-06 non fissa il token `success` (§8).
+- **Stato (TM-05, portata su Refine in TM-06)**: lista minima senza albero, toolbar e azioni. Colonne Nome, Stato, Ultimo cambio di stato, Versione agent; aggiornamento live via SSE; stati loading, empty, error e stale. Lo stato vuoto rimanda al README perché la registrazione si fa dall'host finché non c'è Aggiungi dispositivo (TM-09). Online con icona `success`, Offline e Sconosciuto neutri.
 - **Ruoli**: tutti consultano. T: sincronizzazione, inventario, diagnostica, riavvio agent/PC, spegnimento, WoL, aggiornamenti già consentiti dalla policy. A: anche gruppi, spostamenti, profili, adozione, rimozione/revoca.
 
 ### 5.4 Adozione e Aggiungi dispositivo (11.5, 02) — TM-09 (simulata in TM-05) · A
@@ -308,7 +333,8 @@ Pagina a larghezza leggibile, navigazione per sezioni verticali o `Tabs`, mai fo
 ### 5.14 Impostazioni (11.13, 10) — TM-06, TM-16
 
 - **Generali** (A): nome azienda/radice, URL manager e informazioni deployment, logging/retention/quote globali e default previsti, timezone. Cambio endpoint con verifica e avviso (07); niente PKI o cert manager obbligatorio; form raggruppati, Salva, messaggi brevi; mai modificare lo stack Compose dalla UI.
-- **Utenti** (A): tabella nome/username/ruolo/stato, ricerca; Crea (primaria), Modifica, Reset password, Disattiva in dialoghi essenziali. Ultimo admin attivo non rimovibile, disattivabile o declassabile. Ruoli fissi Amministratore/Tecnico/Sola lettura, uno per utente, nessun editor ACL; password mai visualizzabili.
+- **Utenti** (A): tabella nome/email/ruolo/stato, ricerca; Crea (primaria), Modifica, Reset password, Disattiva in dialoghi essenziali. Ultimo admin attivo non rimovibile, disattivabile o declassabile. Ruoli fissi Amministratore/Tecnico/Sola lettura, uno per utente, nessun editor ACL; password mai visualizzabili.
+- **Stato (TM-06)**: Generali con nome azienda e indirizzo del server, in sola lettura per T/L. Utenti come sopra, più data di creazione e Riattiva; azioni di riga nel menu `…` (Modifica, Reimposta password, Disattiva/Riattiva; nessuna disattivazione del proprio account); conferma solo per Disattiva. Profilo personale nel menu utente: Cambia password (chiude le altre sessioni) ed Esci.
 - **Stato del server**: versione, DB, MQTT, viewer, ingestione/attività, spazio/retention, ultima comunicazione/errore, azioni diagnostiche realmente supportate, backup/ripristino e aggiornamento se disponibili. Non una dashboard infrastrutturale/Grafana; nessun segreto Docker/env; nessuna UI di backup obbligatoria (08).
 - **Audit** (A, sola lettura): tabella utente, azione, target, data, esito; filtri e dettaglio; non duplica i log tecnici.
 - **Profilo personale** (menu utente, tutti): cambio password personale, logout.
@@ -355,15 +381,15 @@ Stati separati per dominio, nessun campo di stato universale; management distint
 ## 8 — Punti aperti
 
 1. Conferma utente della proposta 11: alberatura, layout, token, schermate, interazioni.
-2. Valori da fissare in TM-06: accento (proposta blu/indaco) con verifica contrasto, `success`/`warning`, `--radius`, font (sistema o locale), larghezza sidebar (240 px proposti, 256 px default shadcn), metadata a 13 px, colori degli stati diversi da Online/Offline/Sconosciuto.
-3. Versioni di React Router e delle librerie complementari (TanStack Table, React Hook Form) da fissare quando servono (TM-06/TM-07); Tailwind, shadcn e TanStack Query sono fissati in TM-01.
-4. Slice che fissa il sistema UI: `AGENTS.md` §6 dice "prima slice", la roadmap assegna AppShell e componenti comuni a TM-06, ma TM-05 include già una lista dispositivi React/shadcn. Qui si assume TM-06.
-5. Matrice ruoli (10) da confermare prima del freeze TM-06; non specificata la visibilità per T/L di Applicazioni e Stato del server, per L della lista Profili e della voce Log.
-6. Landing prima che esista la Panoramica (TM-16); paginazione 25/50/100 proposta.
+2. Fissati in TM-06 (§2): accento indaco, `success`/`warning`, `--radius`, Geist, sidebar 256 px, metadata 12 px. Restano da fissare i colori degli stati diversi da Online/Offline/Sconosciuto (TM-07/08).
+3. Versioni di React Router, Refine, TanStack Table e React Hook Form fissate in TM-06 (lockfile).
+4. Il sistema UI è fissato in TM-06 (AppShell, token, componenti comuni); la lista dispositivi di TM-05 è stata portata su questi componenti.
+5. Ruoli fissi confermati (TM-06); non specificata la visibilità per T/L di Applicazioni e Stato del server, per L della lista Profili e della voce Log.
+6. Panoramica minima in TM-06 (§5.2), completata in TM-16; contatori da collegare alla lista filtrata quando la lista avrà i filtri. Paginazione 25/50/100 adottata.
 7. Etichette UI mancanti per stati di 12.3: adozione `failed`, attività `unknown/interrupted`, aggregato "completata con errori", conformità.
 8. Viewer di assistenza: backend da scegliere (TM-03, 07); controlli e limiti lock/pre-login ne dipendono. Evidenza laboratorio 13.0: voce "Assistenza stessa sessione/unattended, viewer web" NOT RUN (G-08: condivisione desktop GNOME funzionante solo con l'utente loggato graficamente; da decidere tra remote login e condivisione della sessione utente).
 9. Enrollment (02, 12.4): flusso di attesa del pending (credenziale temporanea limitata o wait HTTP bounded), token singolo/batch e scadenza, da cui dipende lo "stato di attesa" di Aggiungi dispositivo.
 10. Bozze/pubblicazione e rollback di configurazione (03.4) non introdotti salvo esigenza; duplicazione profili solo se confermata utile.
 11. Proposte da confermare: azione "Pulisci dati locali" da console (06, solo A); UI e permessi del server RDS alternativo (04); cambio password iniziale degli utenti console su richiesta admin (10).
-12. Mappa delle route: 11.14 la vuole in questo file, le fonti non fissano nomi; compilarla qui all'implementazione, con deep link e query params per i filtri.
+12. Mappa delle route: in §3.4, da estendere a ogni nuova schermata.
 13. Fuori MVP: dark mode; tecnici limitati a gruppi di dispositivi (da rivalutare, 10).

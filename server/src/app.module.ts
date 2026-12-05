@@ -1,27 +1,127 @@
-import { Module, type NestApplicationOptions } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
-import { AuthController } from './auth/auth.controller.js';
+import {
+  BadRequestException,
+  Module,
+  type NestApplicationOptions,
+  ValidationPipe,
+} from '@nestjs/common';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { toNodeHandler } from 'better-auth/node';
+import type { Request, Response } from 'express';
+import { AUTH, type Auth, CLIENT_IP_HEADER, createAuth } from './auth/auth.js';
+import { AuthErrorFilter } from './auth/auth-error.filter.js';
 import { AuthGuard } from './auth/auth.guard.js';
-import { AuthService } from './auth/auth.service.js';
 import { DevicesController } from './devices/devices.controller.js';
 import { DevicesService } from './devices/devices.service.js';
 import { HealthController } from './health/health.controller.js';
 import { MqttService } from './mqtt.service.js';
 import { PrismaService } from './prisma.service.js';
+import { SettingsController } from './settings/settings.controller.js';
+import { SettingsService } from './settings/settings.service.js';
+import { UsersController } from './users/users.controller.js';
+import { UsersService } from './users/users.service.js';
+
+// Shown inline next to the field (Italian UI); the console checks the exact limits before sending.
+const FIELD_ERROR_MESSAGES: Record<string, string> = {
+  isEmail: 'Indirizzo email non valido.',
+  isUrl: 'Indirizzo non valido: usa http:// o https://.',
+  length: 'Lunghezza non consentita.',
+  maxLength: 'Testo troppo lungo.',
+  isIn: 'Valore non consentito.',
+  whitelistValidation: 'Campo non previsto.',
+};
 
 @Module({
-  controllers: [HealthController, AuthController, DevicesController],
+  controllers: [
+    HealthController,
+    SettingsController,
+    UsersController,
+    DevicesController,
+  ],
   providers: [
     PrismaService,
     MqttService,
-    AuthService,
     DevicesService,
+    SettingsService,
+    UsersService,
+    {
+      provide: AUTH,
+      useFactory: (prisma: PrismaService) => createAuth(prisma),
+      inject: [PrismaService],
+    },
     { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_FILTER, useClass: AuthErrorFilter },
   ],
 })
 export class AppModule {}
 
-// Open SSE streams would otherwise keep a stopping server (and a dev restart) alive forever.
 export const APP_OPTIONS: NestApplicationOptions = {
+  // Open SSE streams would otherwise keep a stopping server (and a dev restart) alive forever.
   forceCloseConnections: true,
+  // Better Auth reads its own request bodies: Nest's JSON parser is added after its route (setupApp).
+  bodyParser: false,
 };
+
+/** Wiring shared by main.ts and the tests. */
+export function setupApp(app: NestExpressApplication): void {
+  app.setGlobalPrefix('api');
+  // Behind a reverse proxy (TLS, or Vite in dev) the client address comes from X-Forwarded-For,
+  // trusted only for the hops TRUST_PROXY names (Express syntax: hop count, address or subnet).
+  const trustProxy = process.env.TRUST_PROXY;
+  if (trustProxy) {
+    app.set(
+      'trust proxy',
+      /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy,
+    );
+  }
+  const auth = toNodeHandler(app.get<Auth>(AUTH));
+  app
+    .getHttpAdapter()
+    .getInstance()
+    .all('/api/auth/*splat', (request: Request, response: Response) => {
+      // Rate limits key on this: the TCP peer (or the proxy trusted by Express), never a client header.
+      request.headers[CLIENT_IP_HEADER] = request.ip;
+      // Better Auth builds the request URL from this header; behind a chain of proxies it is a list.
+      request.headers['x-forwarded-proto'] = request.protocol;
+      return auth(request, response);
+    });
+  app.useBodyParser('json');
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      exceptionFactory: (errors) =>
+        new BadRequestException({
+          statusCode: 400,
+          message: 'Dati non validi.',
+          errors: Object.fromEntries(
+            errors.map((error) => [
+              error.property,
+              Object.keys(error.constraints ?? {}).map(
+                (constraint) =>
+                  FIELD_ERROR_MESSAGES[constraint] ?? 'Valore non valido.',
+              ),
+            ]),
+          ),
+        }),
+    }),
+  );
+  SwaggerModule.setup(
+    'api/docs',
+    app,
+    () =>
+      SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder()
+          .setTitle('ThinMe API')
+          .setDescription(
+            'API della console. Login, logout, sessione e cambio password sono le route di Better Auth sotto /api/auth.',
+          )
+          .setVersion('1')
+          .build(),
+      ),
+    { jsonDocumentUrl: 'api/openapi.json' },
+  );
+}

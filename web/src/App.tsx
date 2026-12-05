@@ -1,35 +1,118 @@
-import { useQuery } from '@tanstack/react-query';
-import { Button } from '@/components/ui/button';
-import type { SessionUser } from '../../server/src/auth/auth.types';
-import { ApiError, api } from './api';
-import { Devices } from './Devices';
-import { Login } from './Login';
+import { Authenticated, ErrorComponent, Refine } from '@refinedev/core';
+import routerProvider, {
+  DocumentTitleHandler,
+  NavigateToResource,
+  UnsavedChangesNotifier,
+} from '@refinedev/react-router';
+import {
+  LayoutDashboard,
+  Monitor,
+  MonitorSmartphone,
+  Settings,
+} from 'lucide-react';
+import { BrowserRouter, Outlet, Route, Routes } from 'react-router';
+import { SignInForm } from '@/components/refine-ui/form/sign-in-form';
+import { Layout } from '@/components/refine-ui/layout/layout';
+import { Toaster } from '@/components/refine-ui/notification/toaster';
+import { useNotificationProvider } from '@/components/refine-ui/notification/use-notification-provider';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { Devices } from './pages/devices';
+import { GeneralSettings } from './pages/general-settings';
+import { Overview } from './pages/overview';
+import { Setup } from './pages/setup';
+import { Users } from './pages/users';
+import {
+  accessControlProvider,
+  authProvider,
+  dataProvider,
+  i18nProvider,
+} from './providers';
 
 export default function App() {
-  const me = useQuery({
-    queryKey: ['me'],
-    queryFn: () => api<SessionUser>('/auth/me'),
-    retry: false,
-  });
-
-  if (me.error instanceof ApiError && me.error.status === 401) {
-    return <Login />;
-  }
-  // A failed refresh keeps the page: the live banner already says the data may be stale.
-  if (me.data) return <Devices user={me.data} />;
-  if (me.isError) {
-    return (
-      <main
-        role="alert"
-        className="flex min-h-svh flex-col items-center justify-center gap-3 bg-background p-6 text-sm text-foreground"
-      >
-        <p>Impossibile contattare il server.</p>
-        <p className="text-muted-foreground">{me.error.message}</p>
-        <Button variant="outline" onClick={() => void me.refetch()}>
-          Riprova
-        </Button>
-      </main>
-    );
-  }
-  return null;
+  return (
+    <BrowserRouter>
+      <TooltipProvider>
+        <Refine
+          dataProvider={dataProvider}
+          authProvider={authProvider}
+          accessControlProvider={accessControlProvider}
+          routerProvider={routerProvider}
+          notificationProvider={useNotificationProvider}
+          i18nProvider={i18nProvider}
+          resources={[
+            {
+              name: 'overview',
+              list: '/',
+              meta: { label: 'Panoramica', icon: <LayoutDashboard /> },
+            },
+            {
+              name: 'devices',
+              list: '/devices',
+              meta: { label: 'Dispositivi', icon: <Monitor /> },
+            },
+            {
+              name: 'settings-menu',
+              meta: { label: 'Impostazioni', icon: <Settings /> },
+            },
+            {
+              name: 'settings',
+              list: '/settings',
+              meta: { parent: 'settings-menu', label: 'Generali' },
+            },
+            {
+              name: 'users',
+              list: '/settings/users',
+              meta: { parent: 'settings-menu', label: 'Utenti' },
+            },
+          ]}
+          options={{
+            title: { text: 'ThinMe', icon: <MonitorSmartphone /> },
+            disableTelemetry: true,
+            syncWithLocation: true,
+            warnWhenUnsavedChanges: true,
+          }}
+        >
+          <Routes>
+            <Route
+              element={
+                <Authenticated key="console">
+                  <Layout>
+                    <Outlet />
+                  </Layout>
+                </Authenticated>
+              }
+            >
+              <Route index element={<Overview />} />
+              <Route path="/devices" element={<Devices />} />
+              <Route path="/settings" element={<GeneralSettings />} />
+              <Route path="/settings/users" element={<Users />} />
+              <Route path="*" element={<ErrorComponent />} />
+            </Route>
+            <Route
+              element={
+                // loading: keep the form mounted while a failed sign-in re-checks the session.
+                <Authenticated
+                  key="public"
+                  fallback={<Outlet />}
+                  loading={<Outlet />}
+                >
+                  <NavigateToResource resource="overview" />
+                </Authenticated>
+              }
+            >
+              <Route path="/login" element={<SignInForm />} />
+              <Route path="/setup" element={<Setup />} />
+            </Route>
+          </Routes>
+          <UnsavedChangesNotifier />
+          <DocumentTitleHandler
+            handler={({ resource }) =>
+              `${resource?.meta?.label ? `${resource.meta.label} · ` : ''}ThinMe`
+            }
+          />
+        </Refine>
+        <Toaster />
+      </TooltipProvider>
+    </BrowserRouter>
+  );
 }

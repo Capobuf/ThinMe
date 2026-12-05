@@ -7,26 +7,93 @@ datasource db {
   provider = "postgresql"
 }
 
-/// Console account. Every user is an administrator until roles arrive (TM-06).
+// User, Session, Account and Verification are Better Auth's tables (core + admin plugin, SPEC §10).
+// ThinMe code may read them; every write goes through Better Auth.
+
+/// Console account. `role` is one of admin, technician, viewer; `banned` is how an account is deactivated.
 model User {
-  id           String    @id @default(uuid()) @db.Uuid
-  /// Lowercase, trimmed.
-  username     String    @unique
-  displayName  String
-  passwordHash String
-  createdAt    DateTime  @default(now())
-  sessions     Session[]
+  id            String    @id @default(uuid()) @db.Uuid
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  role          String?
+  banned        Boolean   @default(false)
+  banReason     String?
+  banExpires    DateTime?
+  sessions      Session[]
+  accounts      Account[]
 }
 
-/// Server-side console session; the cookie carries the token, the database only its SHA-256.
 model Session {
-  id        String   @id
-  userId    String   @db.Uuid
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  expiresAt DateTime
-  createdAt DateTime @default(now())
+  id             String   @id @default(uuid()) @db.Uuid
+  expiresAt      DateTime
+  token          String   @unique
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  ipAddress      String?
+  userAgent      String?
+  userId         String   @db.Uuid
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  impersonatedBy String?
 
   @@index([userId])
+}
+
+/// Holds the password hash (provider "credential").
+model Account {
+  id                    String    @id @default(uuid()) @db.Uuid
+  accountId             String
+  providerId            String
+  userId                String    @db.Uuid
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id @default(uuid()) @db.Uuid
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+/// Instance settings: one row (id 1), created by the migration. Setup is open while setupCompletedAt is null.
+model Settings {
+  id                  Int       @id @default(1)
+  companyName         String?
+  managerUrl          String?
+  /// SHA-256 of the one-time setup token printed by the host command.
+  setupTokenHash      String?
+  setupTokenExpiresAt DateTime?
+  setupCompletedAt    DateTime?
+}
+
+/// Who changed what in the console. Never secrets; users are deactivated, never deleted, so ids stay meaningful.
+model AuditEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  createdAt DateTime @default(now())
+  /// Null for host commands and the one-time setup.
+  actorId   String?  @db.Uuid
+  action    String
+  targetId  String?  @db.Uuid
+
+  @@index([createdAt])
 }
 
 enum Presence {

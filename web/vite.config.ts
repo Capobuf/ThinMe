@@ -14,8 +14,10 @@ export default defineConfig(({ command }) => {
       host: true,
       port: 5173,
       strictPort: true,
-      // Keeps the browser's Host header: the server compares it with Origin.
-      proxy: apiTarget ? { '/api': { target: apiTarget } } : undefined,
+      // Keeps the browser's Host header (the server compares it with Origin) and adds X-Forwarded-For.
+      proxy: apiTarget
+        ? { '/api': { target: apiTarget, xfwd: true } }
+        : undefined,
     },
   };
 });

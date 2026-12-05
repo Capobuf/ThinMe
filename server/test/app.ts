@@ -1,43 +1,54 @@
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import request from 'supertest';
-import { APP_OPTIONS, AppModule } from '../src/app.module.js';
-import { hashPassword } from '../src/auth/password.js';
-import { PrismaService } from '../src/prisma.service.js';
+import { APP_OPTIONS, AppModule, setupApp } from '../src/app.module.js';
+import { AUTH, type Auth } from '../src/auth/auth.js';
+import type { Role } from '../src/auth/roles.js';
 
 export async function startApp(): Promise<INestApplication> {
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],
   }).compile();
-  const app = moduleRef.createNestApplication(APP_OPTIONS);
-  app.setGlobalPrefix('api');
+  const app =
+    moduleRef.createNestApplication<NestExpressApplication>(APP_OPTIONS);
+  setupApp(app);
   await app.listen(0, '127.0.0.1');
   return app;
 }
 
+/** Creates a console account through Better Auth, as the setup and /api/users do; returns its id. */
 export async function createUser(
   app: INestApplication,
-  username: string,
+  email: string,
   password: string,
-): Promise<void> {
-  await app.get(PrismaService).user.create({
-    data: {
-      username,
-      displayName: username,
-      passwordHash: await hashPassword(password),
-    },
+  role: Role,
+): Promise<string> {
+  const { user } = await app.get<Auth>(AUTH).api.createUser({
+    body: { name: email, email, password, role },
   });
+  return user.id;
 }
 
-/** Logs in and returns the session cookie for later requests. */
+/**
+ * Signs in server-side and returns the session cookie for later requests. HTTP sign-ins are
+ * rate-limited (3 per 10 s per address), so only the sign-in tests go through HTTP.
+ */
 export async function login(
   app: INestApplication,
-  username: string,
+  email: string,
   password: string,
 ): Promise<string> {
-  const response = await request(app.getHttpServer())
-    .post('/api/auth/login')
-    .send({ username, password })
-    .expect(200);
-  return response.get('Set-Cookie')![0]!.split(';')[0]!;
+  const { headers } = await app.get<Auth>(AUTH).api.signInEmail({
+    body: { email, password },
+    returnHeaders: true,
+  });
+  return headers.get('set-cookie')!.split(';')[0]!;
+}
+
+/** Same-origin headers a browser sends with a mutation. */
+export function sameOrigin(app: INestApplication): Record<string, string> {
+  const { port } = (app.getHttpServer() as Server).address() as AddressInfo;
+  return { Origin: `http://127.0.0.1:${port}` };
 }
