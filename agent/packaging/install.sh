@@ -40,4 +40,4 @@ systemctl restart thinme-agent
 case $manager in
 http://*) echo "ThinMe: attenzione, con http:// il traffico verso il server non è cifrato." ;;
 esac
-echo "ThinMe: agent installato. Approva la richiesta in Dispositivi › In attesa di adozione."
+echo "ThinMe: agent installato. Approva la richiesta nella console, in Dispositivi › Richieste."

@@ -178,7 +178,7 @@ Obiettivo: il PC diventa un dispositivo esclusivamente ThinMe. L'adozione cancel
 
 ### Punti aperti
 
-- Token singolo o batch, scadenza, reinstallazione e revoca: decisi per la slice 02 (sopra). Restano da verificare: installazione reale sulla VM di laboratorio (`wget` e `sudo` di Ubuntu 26.04), HTTPS con certificato autofirmato.
+- Token singolo o batch, scadenza, reinstallazione e revoca: decisi per la slice 02 (sopra). Installazione reale verificata sulla VM di laboratorio il 05/12/2026 (Ubuntu 26.04.1, `sudo-rs` 0.2.13, comando eseguito da terminale): registrazione, comando rieseguito senza duplicati, approvazione, riavvio del servizio e della VM, revoca (l'agent ritenta con backoff fino a 2 minuti) e nuova registrazione dopo aver eliminato le credenziali. Resta da verificare HTTPS con certificato autofirmato.
 - LTS e requisiti hardware; installazione su IP:porta senza certificato (§07); prova con HTTPS autofirmato.
 - Perimetro esatto della pulizia e sequenza con collisioni, da verificare con un PoC su installazione pulita. Nessuna UI per conservare i vecchi utenti.
 - Adozione verso un gruppo senza profilo (§03).
