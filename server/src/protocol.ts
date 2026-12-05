@@ -51,7 +51,10 @@ export type CommandMessage =
       { config: ConfigValues; credentials?: Credentials }
     > & { revision: number })
   // A power command carries no configuration revision.
-  | (Command<'device.reboot', Record<string, never>> & { revision?: never });
+  | (Command<
+      'device.reboot' | 'device.shutdown' | 'agent.restart',
+      Record<string, never>
+    > & { revision?: never });
 
 export type ResultState =
   'accepted' | 'running' | 'succeeded' | 'failed' | 'expired';

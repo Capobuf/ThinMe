@@ -85,10 +85,10 @@ func decodeCommand(data []byte) (commandMessage, error) {
 		if c.Type == "device.adopt" && c.Payload.Credentials == nil {
 			return c, fmt.Errorf("password mancanti")
 		}
-	case "device.reboot":
+	case "device.reboot", "device.shutdown", "agent.restart":
 		// A power command never carries configuration.
 		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil {
-			return c, fmt.Errorf("il riavvio non ha revisione né configurazione")
+			return c, fmt.Errorf("il comando %s non ha revisione né configurazione", c.Type)
 		}
 	default:
 		return c, fmt.Errorf("tipo di comando %q non supportato", c.Type)
@@ -133,8 +133,10 @@ type state struct {
 	LogoutSessions []string `json:"logoutSessions,omitempty"`
 	// Command started and not finished: after a crash it is reported as interrupted, never run again.
 	Running string `json:"running,omitempty"`
-	// Boot in which the running device.reboot called systemctl: its result comes from another boot.
+	// Boot in which the running power command called systemctl, and its type (empty = device.reboot, saved by
+	// agents before 0.4.2): resume reports its result.
 	RebootFrom string    `json:"rebootFrom,omitempty"`
+	Power      string    `json:"power,omitempty"`
 	Adoption   *adoption `json:"adoption,omitempty"`
 	// Final results of the latest commands: a duplicate gets the same answer, an unsent one goes at the
 	// next connection.
@@ -234,11 +236,12 @@ func (d *device) publishHello(ctx context.Context) error {
 	return err
 }
 
-// resume settles what the previous run left: an adoption that rebooted is verified and reported, a reboot
-// succeeded only in another boot, any other unfinished command is reported as interrupted. Nothing is executed again.
+// resume settles what the previous run left: an adoption that rebooted is verified and reported, a reboot or
+// shutdown succeeded only in another boot, an agent restart in this new process; any other unfinished command
+// is reported as interrupted. Nothing is executed again.
 func (d *device) resume() {
 	d.mu.Lock()
-	id, a, rebootFrom := d.state.Running, d.state.Adoption, d.state.RebootFrom
+	id, a, rebootFrom, power := d.state.Running, d.state.Adoption, d.state.RebootFrom, d.state.Power
 	d.mu.Unlock()
 	if id == "" {
 		return
@@ -248,9 +251,12 @@ func (d *device) resume() {
 		return
 	}
 	if rebootFrom != "" {
-		if rebootFrom != d.bootID {
+		switch {
+		case power == "agent.restart" || rebootFrom != d.bootID:
 			d.finish(id, result{State: "succeeded"})
-		} else {
+		case power == "device.shutdown":
+			d.finish(id, failed("interrupted", "shutdown", errors.New("l'agent è ripartito senza un nuovo avvio del sistema: lo spegnimento non è avvenuto")))
+		default:
 			d.finish(id, failed("interrupted", "reboot", errors.New("l'agent è ripartito senza un nuovo avvio del sistema: il riavvio non è avvenuto")))
 		}
 		return
@@ -300,14 +306,14 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 			return
 		}
 	}
-	running := d.state.Running // only between a reboot command (adoption or device.reboot) and the reboot
+	running := d.state.Running // only between a reboot command (adoption or power command) and its result
 	d.mu.Unlock()
 	if running == c.CommandID {
 		return // a copy of the command itself: its result comes after the reboot
 	}
 	busy := running != ""
 	if busy {
-		d.finish(c.CommandID, failed("apply", "", errors.New("riavvio del dispositivo in corso")))
+		d.finish(c.CommandID, failed("apply", "", errors.New("riavvio o spegnimento in corso")))
 		return
 	}
 	if time.Now().After(c.ExpiresAt) {
@@ -327,31 +333,48 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 		}
 	case "config.apply":
 		d.finish(c.CommandID, d.apply(ctx, c))
-	case "device.reboot":
-		if r, final := d.reboot(ctx, c); final {
+	case "device.reboot", "device.shutdown", "agent.restart":
+		if r, final := d.power(ctx, c); final {
 			d.finish(c.CommandID, r)
 		}
 	}
 }
 
-// runReboot is replaced in the tests.
-var runReboot = func() error { return run("", "systemctl", "reboot") }
+// systemctl is replaced in the tests.
+var systemctl = func(args ...string) error { return run("", "systemctl", args...) }
 
-// reboot asks systemd for a clean reboot; the result comes from resume, in the next boot. The boot is saved
-// first: an agent that restarts in the same boot reports the reboot as not happened.
-func (d *device) reboot(ctx context.Context, c commandMessage) (result, bool) {
+// powerCommands: the phase each power command reports and what it asks systemd. The restart does not wait for
+// its job: it stops this process and, with it, systemctl.
+var powerCommands = map[string]struct {
+	phase string
+	args  []string
+}{
+	"device.reboot":   {"reboot", []string{"reboot"}},
+	"device.shutdown": {"shutdown", []string{"poweroff"}},
+	"agent.restart":   {"restart", []string{"--no-block", "restart", "thinme-agent.service"}},
+}
+
+// power asks systemd for a clean reboot, shutdown or agent restart. The boot is saved first: resume reports a
+// reboot from the next boot, an agent restart from the new process; an agent that restarts in the same boot
+// reports a reboot or shutdown as not happened. A shutdown succeeds once systemd accepted the poweroff: a device
+// that is off cannot confirm anything later.
+func (d *device) power(ctx context.Context, c commandMessage) (result, bool) {
+	p := powerCommands[c.Type]
 	d.mu.Lock()
 	adopted := d.state.Adopted
 	d.mu.Unlock()
 	if !adopted {
 		return failed("not_adopted", "", errors.New("il dispositivo non è adottato")), true
 	}
-	if err := d.update(func(s *state) { s.RebootFrom = d.bootID }); err != nil {
-		return failed("apply", "reboot", err), true
+	if err := d.update(func(s *state) { s.RebootFrom, s.Power = d.bootID, c.Type }); err != nil {
+		return failed("apply", p.phase, err), true
 	}
-	d.progress(ctx, c.CommandID, result{State: "running", Phase: "reboot"})
-	if err := runReboot(); err != nil {
-		return failed("apply", "reboot", err), true
+	d.progress(ctx, c.CommandID, result{State: "running", Phase: p.phase})
+	if err := systemctl(p.args...); err != nil {
+		return failed("apply", p.phase, err), true
+	}
+	if c.Type == "device.shutdown" {
+		return result{State: "succeeded", Phase: p.phase}, true
 	}
 	return result{}, false
 }
@@ -367,7 +390,7 @@ func (d *device) progress(ctx context.Context, commandID string, r result) {
 func (d *device) finish(commandID string, r result) {
 	err := d.update(func(s *state) {
 		if s.Running == commandID {
-			s.Running, s.RebootFrom = "", ""
+			s.Running, s.RebootFrom, s.Power = "", "", ""
 		}
 		s.Done = append(s.Done, done{CommandID: commandID, Result: r})
 		if len(s.Done) > keepResults {

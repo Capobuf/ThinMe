@@ -110,8 +110,8 @@ export const accessControlProvider: AccessControlProvider = {
     if (resource === 'settings' && action === 'edit') {
       return { can: role === 'admin' };
     }
-    // Sincronizza only re-applies what an admin configured (SPEC 10).
-    if (resource === 'devices' && (action === 'sync' || action === 'reboot')) {
+    // Sincronizza only re-applies what an admin configured; Riavvia, Spegni, Riavvia agent (SPEC 10).
+    if (resource === 'devices' && (action === 'sync' || action === 'power')) {
       return { can: role === 'admin' || role === 'technician' };
     }
     // Adding devices, their lifecycle and place; groups and profiles (SPEC 10).

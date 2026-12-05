@@ -71,6 +71,62 @@ const CAPABILITIES: Record<string, string> = {
   adoption: 'Adozione',
   desktop: 'Desktop e autorizzazioni',
   reboot: 'Riavvio',
+  shutdown: 'Spegnimento',
+  agent_restart: 'Riavvio dell’agent',
+};
+
+type Power = 'reboot' | 'shutdown' | 'agent_restart';
+
+/** The power commands of the "Altre azioni" menu: endpoint, capability and the copy of their confirmation. */
+const POWER: Record<
+  Power,
+  {
+    path: string;
+    menu: string;
+    title: string;
+    name: string;
+    description: string;
+    destructive: boolean;
+    requested: string;
+    outcome: string;
+  }
+> = {
+  reboot: {
+    path: 'reboot',
+    menu: 'Riavvia',
+    title: 'Riavvia',
+    name: 'il riavvio',
+    description:
+      'Il dispositivo si riavvia subito: la sessione dell’account operativo e la connessione RDP si interrompono e il lavoro non salvato va perso.',
+    destructive: true,
+    requested: 'Riavvio richiesto',
+    outcome:
+      'L’esito compare nelle attività quando il dispositivo si ricollega dopo il riavvio.',
+  },
+  shutdown: {
+    path: 'shutdown',
+    menu: 'Spegni',
+    title: 'Spegni',
+    name: 'lo spegnimento',
+    description:
+      'Il dispositivo si spegne subito: la sessione dell’account operativo e la connessione RDP si interrompono e il lavoro non salvato va perso. Si riaccende solo sul posto.',
+    destructive: true,
+    requested: 'Spegnimento richiesto',
+    outcome:
+      'L’esito compare nelle attività se l’agent lo conferma prima di spegnersi; un dispositivo offline non prova lo spegnimento.',
+  },
+  agent_restart: {
+    path: 'agent-restart',
+    menu: 'Riavvia agent',
+    title: 'Riavvia l’agent di',
+    name: 'il riavvio dell’agent',
+    description:
+      'Il servizio ThinMe del dispositivo si riavvia e si ricollega; la sessione dell’account operativo e la connessione RDP continuano.',
+    destructive: false,
+    requested: 'Riavvio dell’agent richiesto',
+    outcome:
+      'L’esito compare nelle attività quando l’agent si ricollega con una nuova sessione.',
+  },
 };
 
 // Devices with a configuration: approved, being adopted or adopted.
@@ -104,9 +160,9 @@ export function DeviceShow() {
   const device = data?.data;
   const { data: access } = useCan({ resource: 'devices', action: 'edit' });
   const { data: syncAccess } = useCan({ resource: 'devices', action: 'sync' });
-  const { data: rebootAccess } = useCan({
+  const { data: powerAccess } = useCan({
     resource: 'devices',
-    action: 'reboot',
+    action: 'power',
   });
   const groups = useList<GroupSummary>({
     resource: 'groups',
@@ -114,8 +170,8 @@ export function DeviceShow() {
   }).result.data;
   const [moving, setMoving] = useState(false);
   const [adopting, setAdopting] = useState(false);
-  const [rebooting, setRebooting] = useState(false);
-  const canReboot = !!rebootAccess?.can && device?.enrollment === 'adopted';
+  const [power, setPower] = useState<Power | null>(null);
+  const canPower = !!powerAccess?.can && device?.enrollment === 'adopted';
   const sync = useCustomMutation<ActivityRef>();
   const configured = !!device && CONFIGURED.includes(device.enrollment);
   const path = device && groupPath(groups, device.groupId);
@@ -161,7 +217,7 @@ export function DeviceShow() {
                     Sincronizza
                   </Button>
                 )}
-                {(access?.can || canReboot) && (
+                {(access?.can || canPower) && (
                   <DropdownMenu>
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -183,11 +239,15 @@ export function DeviceShow() {
                           Sposta
                         </DropdownMenuItem>
                       )}
-                      {canReboot && (
-                        <DropdownMenuItem onSelect={() => setRebooting(true)}>
-                          Riavvia
-                        </DropdownMenuItem>
-                      )}
+                      {canPower &&
+                        (Object.keys(POWER) as Power[]).map((type) => (
+                          <DropdownMenuItem
+                            key={type}
+                            onSelect={() => setPower(type)}
+                          >
+                            {POWER[type].menu}
+                          </DropdownMenuItem>
+                        ))}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
@@ -282,8 +342,12 @@ export function DeviceShow() {
               onClose={() => setAdopting(false)}
             />
           )}
-          {rebooting && (
-            <RebootDialog device={device} onClose={() => setRebooting(false)} />
+          {power && (
+            <PowerDialog
+              type={power}
+              device={device}
+              onClose={() => setPower(null)}
+            />
           )}
           {moving && (
             <MoveDialog
@@ -302,42 +366,44 @@ export function DeviceShow() {
 }
 
 /**
- * Riavvia (UI.md §4.5): one device, with the interruption of the session. The server checks the same
- * conditions again; the outcome arrives in the activities through SSE.
+ * Riavvia, Spegni, Riavvia agent (UI.md §4.5): one device, with what the command interrupts. The server checks
+ * the same conditions again; the outcome arrives in the activities through SSE.
  */
-function RebootDialog({
+function PowerDialog({
+  type,
   device,
   onClose,
 }: {
+  type: Power;
   device: DeviceSummary;
   onClose: () => void;
 }) {
+  const copy = POWER[type];
   const { mutate, mutation } = useCustomMutation<ActivityRef>();
   const blocker =
     device.presence !== 'online'
-      ? 'Il dispositivo è offline: il riavvio parte solo con il dispositivo collegato.'
-      : !device.capabilities.includes('reboot') &&
-        'L’agent di questo dispositivo non supporta il riavvio: va aggiornato.';
+      ? `Il dispositivo è offline: ${copy.name} parte solo con il dispositivo collegato.`
+      : !device.capabilities.includes(type) &&
+        `L’agent di questo dispositivo non supporta ${copy.name}: va aggiornato.`;
   return (
     <FormDialog
-      title={`Riavvia ${device.name}`}
-      description="Il dispositivo si riavvia subito: la sessione dell’account operativo e la connessione RDP si interrompono e il lavoro non salvato va perso."
-      action="Riavvia"
-      destructive
+      title={`${copy.title} ${device.name}`}
+      description={copy.description}
+      action={copy.menu}
+      destructive={copy.destructive}
       pending={mutation.isPending}
       disabled={!!blocker}
       error={mutation.error as HttpError | null}
       onSubmit={() =>
         mutate(
           {
-            url: `/api/devices/${device.id}/reboot`,
+            url: `/api/devices/${device.id}/${copy.path}`,
             method: 'post',
             values: {},
             successNotification: {
               type: 'success',
-              message: 'Riavvio richiesto',
-              description:
-                'L’esito compare nelle attività quando il dispositivo si ricollega dopo il riavvio.',
+              message: copy.requested,
+              description: copy.outcome,
             },
             errorNotification: false,
           },

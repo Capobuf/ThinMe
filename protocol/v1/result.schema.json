@@ -28,12 +28,14 @@
           "enum": ["accepted", "running", "succeeded", "failed", "expired"]
         },
         "phase": {
-          "description": "Adoption: preflight, accounts, cleanup (irreversible), reboot, verify. Configuration: apply, verify.",
+          "description": "Adoption: preflight, accounts, cleanup (irreversible), reboot, verify. Configuration: apply, verify. Power: reboot, shutdown, restart (the agent service).",
           "enum": [
             "preflight",
             "accounts",
             "cleanup",
             "reboot",
+            "shutdown",
+            "restart",
             "apply",
             "verify"
           ]

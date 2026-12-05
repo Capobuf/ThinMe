@@ -28,6 +28,8 @@ func TestResultsMatchSchema(t *testing.T) {
 	for _, r := range []result{
 		{State: "accepted"},
 		{State: "running", Phase: "cleanup"},
+		{State: "succeeded", Phase: "shutdown"},
+		{State: "running", Phase: "restart"},
 		{State: "expired"},
 		{State: "succeeded", PendingReboot: &pending},
 		failed("preflight", "preflight", errors.New(strings.Repeat("è", 600))),
@@ -183,10 +185,10 @@ func TestHelloAfterUpgrade(t *testing.T) {
 	}
 }
 
-func rebootCommand(t *testing.T, expiresAt time.Time) []byte {
+func powerCommand(t *testing.T, commandType string, expiresAt time.Time) []byte {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{
-		"schemaVersion": 1, "messageId": newUUID(), "type": "device.reboot", "commandId": "4e6a8c0d-2f1b-4d3c-9a5e-7c9e1b3d5f97",
+		"schemaVersion": 1, "messageId": newUUID(), "type": commandType, "commandId": "4e6a8c0d-2f1b-4d3c-9a5e-7c9e1b3d5f97",
 		"timestamp": time.Now().UTC(), "expiresAt": expiresAt.UTC(), "payload": map[string]any{},
 	})
 	if err != nil {
@@ -195,58 +197,88 @@ func rebootCommand(t *testing.T, expiresAt time.Time) []byte {
 	return data
 }
 
-func TestReboot(t *testing.T) {
-	const id = "4e6a8c0d-2f1b-4d3c-9a5e-7c9e1b3d5f97" // the one rebootCommand sends
+func TestPower(t *testing.T) {
+	const id = "4e6a8c0d-2f1b-4d3c-9a5e-7c9e1b3d5f97" // the one powerCommand sends
 	ctx := t.Context()
-	var calls int
-	var rebootErr error
-	defer func(original func() error) { runReboot = original }(runReboot)
-	runReboot = func() error { calls++; return rebootErr }
-	t.Run("waits for the next boot without a result", func(t *testing.T) {
-		calls = 0
-		d := testDevice(t, state{Adopted: true, AppliedRevision: 3})
-		c := rebootCommand(t, time.Now().Add(time.Minute))
+	var calls [][]string
+	var systemctlErr error
+	defer func(original func(...string) error) { systemctl = original }(systemctl)
+	systemctl = func(args ...string) error { calls = append(calls, args); return systemctlErr }
+	for _, tc := range []struct {
+		command string
+		args    string
+	}{
+		{"device.reboot", "reboot"},
+		{"agent.restart", "--no-block restart thinme-agent.service"},
+	} {
+		t.Run(tc.command+" waits for its result after the restart", func(t *testing.T) {
+			calls = nil
+			d := testDevice(t, state{Adopted: true, AppliedRevision: 3})
+			c := powerCommand(t, tc.command, time.Now().Add(time.Minute))
+			d.handle(ctx, c)
+			d.handle(ctx, c) // a duplicate while the system or the agent goes down
+			s := saved(t, d)
+			if len(calls) != 1 || strings.Join(calls[0], " ") != tc.args || s.Running != id || s.RebootFrom != "boot-2" ||
+				s.Power != tc.command || len(s.Done) != 0 || s.AppliedRevision != 3 {
+				t.Errorf("calls %v, state %+v", calls, s)
+			}
+		})
+	}
+	t.Run("device.shutdown succeeds once systemd accepted the poweroff, once", func(t *testing.T) {
+		calls = nil
+		d := testDevice(t, state{Adopted: true})
+		c := powerCommand(t, "device.shutdown", time.Now().Add(time.Minute))
 		d.handle(ctx, c)
-		d.handle(ctx, c) // a duplicate while the system goes down
+		d.handle(ctx, c)
 		s := saved(t, d)
-		if calls != 1 || s.Running != id || s.RebootFrom != "boot-2" || len(s.Done) != 0 || s.AppliedRevision != 3 {
-			t.Errorf("calls %d, state %+v", calls, s)
+		if len(calls) != 1 || calls[0][0] != "poweroff" || s.Running != "" || s.Power != "" || len(s.Done) != 1 ||
+			s.Done[0].Result.State != "succeeded" || s.Done[0].Result.Phase != "shutdown" {
+			t.Errorf("calls %v, state %+v", calls, s)
 		}
 	})
 	t.Run("is not run when expired or on a device not adopted", func(t *testing.T) {
-		calls = 0
-		for _, tc := range []struct {
-			adopted bool
-			expires time.Time
-			want    string
-		}{{true, time.Now().Add(-time.Second), "expired"}, {false, time.Now().Add(time.Minute), "failed"}} {
-			d := testDevice(t, state{Adopted: tc.adopted})
-			d.handle(ctx, rebootCommand(t, tc.expires))
-			if s := saved(t, d); len(s.Done) != 1 || s.Done[0].Result.State != tc.want || s.Running != "" {
-				t.Errorf("unexpected state %+v", s)
+		calls = nil
+		for _, command := range []string{"device.reboot", "device.shutdown", "agent.restart"} {
+			for _, tc := range []struct {
+				adopted bool
+				expires time.Time
+				want    string
+			}{{true, time.Now().Add(-time.Second), "expired"}, {false, time.Now().Add(time.Minute), "failed"}} {
+				d := testDevice(t, state{Adopted: tc.adopted})
+				d.handle(ctx, powerCommand(t, command, tc.expires))
+				if s := saved(t, d); len(s.Done) != 1 || s.Done[0].Result.State != tc.want || s.Running != "" {
+					t.Errorf("%s: unexpected state %+v", command, s)
+				}
 			}
 		}
-		if calls != 0 {
-			t.Errorf("rebooted %d times", calls)
+		if len(calls) != 0 {
+			t.Errorf("systemctl called: %v", calls)
 		}
 	})
 	t.Run("reports a refused systemctl", func(t *testing.T) {
-		rebootErr = errors.New("systemctl: Access denied")
-		defer func() { rebootErr = nil }()
+		systemctlErr = errors.New("systemctl: Access denied")
+		defer func() { systemctlErr = nil }()
 		d := testDevice(t, state{Adopted: true})
-		d.handle(ctx, rebootCommand(t, time.Now().Add(time.Minute)))
+		d.handle(ctx, powerCommand(t, "device.shutdown", time.Now().Add(time.Minute)))
 		s := saved(t, d)
-		if len(s.Done) != 1 || s.Done[0].Result.Error.Code != "apply" || s.Running != "" || s.RebootFrom != "" {
+		if len(s.Done) != 1 || s.Done[0].Result.Error.Code != "apply" || s.Running != "" || s.RebootFrom != "" || s.Power != "" {
 			t.Errorf("unexpected state %+v", s)
 		}
 	})
-	// testDevice runs in boot-2.
-	for from, want := range map[string]string{"boot-1": "succeeded", "boot-2": "failed"} {
-		t.Run("resumed after a run from "+from, func(t *testing.T) {
-			d := testDevice(t, state{Adopted: true, Running: id, RebootFrom: from})
+	// testDevice runs in boot-2; an empty type is a device.reboot saved by an earlier agent.
+	for _, tc := range []struct{ power, from, want string }{
+		{"", "boot-1", "succeeded"},
+		{"", "boot-2", "failed"},
+		{"device.reboot", "boot-2", "failed"},
+		{"device.shutdown", "boot-1", "succeeded"},
+		{"device.shutdown", "boot-2", "failed"},
+		{"agent.restart", "boot-2", "succeeded"},
+	} {
+		t.Run("resumed "+tc.power+" after a run from "+tc.from, func(t *testing.T) {
+			d := testDevice(t, state{Adopted: true, Running: id, RebootFrom: tc.from, Power: tc.power})
 			d.resume()
 			s := saved(t, d)
-			if len(s.Done) != 1 || s.Done[0].Result.State != want || s.Running != "" || s.RebootFrom != "" {
+			if len(s.Done) != 1 || s.Done[0].Result.State != tc.want || s.Running != "" || s.RebootFrom != "" || s.Power != "" {
 				t.Errorf("unexpected state %+v", s)
 			}
 		})

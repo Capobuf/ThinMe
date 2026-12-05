@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "messageId": "2b4d6f8a-1c3e-4a5b-9d7f-0e2c4a6b8d91",
+  "type": "command.result",
+  "commandId": "5f7b9d1e-3a2c-4e4d-8b6f-8d0f2c4e6a08",
+  "timestamp": "2026-12-05T18:00:01Z",
+  "payload": {
+    "state": "running",
+    "phase": "shutdown"
+  }
+}

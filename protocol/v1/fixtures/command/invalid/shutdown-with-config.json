@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "messageId": "3d5f7a9c-1b2e-4c4d-8f6a-5b7c9d1e3f86",
+  "type": "device.shutdown",
+  "commandId": "5f7b9d1e-3a2c-4e4d-8b6f-8d0f2c4e6a08",
+  "timestamp": "2026-12-05T18:10:00Z",
+  "expiresAt": "2026-12-05T18:11:00Z",
+  "payload": {
+    "config": {}
+  }
+}

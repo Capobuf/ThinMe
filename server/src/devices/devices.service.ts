@@ -201,6 +201,7 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     }
     this.changed(deviceId);
     if (agentState) await this.activities.realign(null, [deviceId]);
+    if (!hello) await this.activities.disconnected(deviceId);
   }
 
   /**

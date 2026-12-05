@@ -116,6 +116,8 @@ export const ACTIVITY_TYPE: Record<ActivityType, string> = {
   adopt: 'Adozione',
   config_apply: 'Applicazione configurazione',
   reboot: 'Riavvio',
+  shutdown: 'Spegnimento',
+  agent_restart: 'Riavvio dell’agent',
 };
 
 export const TARGET_STATE: Record<TargetState, string> = {
@@ -134,6 +136,8 @@ export const PHASE: Record<string, string> = {
   accounts: 'account',
   cleanup: 'pulizia',
   reboot: 'riavvio',
+  shutdown: 'spegnimento',
+  restart: 'riavvio dell’agent',
   apply: 'applicazione',
   verify: 'verifica',
 };
