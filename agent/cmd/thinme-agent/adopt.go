@@ -50,6 +50,10 @@ func (d *device) adopt(ctx context.Context, c commandMessage) (result, bool) {
 		return failed("apply", "preflight", err), true
 	}
 	a, err := accountsFrom(c.Payload.Config, c.Payload.Credentials)
+	var r rdpConfig
+	if err == nil {
+		r, err = rdpFrom(c.Payload.Config)
+	}
 	if err == nil {
 		err = checkHost()
 	}
@@ -82,10 +86,17 @@ func (d *device) adopt(ctx context.Context, c commandMessage) (result, bool) {
 	if err == nil {
 		_, err = setAutologin(a)
 	}
+	if err == nil {
+		err = d.applyRDP(a, r)
+	}
 	if err != nil {
 		return failed("apply", "accounts", err), true
 	}
-	if err := d.verify(a); err != nil {
+	err = d.verify(a)
+	if err == nil {
+		err = verifyRDP(a, r)
+	}
+	if err != nil {
 		return failed("verify", "accounts", err), true
 	}
 
@@ -125,8 +136,15 @@ func (d *device) verifyAdoption(a *adoption) result {
 	p := &passwords{Admin: d.state.AdminHash, User: d.state.UserHash}
 	d.mu.Unlock()
 	accounts, err := accountsFrom(a.Config, p)
+	var r rdpConfig
+	if err == nil {
+		r, err = rdpFrom(a.Config)
+	}
 	if err == nil {
 		err = d.verify(accounts)
+	}
+	if err == nil {
+		err = verifyRDP(accounts, r)
 	}
 	var s system
 	if err == nil {
@@ -168,6 +186,10 @@ func (d *device) apply(ctx context.Context, c commandMessage) result {
 	if err == nil && (a.user != current["session.userName"] || a.admin != current["session.adminName"]) {
 		err = errors.New("i nomi degli account non cambiano dopo l'adozione")
 	}
+	var r rdpConfig
+	if err == nil {
+		r, err = rdpFrom(c.Payload.Config)
+	}
 	if err == nil {
 		err = d.setPasswords(a, *c.Payload.Credentials)
 	}
@@ -179,10 +201,17 @@ func (d *device) apply(ctx context.Context, c commandMessage) result {
 			err = d.update(func(s *state) { s.RebootBoot = d.bootID })
 		}
 	}
+	if err == nil {
+		err = d.applyRDP(a, r)
+	}
 	if err != nil {
 		return failed("apply", "apply", err)
 	}
-	if err := d.verify(a); err != nil {
+	err = d.verify(a)
+	if err == nil {
+		err = verifyRDP(a, r)
+	}
+	if err != nil {
 		return failed("verify", "verify", err)
 	}
 	pending := false

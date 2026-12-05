@@ -13,7 +13,7 @@ import { MqttService } from '../mqtt.service.js';
 import { PrismaService } from '../prisma.service.js';
 import { validateStatusMessage } from '../protocol.js';
 import type { Device } from '../generated/prisma/client.js';
-import type { DeviceSummary } from './devices.types.js';
+import type { DeviceSummary, RdpStatus } from './devices.types.js';
 import { DEVICE_ROLE, ensureRoles, PENDING_ROLE } from './provisioning.js';
 
 const DEVICE_TOPIC = /^thinme\/v1\/devices\/([0-9a-f-]{36})\/(status|result)$/;
@@ -149,6 +149,10 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       );
       return;
     }
+    if (message.type === 'status.rdp') {
+      await this.applyRdp(deviceId, message.payload);
+      return;
+    }
     // Retained status may predate a broker restart: it never sets presence, reconcile() does.
     if (retained && message.type === 'status.offline') return;
     const now = new Date();
@@ -196,6 +200,18 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     }
     this.changed(deviceId);
     if (agentState) await this.activities.realign(null, [deviceId]);
+  }
+
+  /**
+   * The latest RDP state wins: the agent sends it on every change and again on every connection. It can
+   * arrive before the adoption's result, so an adopting device keeps it too.
+   */
+  private async applyRdp(deviceId: string, rdp: RdpStatus): Promise<void> {
+    const { count } = await this.prisma.device.updateMany({
+      where: { id: deviceId, enrollment: { in: ['adopting', 'adopted'] } },
+      data: { rdp: { ...rdp, receivedAt: new Date().toISOString() } },
+    });
+    if (count > 0) this.changed(deviceId);
   }
 
   private async reconcile(): Promise<void> {
@@ -262,6 +278,7 @@ const summary = (device: Device, tree: Tree): DeviceSummary => ({
   appliedRevision: device.appliedRevision,
   configError: device.configError,
   pendingReboot: device.pendingReboot,
+  rdp: device.rdp as DeviceSummary['rdp'],
 });
 
 const profileRef = (profile?: { id: string; name: string }) =>

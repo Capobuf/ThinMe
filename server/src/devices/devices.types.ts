@@ -1,4 +1,21 @@
 export type Presence = 'unknown' | 'online' | 'offline';
+
+/** The operativo's RDP session as the agent observes it (status.schema.json, status.rdp). */
+export type RdpStatus = {
+  state:
+    | 'not_configured'
+    | 'stopped'
+    | 'connecting'
+    | 'connected'
+    | 'disconnected'
+    | 'paused'
+    | 'unknown';
+  since: string;
+  restarts: number;
+  pendingRestart: boolean;
+  lastError?: { code: string; at: string };
+};
+
 export type Enrollment =
   | 'pending'
   | 'registered'
@@ -38,6 +55,8 @@ export class DeviceSummary {
   configError!: string | null;
   /** An applied setting takes effect after a reboot. */
   pendingReboot!: boolean;
+  /** Last RDP session state reported by the agent, with the server time it arrived; null = none yet. */
+  rdp!: (RdpStatus & { receivedAt: string }) | null;
 }
 
 export class EnrollmentCommand {

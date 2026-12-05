@@ -23,7 +23,9 @@ import {
   ACTIVITY_TYPE,
   ADOPTABLE,
   ENROLLMENT,
+  RDP_STATE,
   configState,
+  rdpError,
 } from '@/lib/presence';
 import { cn } from '@/lib/utils';
 import type {
@@ -176,6 +178,11 @@ export function DeviceShow() {
                 {device.appliedRevision}
               </Item>
             )}
+            {device.enrollment === 'adopted' && (
+              <Item label="Sessione RDP">
+                <RdpSession device={device} />
+              </Item>
+            )}
             {device.configError && (
               <Item label="Ultimo errore">
                 <span className="text-destructive">{device.configError}</span>
@@ -221,6 +228,44 @@ export function DeviceShow() {
         </>
       )}
     </ListView>
+  );
+}
+
+/**
+ * The operativo's RDP session as the agent last reported it (SPEC §04): state, the configuration not yet
+ * used by a running client, restarts and the latest FreeRDP error. Offline devices show the last known state.
+ */
+function RdpSession({ device }: { device: DeviceSummary }) {
+  const { rdp } = device;
+  if (!rdp) {
+    return (
+      <span className="text-muted-foreground">Nessuno stato ricevuto</span>
+    );
+  }
+  const failing = rdp.state === 'disconnected' || rdp.state === 'paused';
+  return (
+    <div className="flex flex-col gap-1">
+      <span className={cn(failing && 'text-destructive')}>
+        {device.presence !== 'online' && 'Ultimo stato noto: '}
+        {RDP_STATE[rdp.state]} · dal <DateTime value={rdp.since} />
+      </span>
+      {rdp.pendingRestart && (
+        <span className="text-muted-foreground">
+          La configurazione applicata vale dal prossimo avvio del client RDP.
+        </span>
+      )}
+      {rdp.lastError && (
+        <span className="text-muted-foreground">
+          Ultimo errore: {rdpError(rdp.lastError.code)} ·{' '}
+          <DateTime value={rdp.lastError.at} />
+        </span>
+      )}
+      {rdp.restarts > 0 && (
+        <span className="text-muted-foreground">
+          Avvii ripetuti del client dall’accesso: {rdp.restarts}
+        </span>
+      )}
+    </div>
   );
 }
 

@@ -295,6 +295,29 @@ describe('adoption, commands and configuration push', () => {
     expect(agent.commands).toHaveLength(1);
   });
 
+  it('keeps the RDP session state the agent reports, without touching presence', async () => {
+    const agent = agents.at(-1)!;
+    const rdp = {
+      state: 'disconnected',
+      since: '2026-12-05T17:59:40Z',
+      restarts: 1,
+      pendingRestart: false,
+      lastError: {
+        code: 'ERRCONNECT_LOGON_FAILURE',
+        at: '2026-12-05T17:59:39Z',
+      },
+    };
+    await agent.client.publishAsync(
+      topic(first.deviceId, 'status'),
+      envelope('status.rdp', { payload: rdp }),
+      { qos: 1 },
+    );
+    await vi.waitFor(async () =>
+      expect((await device(first.deviceId)).rdp).toMatchObject(rdp),
+    );
+    expect((await device(first.deviceId)).presence).toBe('online');
+  });
+
   it('pushes configuration changes, keeps failures and syncs only on request', async () => {
     const agent = agents.at(-1)!;
     // Renaming the accounts of an adopted device is refused.

@@ -12,6 +12,7 @@ import type {
   DeviceSummary,
   Enrollment,
   Presence,
+  RdpStatus,
 } from '../../../server/src/devices/devices.types';
 
 /** Presence labels (UI.md §6.2): only Online is coloured; Offline is neutral, never an error. */
@@ -59,6 +60,53 @@ export function configState(device: DeviceSummary): string {
   }
   return device.presence === 'online' ? 'In corso' : 'In attesa di connessione';
 }
+
+/** RDP session states (protocol/v1/status.schema.json, status.rdp), from the agent's evidence. */
+export const RDP_STATE: Record<RdpStatus['state'], string> = {
+  not_configured: 'Nessun server RDP configurato',
+  stopped: 'Non avviata: nessun accesso dell’account operativo',
+  connecting: 'In connessione o in attesa delle credenziali',
+  connected: 'Connessa',
+  disconnected: 'Non connessa',
+  paused:
+    'In pausa dopo troppi avvii ravvicinati: nuovo tentativo entro 2 minuti',
+  unknown: 'Non verificabile: dettagli nel registro dell’agent',
+};
+
+/** FreeRDP error codes in plain words; any other code is shown as it is. */
+const RDP_ERROR: Record<string, string> = {
+  ERRCONNECT_LOGON_FAILURE: 'credenziali Windows rifiutate',
+  ERRCONNECT_WRONG_PASSWORD: 'password Windows errata',
+  ERRCONNECT_AUTHENTICATION_FAILED: 'autenticazione non riuscita',
+  ERRCONNECT_PASSWORD_EXPIRED: 'password Windows scaduta',
+  ERRCONNECT_PASSWORD_CERTAINLY_EXPIRED: 'password Windows scaduta',
+  ERRCONNECT_PASSWORD_MUST_CHANGE: 'password Windows da cambiare',
+  ERRCONNECT_ACCOUNT_LOCKED_OUT: 'account Windows bloccato',
+  ERRCONNECT_ACCOUNT_DISABLED: 'account Windows disattivato',
+  ERRCONNECT_ACCOUNT_EXPIRED: 'account Windows scaduto',
+  ERRCONNECT_ACCOUNT_RESTRICTION: 'account Windows con restrizioni di accesso',
+  ERRCONNECT_CONNECT_CANCELLED: 'connessione annullata dall’utente',
+  ERRCONNECT_CONNECT_TRANSPORT_FAILED:
+    'connessione chiusa dal server o dalla rete',
+  ERRCONNECT_CONNECT_FAILED: 'server RDS non raggiungibile',
+  ERRCONNECT_DNS_NAME_NOT_FOUND: 'nome del server RDS non trovato',
+  ERRCONNECT_TLS_CONNECT_FAILED: 'connessione TLS non riuscita',
+  ERRCONNECT_SECURITY_NEGO_CONNECT_FAILED:
+    'modalità di sicurezza non accettata dal server',
+  ERRCONNECT_ACTIVATION_TIMEOUT: 'attivazione della sessione scaduta',
+  ERRINFO_LOGOFF_BY_USER: 'disconnessione da Windows (logoff)',
+  ERRINFO_RPC_INITIATED_DISCONNECT: 'sessione disconnessa dal server',
+  ERRINFO_RPC_INITIATED_DISCONNECT_BYUSER: 'sessione disconnessa da Windows',
+  ERRINFO_DISCONNECTED_BY_OTHERCONNECTION:
+    'sessione aperta da un’altra postazione',
+  ERRINFO_IDLE_TIMEOUT: 'sessione chiusa per inattività',
+  ERRINFO_LOGON_TIMEOUT: 'tempo per l’accesso scaduto',
+  CERTIFICATE_NAME_MISMATCH:
+    'il certificato non corrisponde al nome del server',
+  NEW_HOST_IDENTIFICATION: 'certificato del server cambiato',
+};
+
+export const rdpError = (code: string) => RDP_ERROR[code] ?? code;
 
 export const ACTIVITY_TYPE: Record<ActivityType, string> = {
   adopt: 'Adozione',
