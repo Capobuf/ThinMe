@@ -48,11 +48,24 @@
           }
         },
         "capabilities": {
-          "description": "Optional features this agent implements; empty until a slice adds one.",
+          "description": "Optional features this agent implements: \"adoption\" when it can convert the device (root, GDM).",
           "type": "array",
           "maxItems": 32,
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "adopted": {
+          "description": "The device completed adoption: its accounts are the managed ones. Absent from agents before slice 04.",
+          "type": "boolean"
+        },
+        "appliedRevision": {
+          "description": "Revision of the last configuration applied and verified; 0 = none.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "pendingReboot": {
+          "description": "An applied setting takes effect only after a reboot.",
+          "type": "boolean"
         }
       }
     },

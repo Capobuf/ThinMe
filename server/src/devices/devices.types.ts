@@ -1,5 +1,12 @@
 export type Presence = 'unknown' | 'online' | 'offline';
-export type Enrollment = 'pending' | 'registered' | 'rejected' | 'revoked';
+export type Enrollment =
+  | 'pending'
+  | 'registered'
+  | 'adopting'
+  | 'adopted'
+  | 'failed'
+  | 'rejected'
+  | 'revoked';
 
 // Response shapes, shared with the web app; `!` because the web build checks property initialization.
 export class DeviceSummary {
@@ -23,6 +30,14 @@ export class DeviceSummary {
   profile!: { id: string; name: string } | null;
   /** Revision of the configuration the server wants on the device; 0 = none yet. Not what is applied. */
   desiredRevision!: number;
+  /** Highest revision the agent accepted; not applied yet. */
+  receivedRevision!: number;
+  /** Revision the agent applied and verified. */
+  appliedRevision!: number;
+  /** Why the last configuration could not be applied; null after a successful apply. */
+  configError!: string | null;
+  /** An applied setting takes effect after a reboot. */
+  pendingReboot!: boolean;
 }
 
 export class EnrollmentCommand {

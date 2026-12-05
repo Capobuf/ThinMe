@@ -18,6 +18,13 @@ export interface Tree {
   revision: number;
   groups: Map<string, GroupNode>;
   profiles: Map<string, ProfileNode>;
+  /** Password hashes of each profile, kept apart from what the console sees. */
+  passwords: Map<string, Passwords>;
+}
+
+export interface Passwords {
+  admin: string | null;
+  user: string | null;
 }
 
 /** Groups and profiles as the resolver wants them; the root takes the company name. */
@@ -51,6 +58,12 @@ export async function loadTree(db: Db): Promise<Tree> {
           name: profile.name,
           config: profile.config as ConfigValues,
         },
+      ]),
+    ),
+    passwords: new Map(
+      profiles.map((profile) => [
+        profile.id,
+        { admin: profile.adminPasswordHash, user: profile.userPasswordHash },
       ]),
     ),
   };

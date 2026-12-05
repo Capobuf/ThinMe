@@ -11,9 +11,9 @@ import (
 
 const protocolDir = "../../../protocol/v1"
 
-func statusSchema(t *testing.T) *jsonschema.Schema {
+func compileSchema(t *testing.T, name string) *jsonschema.Schema {
 	t.Helper()
-	path, err := filepath.Abs(filepath.Join(protocolDir, "status.schema.json"))
+	path, err := filepath.Abs(filepath.Join(protocolDir, name+".schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,30 +34,45 @@ func validate(schema *jsonschema.Schema, data []byte) error {
 	return schema.Validate(instance)
 }
 
-func TestFixtures(t *testing.T) {
-	schema := statusSchema(t)
+// fixtures returns the fixture files of a schema by expected outcome.
+func fixtures(t *testing.T, name string) map[string][][]byte {
+	t.Helper()
+	out := map[string][][]byte{}
 	for _, want := range []string{"valid", "invalid"} {
-		files, _ := filepath.Glob(filepath.Join(protocolDir, "fixtures/status", want, "*.json"))
+		files, _ := filepath.Glob(filepath.Join(protocolDir, "fixtures", name, want, "*.json"))
 		if len(files) == 0 {
-			t.Fatalf("no %s fixtures", want)
+			t.Fatalf("no %s %s fixtures", want, name)
 		}
 		for _, file := range files {
 			data, err := os.ReadFile(file)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := validate(schema, data); (err == nil) != (want == "valid") {
-				t.Errorf("%s: expected %s, got error %v", file, want, err)
+			out[want] = append(out[want], data)
+		}
+	}
+	return out
+}
+
+func TestFixtures(t *testing.T) {
+	for _, name := range []string{"status", "command", "result"} {
+		schema := compileSchema(t, name)
+		for want, files := range fixtures(t, name) {
+			for _, data := range files {
+				if err := validate(schema, data); (err == nil) != (want == "valid") {
+					t.Errorf("%s fixture expected %s, got error %v\n%s", name, want, err, data)
+				}
 			}
 		}
 	}
 }
 
 func TestStatusMessagesMatchSchema(t *testing.T) {
-	schema := statusSchema(t)
+	schema := compileSchema(t, "status")
 	for messageType, payload := range map[string]any{
 		"status.hello": helloPayload{
-			AgentVersion: version, BootID: newUUID(), SessionID: newUUID(), Capabilities: []string{},
+			AgentVersion: version, BootID: newUUID(), SessionID: newUUID(), Capabilities: []string{"adoption"},
+			Adopted: true, AppliedRevision: 3, PendingReboot: true,
 			facts: facts{Hostname: "tc-01", OSName: "Ubuntu 26.04 LTS", Addresses: []string{"192.0.2.10"}},
 		},
 		"status.offline": offlinePayload{SessionID: newUUID()},

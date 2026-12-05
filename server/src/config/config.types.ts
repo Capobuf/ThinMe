@@ -25,9 +25,12 @@ export class ProfileSummary {
   name!: string;
   description!: string;
   config!: ConfigValues;
+  /** The passwords themselves never leave the server. */
+  adminPasswordSet!: boolean;
+  userPasswordSet!: boolean;
   /** Groups that assign it. */
   groupCount!: number;
-  /** Registered devices whose effective profile it is. */
+  /** Devices (registered or adopted) whose effective profile it is. */
   deviceCount!: number;
   updatedAt!: string;
 }
@@ -57,11 +60,13 @@ export class DeviceImpact {
   name!: string;
   presence!: Presence;
   changes!: FieldChange[];
+  /** Its local account passwords would be set again. */
+  passwords!: boolean;
 }
 
 /** What a change would do, computed by the same code that saves it. */
 export class Preview {
   revision!: number;
-  /** Registered devices whose effective configuration changes. */
+  /** Devices whose effective configuration or passwords change. */
   devices!: DeviceImpact[];
 }

@@ -13,7 +13,10 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { Roles } from '../auth/auth.guard.js';
-import { ConfigureDeviceDto } from '../devices/devices.dto.js';
+import {
+  ConfigureDeviceDto,
+  DeviceConfigurationQuery,
+} from '../devices/devices.dto.js';
 import {
   CreateGroupDto,
   CreateProfileDto,
@@ -152,8 +155,9 @@ export class ConfigController {
   @Get('devices/:id/configuration')
   deviceConfiguration(
     @Param('id', ParseUUIDPipe) id: string,
+    @Query() { groupId }: DeviceConfigurationQuery,
   ): Promise<Configuration> {
-    return this.config.deviceConfiguration(id);
+    return this.config.deviceConfiguration(id, groupId);
   }
 
   @Roles('admin')

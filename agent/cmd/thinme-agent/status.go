@@ -21,7 +21,10 @@ type helloPayload struct {
 	BootID       string `json:"bootId"`
 	SessionID    string `json:"sessionId"`
 	facts
-	Capabilities []string `json:"capabilities"`
+	Capabilities    []string `json:"capabilities"`
+	Adopted         bool     `json:"adopted"`
+	AppliedRevision int      `json:"appliedRevision"`
+	PendingReboot   bool     `json:"pendingReboot"`
 }
 
 type offlinePayload struct {

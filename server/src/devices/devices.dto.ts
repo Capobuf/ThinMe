@@ -17,6 +17,23 @@ export class UpdateDeviceDto {
   enrollment: 'registered' | 'rejected' | 'revoked';
 }
 
+/** Adotta: the device's name and destination, confirmed together with the destructive conversion. */
+export class AdoptDeviceDto {
+  @IsString()
+  @Length(1, 100)
+  name: string;
+
+  @IsUUID()
+  groupId: string;
+}
+
+export class DeviceConfigurationQuery {
+  /** What the device would inherit in this group, e.g. before adopting it there. */
+  @IsOptional()
+  @IsUUID()
+  groupId?: string;
+}
+
 /** Where a device sits in the tree and its own customised fields. */
 export class ConfigureDeviceDto {
   @IsOptional()

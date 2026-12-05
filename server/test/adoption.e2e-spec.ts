@@ -1,0 +1,446 @@
+import { randomUUID } from 'node:crypto';
+import type { INestApplication } from '@nestjs/common';
+import mqtt, { type MqttClient } from 'mqtt';
+import request from 'supertest';
+import { verify } from 'unixcrypt';
+import type {
+  ActivityRef,
+  ActivitySummary,
+} from '../src/activities/activities.types.js';
+import { DEFAULT_CONFIG } from '../src/config/config-schema.js';
+import type { Preview, ProfileSummary } from '../src/config/config.types.js';
+import { ROOT_GROUP_ID } from '../src/config/tree.js';
+import type { DeviceSummary } from '../src/devices/devices.types.js';
+import { dynsec } from '../src/dynsec.js';
+import { MqttService } from '../src/mqtt.service.js';
+import { PrismaService } from '../src/prisma.service.js';
+import {
+  type CommandMessage,
+  validateCommandMessage,
+} from '../src/protocol.js';
+import {
+  createUser,
+  type DeviceCredentials,
+  enroll,
+  enrollmentToken,
+  login,
+  setEnrollment,
+  startApp,
+} from './app.js';
+
+const ADMIN_PASSWORD = 'admin password 2026';
+const USER_PASSWORD = 'utente 2026';
+const topic = (id: string, kind: string) => `thinme/v1/devices/${id}/${kind}`;
+const envelope = (type: string, rest: object) =>
+  JSON.stringify({
+    schemaVersion: 1,
+    messageId: randomUUID(),
+    type,
+    timestamp: new Date().toISOString(),
+    ...rest,
+  });
+
+interface Agent {
+  client: MqttClient;
+  commands: (CommandMessage & { retained: boolean })[];
+  answer: (commandId: string, payload: object) => Promise<unknown>;
+}
+
+describe('adoption, commands and configuration push', () => {
+  const password = 'correct horse battery staple';
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let admin: string;
+  let technician: string;
+  let first: DeviceCredentials;
+  let second: DeviceCredentials;
+  let profileId: string;
+  const agents: Agent[] = [];
+
+  const http = () => request(app.getHttpServer());
+  const get = async <T>(path: string): Promise<T> =>
+    (await http().get(`/api/${path}`).set('Cookie', admin).expect(200))
+      .body as T;
+  const send = (method: 'post' | 'patch', path: string, body?: object) =>
+    http()[method](`/api/${path}`).set('Cookie', admin).send(body);
+  /** Preview, then save at the previewed revision, as the console does; returns the save's response. */
+  const save = async (path: string, body: object, status: number) => {
+    const preview = await send('post', `${path}/preview`, body);
+    if (preview.status !== 200) {
+      expect(preview.status).toBe(status);
+      return preview;
+    }
+    const { revision } = preview.body as Preview;
+    return send('patch', path, { ...body, revision }).expect(status);
+  };
+  const device = (id: string) => get<DeviceSummary>(`devices/${id}`);
+  const target = async (activityId: string) =>
+    (await get<ActivitySummary[]>('activities')).find(
+      (a) => a.id === activityId,
+    )!.targets[0]!;
+
+  /** Plays the agent: the device's own identity, its command topic and a live hello. */
+  const connectAgent = async (
+    { deviceId, password }: DeviceCredentials,
+    hello: object = {},
+  ): Promise<Agent> => {
+    const client = await mqtt.connectAsync(process.env.MQTT_URL!, {
+      protocolVersion: 5,
+      clientId: deviceId,
+      username: deviceId,
+      password,
+      reconnectPeriod: 0,
+      will: {
+        topic: topic(deviceId, 'status'),
+        payload: Buffer.from(
+          envelope('status.offline', { payload: { sessionId: randomUUID() } }),
+        ),
+        qos: 1,
+      },
+    });
+    const agent: Agent = {
+      client,
+      commands: [],
+      answer: (commandId, payload) =>
+        client.publishAsync(
+          topic(deviceId, 'result'),
+          envelope('command.result', { commandId, payload }),
+          { qos: 1 },
+        ),
+    };
+    client.on('message', (_, payload, packet) =>
+      agent.commands.push({
+        ...(JSON.parse(payload.toString()) as CommandMessage),
+        retained: packet.retain,
+      }),
+    );
+    await client.subscribeAsync(topic(deviceId, 'command'), { qos: 1 });
+    await client.publishAsync(
+      topic(deviceId, 'status'),
+      envelope('status.hello', {
+        payload: {
+          agentVersion: '0.2.0',
+          bootId: randomUUID(),
+          sessionId: randomUUID(),
+          hostname: 'tc',
+          osName: 'Ubuntu 26.04 LTS',
+          addresses: [],
+          capabilities: ['adoption'],
+          ...hello,
+        },
+      }),
+      { qos: 1 },
+    );
+    await vi.waitFor(async () =>
+      expect((await device(deviceId)).presence).toBe('online'),
+    );
+    agents.push(agent);
+    return agent;
+  };
+  const disconnect = async ({ client }: Agent, deviceId: string) => {
+    client.stream.destroy(); // the broker publishes the will
+    await vi.waitFor(async () =>
+      expect((await device(deviceId)).presence).toBe('offline'),
+    );
+  };
+
+  beforeAll(async () => {
+    app = await startApp();
+    prisma = app.get(PrismaService);
+    await prisma.device.deleteMany();
+    await prisma.group.deleteMany({ where: { id: { not: ROOT_GROUP_ID } } });
+    await prisma.group.update({
+      where: { id: ROOT_GROUP_ID },
+      data: { policyMode: 'NONE', profileId: null, overrides: {} },
+    });
+    await prisma.profile.deleteMany();
+    await prisma.user.deleteMany();
+    await prisma.settings.update({
+      where: { id: 1 },
+      data: { managerUrl: 'http://192.0.2.1:5173' },
+    });
+    await createUser(app, 'admin@example.test', password, 'admin');
+    await createUser(app, 'tech@example.test', password, 'technician');
+    admin = await login(app, 'admin@example.test', password);
+    technician = await login(app, 'tech@example.test', password);
+    await vi.waitFor(() => expect(app.get(MqttService).connected).toBe(true));
+    const token = await enrollmentToken(app, admin);
+    first = await enroll(app, token);
+    second = await enroll(app, token);
+    for (const { deviceId } of [first, second]) {
+      await setEnrollment(app, admin, deviceId, 'registered').expect(200);
+    }
+  });
+
+  afterAll(async () => {
+    // Later test files start from a root without a profile.
+    await prisma.group.update({
+      where: { id: ROOT_GROUP_ID },
+      data: { policyMode: 'NONE', profileId: null },
+    });
+    await prisma.profile.deleteMany();
+    for (const { client } of agents) await client.endAsync(true);
+    for (const { deviceId } of [first, second]) {
+      await dynsec(app.get(MqttService).client, {
+        command: 'deleteClient',
+        username: deviceId,
+      });
+    }
+    await app.close();
+  });
+
+  it('adopts only an online device that can, with a profile and its passwords', async () => {
+    const adopt = () =>
+      send('post', `devices/${first.deviceId}/adopt`, {
+        name: 'TC-001',
+        groupId: ROOT_GROUP_ID,
+      });
+    expect((await adopt().expect(409)).body.message).toMatch(/online/);
+    const old = await connectAgent(first, { capabilities: [] });
+    expect((await adopt().expect(409)).body.message).toMatch(/agent/);
+    await disconnect(old, first.deviceId);
+    await connectAgent(first);
+    expect((await adopt().expect(409)).body.message).toMatch(/profilo/);
+
+    const noPassword = await send('post', 'profiles', {
+      name: 'P-Uffici',
+      config: { ...DEFAULT_CONFIG, 'session.autologin': false },
+    }).expect(400);
+    expect(Object.keys(noPassword.body.errors)).toEqual([
+      'adminPassword',
+      'userPassword',
+    ]);
+    const created = await send('post', 'profiles', {
+      name: 'P-Uffici',
+      config: DEFAULT_CONFIG,
+      adminPassword: ADMIN_PASSWORD,
+    }).expect(201);
+    profileId = (created.body as ProfileSummary).id;
+    expect(created.body).toMatchObject({
+      adminPasswordSet: true,
+      userPasswordSet: false,
+    });
+    expect(JSON.stringify(created.body)).not.toContain('$6$');
+    await save(
+      `groups/${ROOT_GROUP_ID}`,
+      {
+        policyMode: 'ASSIGN',
+        profileId,
+      },
+      204,
+    );
+    await http()
+      .post(`/api/devices/${first.deviceId}/adopt`)
+      .set('Cookie', technician)
+      .send({ name: 'TC-001', groupId: ROOT_GROUP_ID })
+      .expect(403);
+  });
+
+  it('sends the adoption once and follows the agent, ignoring duplicate and late answers', async () => {
+    const agent = agents.at(-1)!;
+    const { activityId } = (
+      await send('post', `devices/${first.deviceId}/adopt`, {
+        name: 'TC-001',
+        groupId: ROOT_GROUP_ID,
+      }).expect(202)
+    ).body as ActivityRef;
+    expect(await device(first.deviceId)).toMatchObject({
+      name: 'TC-001',
+      enrollment: 'adopting',
+    });
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(1));
+    const [command] = agent.commands;
+    expect(validateCommandMessage(command), 'schema').toBe(true);
+    const { desiredRevision } = await device(first.deviceId);
+    expect(command).toMatchObject({
+      type: 'device.adopt',
+      commandId: (await target(activityId)).id,
+      revision: desiredRevision,
+      retained: false,
+      payload: { config: DEFAULT_CONFIG },
+    });
+    expect(
+      verify(ADMIN_PASSWORD, command!.payload.credentials!.adminPasswordHash),
+    ).toBe(true);
+    expect(await target(activityId)).toMatchObject({ state: 'dispatched' });
+    expect(JSON.stringify(await device(first.deviceId))).not.toContain('$6$');
+
+    await agent.answer(command!.commandId, { state: 'accepted' });
+    await agent.answer(command!.commandId, {
+      state: 'running',
+      phase: 'cleanup',
+    });
+    await vi.waitFor(async () =>
+      expect(await target(activityId)).toMatchObject({
+        state: 'running',
+        phase: 'cleanup',
+      }),
+    );
+    expect((await device(first.deviceId)).receivedRevision).toBe(
+      desiredRevision,
+    );
+    await agent.answer(command!.commandId, { state: 'succeeded' });
+    await agent.answer(command!.commandId, { state: 'accepted' }); // duplicate, late
+    await vi.waitFor(async () =>
+      expect(await device(first.deviceId)).toMatchObject({
+        enrollment: 'adopted',
+        appliedRevision: desiredRevision,
+      }),
+    );
+    expect(await target(activityId)).toMatchObject({ state: 'succeeded' });
+    await send('post', `devices/${first.deviceId}/adopt`, {
+      name: 'TC-001',
+      groupId: ROOT_GROUP_ID,
+    }).expect(409);
+    expect(agent.commands).toHaveLength(1);
+  });
+
+  it('pushes configuration changes, keeps failures and syncs only on request', async () => {
+    const agent = agents.at(-1)!;
+    // Renaming the accounts of an adopted device is refused.
+    const renamed = await save(
+      `profiles/${profileId}`,
+      {
+        config: { ...DEFAULT_CONFIG, 'session.userName': 'operatore' },
+      },
+      400,
+    );
+    expect(renamed.body.errors).toHaveProperty(['session.userName']);
+    await save(
+      `profiles/${profileId}`,
+      {
+        config: { ...DEFAULT_CONFIG, 'session.autologin': false },
+      },
+      400,
+    ); // no operational password yet
+    await save(
+      `profiles/${profileId}`,
+      {
+        config: { ...DEFAULT_CONFIG, 'session.autologin': false },
+        userPassword: USER_PASSWORD,
+      },
+      200,
+    );
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(2));
+    const push = agent.commands[1]!;
+    const { desiredRevision } = await device(first.deviceId);
+    expect(push).toMatchObject({
+      type: 'config.apply',
+      revision: desiredRevision,
+      payload: { config: { 'session.autologin': false } },
+    });
+    expect(
+      verify(USER_PASSWORD, push.payload.credentials!.userPasswordHash!),
+    ).toBe(true);
+
+    await agent.answer(push.commandId, { state: 'accepted' });
+    await agent.answer(push.commandId, {
+      state: 'failed',
+      phase: 'apply',
+      error: { code: 'apply', message: 'chpasswd: errore di prova' },
+    });
+    await vi.waitFor(async () =>
+      expect((await device(first.deviceId)).configError).toBe(
+        'chpasswd: errore di prova',
+      ),
+    );
+    expect((await device(first.deviceId)).appliedRevision).toBeLessThan(
+      desiredRevision,
+    );
+    // A failed revision is not sent again by itself.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(agent.commands).toHaveLength(2);
+
+    const synced = await http()
+      .post(`/api/devices/${first.deviceId}/sync`)
+      .set('Cookie', technician)
+      .expect(202);
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(3));
+    const sync = agent.commands[2]!;
+    expect(sync).toMatchObject({ revision: desiredRevision });
+    expect(sync.commandId).toBe(
+      (await target((synced.body as ActivityRef).activityId)).id,
+    );
+    await send('post', `devices/${first.deviceId}/sync`).expect(409); // one at a time
+    await agent.answer(sync.commandId, {
+      state: 'succeeded',
+      pendingReboot: true,
+    });
+    await vi.waitFor(async () =>
+      expect(await device(first.deviceId)).toMatchObject({
+        appliedRevision: desiredRevision,
+        configError: null,
+        pendingReboot: true,
+      }),
+    );
+  });
+
+  it('sends only the current revision when a device comes back', async () => {
+    await disconnect(agents.at(-1)!, first.deviceId);
+    const { appliedRevision } = await device(first.deviceId);
+    for (const autologin of [true, false]) {
+      await save(
+        `profiles/${profileId}`,
+        {
+          config: { ...DEFAULT_CONFIG, 'session.autologin': autologin },
+        },
+        200,
+      );
+    }
+    const { desiredRevision } = await device(first.deviceId);
+    expect(desiredRevision).toBe(appliedRevision + 2);
+    const agent = await connectAgent(first, { appliedRevision, adopted: true });
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(agent.commands).toEqual([
+      expect.objectContaining({
+        type: 'config.apply',
+        revision: desiredRevision,
+      }),
+    ]);
+
+    // Refused by the agent as expired (e.g. its clock is ahead): not pushed again in a loop.
+    const { commandId } = agent.commands[0]!;
+    await agent.answer(commandId, { state: 'expired' });
+    await vi.waitFor(async () =>
+      expect(
+        (await get<ActivitySummary[]>('activities'))
+          .flatMap((a) => a.targets)
+          .find((t) => t.id === commandId)?.state,
+      ).toBe('expired'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(agent.commands).toHaveLength(1);
+  });
+
+  it('marks a failed adoption, retries it and trusts the agent that reports it adopted', async () => {
+    const agent = await connectAgent(second);
+    const adopt = () =>
+      send('post', `devices/${second.deviceId}/adopt`, {
+        name: 'TC-002',
+        groupId: ROOT_GROUP_ID,
+      }).expect(202);
+    await adopt();
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(1));
+    await agent.answer(agent.commands[0]!.commandId, {
+      state: 'failed',
+      phase: 'preflight',
+      error: { code: 'preflight', message: 'Punto di mount in /home/mario.' },
+    });
+    await vi.waitFor(async () =>
+      expect((await device(second.deviceId)).enrollment).toBe('failed'),
+    );
+    await adopt();
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(2));
+    expect(agent.commands[1]!.commandId).not.toBe(agent.commands[0]!.commandId);
+    // Its final result was lost; the agent's next hello says it is adopted.
+    await disconnect(agent, second.deviceId);
+    await connectAgent(second, {
+      adopted: true,
+      appliedRevision: agent.commands[1]!.revision,
+    });
+    await vi.waitFor(async () =>
+      expect((await device(second.deviceId)).enrollment).toBe('adopted'),
+    );
+  });
+});

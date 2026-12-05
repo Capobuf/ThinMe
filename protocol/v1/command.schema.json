@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ThinMe v1 message on thinme/v1/devices/{deviceId}/command",
+  "description": "Published by the manager only, QoS 1, never retained, with an MQTT message expiry. The agent answers on result with the same commandId.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "messageId",
+    "type",
+    "commandId",
+    "timestamp",
+    "expiresAt",
+    "revision",
+    "payload"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "messageId": { "type": "string", "format": "uuid" },
+    "type": { "enum": ["device.adopt", "config.apply"] },
+    "commandId": {
+      "description": "Stable id of this command for this device: duplicates carry the same one.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "expiresAt": {
+      "description": "The agent does not start a command after this time.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "revision": {
+      "description": "Desired configuration revision carried by the payload.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "payload": { "$ref": "#/$defs/payload" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "device.adopt" } } },
+      "then": {
+        "properties": {
+          "payload": { "type": "object", "required": ["config", "credentials"] }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "payload": {
+      "type": "object",
+      "required": ["config"],
+      "properties": {
+        "config": {
+          "description": "The complete effective configuration, keyed section.field (server/src/config/config-schema.ts).",
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [{ "type": "boolean" }, { "type": "string" }]
+          }
+        },
+        "credentials": {
+          "description": "Local account passwords as crypt(3) SHA-512 hashes, never in plain text. The agent sets one only when it differs from the one it last set.",
+          "type": "object",
+          "required": ["adminPasswordHash"],
+          "properties": {
+            "adminPasswordHash": { "$ref": "#/$defs/hash" },
+            "userPasswordHash": { "$ref": "#/$defs/hash" }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^\\$6\\$(rounds=[0-9]{4,9}\\$)?[./0-9A-Za-z]{1,16}\\$[./0-9A-Za-z]{86}$"
+    }
+  }
+}

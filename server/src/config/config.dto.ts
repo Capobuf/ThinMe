@@ -67,6 +67,17 @@ export class CreateProfileDto {
   /** A value for every field of the configuration schema. */
   @IsObject()
   config: Record<string, unknown>;
+  /** Shared local admin password, in plain text only in this request: the server keeps a hash. */
+  @IsOptional()
+  @IsString()
+  @Length(12, 128)
+  adminPassword?: string;
+
+  /** Operational account password, used when the device does not log in automatically. */
+  @IsOptional()
+  @IsString()
+  @Length(8, 128)
+  userPassword?: string;
 }
 
 export class UpdateProfileDto {
@@ -84,7 +95,19 @@ export class UpdateProfileDto {
   @IsObject()
   config?: Record<string, unknown>;
 
-  /** From the preview; required to save a new config. */
+  /** Shared local admin password, in plain text only in this request: the server keeps a hash. */
+  @IsOptional()
+  @IsString()
+  @Length(12, 128)
+  adminPassword?: string;
+
+  /** Operational account password, used when the device does not log in automatically. */
+  @IsOptional()
+  @IsString()
+  @Length(8, 128)
+  userPassword?: string;
+
+  /** From the preview; required to save a new config or new passwords. */
   @IsOptional()
   @IsInt()
   revision?: number;

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ThinMe v1 message on thinme/v1/devices/{deviceId}/result",
+  "description": "The agent's answer to a command, QoS 1. accepted = received and checked, never 'done'; only succeeded reports a verified result.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "messageId",
+    "type",
+    "commandId",
+    "timestamp",
+    "payload"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "messageId": { "type": "string", "format": "uuid" },
+    "type": { "const": "command.result" },
+    "commandId": { "type": "string", "format": "uuid" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "payload": { "$ref": "#/$defs/payload" }
+  },
+  "$defs": {
+    "payload": {
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": {
+          "enum": ["accepted", "running", "succeeded", "failed", "expired"]
+        },
+        "phase": {
+          "description": "Adoption: preflight, accounts, cleanup (irreversible), reboot, verify. Configuration: apply, verify.",
+          "enum": [
+            "preflight",
+            "accounts",
+            "cleanup",
+            "reboot",
+            "apply",
+            "verify"
+          ]
+        },
+        "pendingReboot": {
+          "description": "An applied setting takes effect only after a reboot.",
+          "type": "boolean"
+        },
+        "error": {
+          "type": "object",
+          "required": ["code", "message"],
+          "properties": {
+            "code": {
+              "enum": [
+                "invalid",
+                "already_adopted",
+                "not_adopted",
+                "stale_revision",
+                "preflight",
+                "interrupted",
+                "apply",
+                "verify"
+              ]
+            },
+            "message": { "type": "string", "minLength": 1, "maxLength": 500 }
+          }
+        }
+      },
+      "if": { "properties": { "state": { "const": "failed" } } },
+      "then": { "required": ["error"] }
+    }
+  }
+}

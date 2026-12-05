@@ -1,14 +1,14 @@
 import {
   Injectable,
   Logger,
-  MessageEvent,
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
-import { Subject } from 'rxjs';
+import { ActivitiesService } from '../activities/activities.service.js';
 import { loadTree, resolveDevice, type Tree } from '../config/tree.js';
 import { DYNSEC_RESPONSE_TOPIC, dynsec } from '../dynsec.js';
+import { ConsoleEvents } from '../events.js';
 import { MqttService } from '../mqtt.service.js';
 import { PrismaService } from '../prisma.service.js';
 import { validateStatusMessage } from '../protocol.js';
@@ -16,7 +16,15 @@ import type { Device } from '../generated/prisma/client.js';
 import type { DeviceSummary } from './devices.types.js';
 import { DEVICE_ROLE, ensureRoles, PENDING_ROLE } from './provisioning.js';
 
-const STATUS_TOPIC = /^thinme\/v1\/devices\/([0-9a-f-]{36})\/status$/;
+const DEVICE_TOPIC = /^thinme\/v1\/devices\/([0-9a-f-]{36})\/(status|result)$/;
+/** Lifecycle states with a broker identity: their messages count. */
+const CONNECTED: Device['enrollment'][] = [
+  'pending',
+  'registered',
+  'adopting',
+  'adopted',
+  'failed',
+];
 const MAX_STATUS_BYTES = 16 * 1024;
 const RESYNC_DELAY_MS = 5_000;
 
@@ -29,11 +37,11 @@ interface BrokerClient {
 /**
  * Presence comes from live hello and will (LWT) messages; after every connection to the broker it is
  * reconciled with the broker's list of connected clients. Retained status only refreshes details.
+ * Command results go to ActivitiesService through the same queue, so they follow the device's hello.
  */
 @Injectable()
 export class DevicesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DevicesService.name);
-  readonly events = new Subject<MessageEvent>();
   // MQTT events are applied one at a time, in arrival order.
   private queue = Promise.resolve();
   private resync?: ReturnType<typeof setTimeout>;
@@ -41,6 +49,8 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     private readonly mqtt: MqttService,
+    private readonly activities: ActivitiesService,
+    private readonly events: ConsoleEvents,
   ) {}
 
   onModuleInit(): void {
@@ -52,10 +62,14 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       }
     });
     client.on('message', (topic, payload, packet) => {
-      const deviceId = STATUS_TOPIC.exec(topic)?.[1];
-      if (deviceId) {
+      const [, deviceId, kind] = DEVICE_TOPIC.exec(topic) ?? [];
+      if (kind === 'status') {
         this.enqueue('status', () =>
-          this.applyStatus(deviceId, payload, packet.retain),
+          this.applyStatus(deviceId!, payload, packet.retain),
+        );
+      } else if (kind === 'result') {
+        this.enqueue('result', () =>
+          this.activities.applyResult(deviceId!, payload),
         );
       }
     });
@@ -101,11 +115,17 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
 
   private async sync(): Promise<void> {
     await this.mqtt.client.subscribeAsync(
-      ['thinme/v1/devices/+/status', DYNSEC_RESPONSE_TOPIC],
+      [
+        'thinme/v1/devices/+/status',
+        'thinme/v1/devices/+/result',
+        DYNSEC_RESPONSE_TOPIC,
+      ],
       { qos: 1 },
     );
     await ensureRoles(this.mqtt.client);
     await this.reconcile();
+    // Changes saved while the server or the broker was away.
+    await this.activities.realign(null);
   }
 
   private async applyStatus(
@@ -138,28 +158,43 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
           presenceChangedAt: now,
           lastSeenAt: now,
         } as const);
+    const hello = message.type === 'status.hello' ? message.payload : null;
+    // The agent's own state counts only when live: a retained hello may predate later results.
+    const agentState = hello &&
+      !retained && {
+        appliedRevision: hello.appliedRevision,
+        pendingReboot: hello.pendingReboot,
+      };
     const { count } = await this.prisma.device.updateMany({
       // Rejected and revoked devices have no broker identity: a late message must not bring them back.
-      where: { id: deviceId, enrollment: { in: ['pending', 'registered'] } },
-      data:
-        message.type === 'status.hello'
-          ? {
-              ...presence,
-              agentVersion: message.payload.agentVersion,
-              bootId: message.payload.bootId,
-              sessionId: message.payload.sessionId,
-              hostname: message.payload.hostname,
-              osName: message.payload.osName,
-              addresses: message.payload.addresses,
-              capabilities: message.payload.capabilities,
-            }
-          : presence,
+      where: { id: deviceId, enrollment: { in: CONNECTED } },
+      data: hello
+        ? {
+            ...presence,
+            ...agentState,
+            agentVersion: hello.agentVersion,
+            bootId: hello.bootId,
+            sessionId: hello.sessionId,
+            hostname: hello.hostname,
+            osName: hello.osName,
+            addresses: hello.addresses,
+            capabilities: hello.capabilities,
+          }
+        : presence,
     });
     if (count === 0) {
       this.logger.warn(`Status from unknown or revoked device ${deviceId}`);
       return;
     }
+    // Adopted by its own account, also when the final result was lost (e.g. the server was restarting).
+    if (agentState && hello.adopted) {
+      await this.prisma.device.updateMany({
+        where: { id: deviceId, enrollment: { in: ['adopting', 'failed'] } },
+        data: { enrollment: 'adopted' },
+      });
+    }
     this.changed(deviceId);
+    if (agentState) await this.activities.realign(null, [deviceId]);
   }
 
   private async reconcile(): Promise<void> {
@@ -222,6 +257,10 @@ const summary = (device: Device, tree: Tree): DeviceSummary => ({
   groupId: device.groupId,
   profile: profileRef(resolveDevice(tree, device)?.profile),
   desiredRevision: device.desiredRevision,
+  receivedRevision: device.receivedRevision,
+  appliedRevision: device.appliedRevision,
+  configError: device.configError,
+  pendingReboot: device.pendingReboot,
 });
 
 const profileRef = (profile?: { id: string; name: string }) =>
