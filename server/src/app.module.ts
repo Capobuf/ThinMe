@@ -12,6 +12,8 @@ import type { Request, Response } from 'express';
 import { AUTH, type Auth, CLIENT_IP_HEADER, createAuth } from './auth/auth.js';
 import { AuthErrorFilter } from './auth/auth-error.filter.js';
 import { AuthGuard } from './auth/auth.guard.js';
+import { ConfigController } from './config/config.controller.js';
+import { ConfigService } from './config/config.service.js';
 import { DevicesController } from './devices/devices.controller.js';
 import { DevicesService } from './devices/devices.service.js';
 import { EnrollmentService } from './devices/enrollment.service.js';
@@ -31,6 +33,8 @@ const FIELD_ERROR_MESSAGES: Record<string, string> = {
   length: 'Lunghezza non consentita.',
   maxLength: 'Testo troppo lungo.',
   isIn: 'Valore non consentito.',
+  isUuid: 'Identificativo non valido.',
+  isObject: 'Valore non valido.',
   whitelistValidation: 'Campo non previsto.',
 };
 
@@ -40,11 +44,13 @@ const FIELD_ERROR_MESSAGES: Record<string, string> = {
     SettingsController,
     UsersController,
     DevicesController,
+    ConfigController,
   ],
   providers: [
     PrismaService,
     MqttService,
     DevicesService,
+    ConfigService,
     EnrollmentService,
     SettingsService,
     UsersService,

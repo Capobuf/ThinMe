@@ -1,0 +1,67 @@
+import type { Presence } from '../devices/devices.types.js';
+import type { ConfigValue, ConfigValues } from './config-schema.js';
+import type { PolicyMode, Sourced } from './resolver.js';
+
+// Response shapes, shared with the web app; `!` because the web build checks property initialization.
+export class NamedRef {
+  id!: string;
+  name!: string;
+}
+
+export class GroupSummary {
+  id!: string;
+  /** Null only for the company root. */
+  parentId!: string | null;
+  name!: string;
+  policyMode!: PolicyMode;
+  profileId!: string | null;
+  overrides!: ConfigValues;
+  /** The profile devices of this group get; null = no profile. */
+  profile!: NamedRef | null;
+}
+
+export class ProfileSummary {
+  id!: string;
+  name!: string;
+  description!: string;
+  config!: ConfigValues;
+  /** Groups that assign it. */
+  groupCount!: number;
+  /** Registered devices whose effective profile it is. */
+  deviceCount!: number;
+  updatedAt!: string;
+}
+
+/** What the shared editor needs for a group or a device. */
+export class Configuration {
+  /** Send it back with the save: a change made meanwhile is a conflict (409). */
+  revision!: number;
+  profile!: NamedRef | null;
+  /** The group that assigns the profile. */
+  assignedBy!: NamedRef | null;
+  /** This node's own customised fields; not applied while there is no profile. */
+  overrides!: ConfigValues;
+  /** Value and origin of every field without this node's overrides; null = no profile. */
+  inherited!: Record<string, Sourced> | null;
+}
+
+export class FieldChange {
+  key!: string;
+  /** Null = the device had (or will have) no profile. */
+  from!: ConfigValue | null;
+  to!: ConfigValue | null;
+}
+
+export class DeviceImpact {
+  id!: string;
+  name!: string;
+  presence!: Presence;
+  changes!: FieldChange[];
+}
+
+/** What a change would do, computed by the same code that saves it. */
+export class Preview {
+  revision!: number;
+  /** Registered devices whose effective configuration changes. */
+  devices!: DeviceImpact[];
+}

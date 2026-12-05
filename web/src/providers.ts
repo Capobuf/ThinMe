@@ -110,15 +110,19 @@ export const accessControlProvider: AccessControlProvider = {
     if (resource === 'settings' && action === 'edit') {
       return { can: role === 'admin' };
     }
-    // Adding devices and changing their lifecycle (SPEC 10).
-    if (resource === 'devices' && (action === 'create' || action === 'edit')) {
+    // Adding devices, their lifecycle and place; groups and profiles (SPEC 10).
+    if (
+      ['devices', 'groups', 'profiles'].includes(resource ?? '') &&
+      action !== 'list' &&
+      action !== 'show'
+    ) {
       return { can: role === 'admin' };
     }
     return { can: role !== undefined };
   },
 };
 
-const http = axios.create();
+export const http = axios.create();
 // Refine shows `message`; `errors` holds the per-field messages of a 400.
 http.interceptors.response.use(undefined, (error) => {
   const body = error.response?.data as

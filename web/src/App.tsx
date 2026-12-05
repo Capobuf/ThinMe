@@ -9,6 +9,7 @@ import {
   Monitor,
   MonitorSmartphone,
   Settings,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { BrowserRouter, Outlet, Route, Routes } from 'react-router';
 import { SignInForm } from '@/components/refine-ui/form/sign-in-form';
@@ -20,6 +21,7 @@ import { DeviceShow } from './pages/device-show';
 import { Devices } from './pages/devices';
 import { GeneralSettings } from './pages/general-settings';
 import { Overview } from './pages/overview';
+import { ProfileEdit, Profiles } from './pages/profiles';
 import { Setup } from './pages/setup';
 import { Users } from './pages/users';
 import {
@@ -51,6 +53,13 @@ export default function App() {
               list: '/devices',
               show: '/devices/:id',
               meta: { label: 'Dispositivi', icon: <Monitor /> },
+            },
+            {
+              name: 'profiles',
+              list: '/profiles',
+              create: '/profiles/new',
+              edit: '/profiles/:id',
+              meta: { label: 'Profili', icon: <SlidersHorizontal /> },
             },
             {
               name: 'settings-menu',
@@ -87,6 +96,9 @@ export default function App() {
               <Route index element={<Overview />} />
               <Route path="/devices" element={<Devices />} />
               <Route path="/devices/:id" element={<DeviceShow />} />
+              <Route path="/profiles" element={<Profiles />} />
+              <Route path="/profiles/new" element={<ProfileEdit />} />
+              <Route path="/profiles/:id" element={<ProfileEdit />} />
               <Route path="/settings" element={<GeneralSettings />} />
               <Route path="/settings/users" element={<Users />} />
               <Route path="*" element={<ErrorComponent />} />

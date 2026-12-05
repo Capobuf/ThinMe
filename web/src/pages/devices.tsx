@@ -2,13 +2,22 @@ import {
   type HttpError,
   useCan,
   useCustomMutation,
+  useList,
   useUpdate,
 } from '@refinedev/core';
 import { useTable } from '@refinedev/react-table';
-import type { ColumnDef, Row } from '@tanstack/react-table';
-import { Check, Copy, MoreHorizontal, Plus } from 'lucide-react';
+import type { ColumnDef, FilterFn, Row } from '@tanstack/react-table';
+import { Check, Copy, MoreHorizontal, Plus, Search } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
+import {
+  ConfigureGroupDialog,
+  DeleteGroupDialog,
+  GroupNameDialog,
+  MoveDialog,
+} from '@/components/group-dialogs';
+import { type GroupAction, GroupTree } from '@/components/groups';
+import { groupPath, subtree } from '@/lib/groups';
 import { DataTable } from '@/components/refine-ui/data-table/data-table';
 import {
   ListView,
@@ -30,10 +39,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ENROLLMENT, PRESENCE } from '@/lib/presence';
 import { cn } from '@/lib/utils';
+import type { GroupSummary } from '../../../server/src/config/config.types';
 import type {
   DeviceSummary,
   EnrollmentCommand,
@@ -79,6 +91,7 @@ export function LastSeen({ device }: { device: DeviceSummary }) {
 const nameColumn: ColumnDef<DeviceSummary> = {
   id: 'name',
   header: 'Nome',
+  size: 140,
   cell: ({ row }) => {
     const { id, name, hostname } = row.original;
     return (
@@ -96,18 +109,33 @@ const nameColumn: ColumnDef<DeviceSummary> = {
 const presenceColumn: ColumnDef<DeviceSummary> = {
   id: 'presence',
   header: 'Stato',
-  cell: ({ row }) => <PresenceLabel presence={row.original.presence} />,
+  size: 130,
+  // Last contact below, when the device is not connected now.
+  cell: ({ row }) => {
+    const { presence, lastSeenAt } = row.original;
+    return (
+      <div className="flex flex-col">
+        <PresenceLabel presence={presence} />
+        {presence !== 'online' && lastSeenAt && (
+          <span className="text-xs text-muted-foreground">
+            <DateTime value={lastSeenAt} />
+          </span>
+        )}
+      </div>
+    );
+  },
 };
 const addressColumn: ColumnDef<DeviceSummary> = {
   id: 'addresses',
   header: 'IP',
+  size: 110,
   // Last reported: they can be stale while the device is offline (UI.md §5.3).
   cell: ({ row }) => row.original.addresses[0] ?? '—',
 };
 const actionsColumn: ColumnDef<DeviceSummary> = {
   id: 'actions',
   header: () => <span className="sr-only">Azioni</span>,
-  size: 56,
+  size: 48,
   cell: ({ row, table }) => (
     <DeviceActions
       device={row.original}
@@ -119,14 +147,78 @@ const actionsColumn: ColumnDef<DeviceSummary> = {
 const isPending = (row: Row<DeviceSummary>, _: string, pending: boolean) =>
   (row.original.enrollment === 'pending') === pending;
 
-/** Dispositivi (UI.md §5.3–5.4): devices and pending enrollment requests, live via SSE. */
+type Scope = { groups?: Set<string>; q: string };
+// The tree selection and the search box, applied to the rows of the Dispositivi tab.
+const inScope: FilterFn<DeviceSummary> = (row, _, { groups, q }: Scope) => {
+  const { groupId, name, hostname, addresses } = row.original;
+  return (
+    (!groups || groups.has(groupId)) &&
+    [name, hostname ?? '', ...addresses].some((text) =>
+      text.toLowerCase().includes(q),
+    )
+  );
+};
+
+function policySummary(group: GroupSummary): string {
+  const overrides = Object.keys(group.overrides).length;
+  return (
+    (group.profile
+      ? `Profilo ${group.profile.name}, ${group.policyMode === 'ASSIGN' ? 'assegnato a questo gruppo' : 'ereditato'}`
+      : group.policyMode === 'NONE' && group.parentId
+        ? 'Senza profilo: ereditarietà interrotta'
+        : 'Senza profilo') +
+    (overrides === 0
+      ? ''
+      : overrides === 1
+        ? ' · 1 campo personalizzato'
+        : ` · ${overrides} campi personalizzati`)
+  );
+}
+
+/** Dispositivi (UI.md §5.3–5.4): group tree, devices and pending enrollment requests, live via SSE. */
 export function Devices() {
   const live = useLiveDevices();
   const { data: canEdit } = useCan({ resource: 'devices', action: 'edit' });
   const [confirming, setConfirming] = useState<Confirmation>();
+  const [groupDialog, setGroupDialog] = useState<{
+    action: GroupAction;
+    group: GroupSummary;
+  }>();
+  const [moving, setMoving] = useState<DeviceSummary>();
   const { mutate: update } = useUpdate<DeviceSummary>();
+
+  // Selected group, subgroups and search live in the URL: back from a device keeps them.
+  const [params, setParams] = useSearchParams();
+  const setParam = (key: string, value?: string) => {
+    // From the address bar, not the last render: two quick changes must not undo each other.
+    const next = new URLSearchParams(window.location.search);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  };
+  const groupsQuery = useList<GroupSummary>({
+    resource: 'groups',
+    pagination: { mode: 'off' },
+  });
+  const groups = groupsQuery.result.data;
+  const root = groups.find((group) => group.parentId === null);
+  const selected = groups.find((g) => g.id === params.get('group')) ?? root;
+  const withSubgroups = params.get('sub') !== '0';
+  const search = params.get('q') ?? '';
+  const scope = useMemo<Scope>(
+    () => ({
+      groups:
+        selected &&
+        (withSubgroups ? subtree(groups, selected.id) : new Set([selected.id])),
+      q: search.toLowerCase(),
+    }),
+    [groups, selected, withSubgroups, search],
+  );
+
   const actions: RowActions = {
     canEdit: !!canEdit?.can,
+    groupName: (id) => groups.find((group) => group.id === id)?.name ?? '—',
+    move: setMoving,
     approve: (device) =>
       update({
         resource: 'devices',
@@ -152,6 +244,7 @@ export function Devices() {
         accessorKey: 'enrollment',
         filterFn: isPending,
         header: 'Adozione',
+        size: 150,
         cell: ({ row }) =>
           row.original.enrollment === 'revoked' ? (
             <Badge variant="outline">{ENROLLMENT.revoked}</Badge>
@@ -160,14 +253,20 @@ export function Devices() {
           ),
       },
       {
-        id: 'lastSeenAt',
-        header: 'Ultimo contatto',
-        cell: ({ row }) => <LastSeen device={row.original} />,
-      },
-      {
-        id: 'agentVersion',
-        header: 'Versione agent',
-        cell: ({ row }) => row.original.agentVersion ?? '—',
+        id: 'group',
+        header: 'Gruppo e profilo',
+        cell: ({ row, table }) => (
+          <div className="flex flex-col">
+            <span className="truncate">
+              {(table.options.meta as RowActions).groupName(
+                row.original.groupId,
+              )}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">
+              {row.original.profile?.name ?? 'Senza profilo'}
+            </span>
+          </div>
+        ),
       },
       actionsColumn,
     ],
@@ -218,6 +317,9 @@ export function Devices() {
     ...tableProps,
     columns: deviceColumns,
     initialState: { columnFilters: [{ id: 'enrollment', value: false }] },
+    state: { globalFilter: scope },
+    globalFilterFn: inScope,
+    getColumnCanGlobalFilter: () => true,
   });
   const requests = useTable<DeviceSummary>({
     ...tableProps,
@@ -228,6 +330,13 @@ export function Devices() {
     },
   });
   const pending = requests.reactTable.getFilteredRowModel().rows.length;
+  // Per group, the devices the Dispositivi tab lists.
+  const counts = new Map<string, number>();
+  for (const device of devices.refineCore.tableQuery.data?.data ?? []) {
+    if (device.enrollment !== 'pending') {
+      counts.set(device.groupId, (counts.get(device.groupId) ?? 0) + 1);
+    }
+  }
 
   return (
     <ListView>
@@ -236,32 +345,170 @@ export function Devices() {
         actions={canEdit?.can && <AddDevice />}
       />
       <StaleNotice live={live} />
-      <Tabs defaultValue="devices">
-        <TabsList>
-          <TabsTrigger value="devices">Dispositivi</TabsTrigger>
-          <TabsTrigger value="requests">
-            Richieste{pending > 0 && ` (${pending})`}
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="devices">
-          <DataTable
-            table={devices}
-            paginated={false}
-            empty="Nessun dispositivo. Le richieste approvate compaiono qui."
-          />
-        </TabsContent>
-        <TabsContent value="requests">
-          <DataTable
-            table={requests}
-            paginated={false}
-            empty="Nessuna richiesta in attesa. Per aggiungere un dispositivo esegui su Ubuntu il comando di Aggiungi dispositivo."
-          />
-        </TabsContent>
-      </Tabs>
+      <div className="grid items-start gap-4 md:grid-cols-[14rem_minmax(0,1fr)]">
+        <aside className="rounded-md border p-2">
+          {groupsQuery.query.isError ? (
+            <div role="alert" className="p-2 text-sm">
+              <p className="text-destructive">
+                {groupsQuery.query.error.message}
+              </p>
+              <Button
+                variant="outline"
+                className="mt-3"
+                onClick={() => void groupsQuery.query.refetch()}
+              >
+                Riprova
+              </Button>
+            </div>
+          ) : !selected ? (
+            <Skeleton className="h-24" />
+          ) : (
+            <GroupTree
+              groups={groups}
+              counts={counts}
+              selected={selected.id}
+              onSelect={(id) =>
+                setParam('group', id === root?.id ? undefined : id)
+              }
+              onAction={
+                canEdit?.can
+                  ? (action, group) => setGroupDialog({ action, group })
+                  : undefined
+              }
+            />
+          )}
+        </aside>
+        <div className="flex min-w-0 flex-col gap-4">
+          {selected && (
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm">
+              <div>
+                <p className="font-medium">{groupPath(groups, selected.id)}</p>
+                <p className="text-muted-foreground">
+                  {policySummary(selected)}
+                </p>
+              </div>
+              <div className="flex items-center gap-4">
+                {groups.some((group) => group.parentId === selected.id) && (
+                  <label className="flex items-center gap-2">
+                    <Switch
+                      checked={withSubgroups}
+                      onCheckedChange={(on) =>
+                        setParam('sub', on ? undefined : '0')
+                      }
+                    />
+                    Includi sottogruppi
+                  </label>
+                )}
+                {canEdit?.can && (
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      setGroupDialog({ action: 'configure', group: selected })
+                    }
+                  >
+                    Configura gruppo
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+          <Tabs defaultValue="devices">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <TabsList>
+                <TabsTrigger value="devices">Dispositivi</TabsTrigger>
+                <TabsTrigger value="requests">
+                  Richieste{pending > 0 && ` (${pending})`}
+                </TabsTrigger>
+              </TabsList>
+              <div className="relative w-64">
+                <Search
+                  aria-hidden
+                  className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  type="search"
+                  aria-label="Cerca dispositivi"
+                  placeholder="Nome, hostname o IP"
+                  className="pl-8"
+                  defaultValue={search}
+                  onChange={(event) =>
+                    setParam('q', event.target.value || undefined)
+                  }
+                />
+              </div>
+            </div>
+            <TabsContent value="devices">
+              <DataTable
+                table={devices}
+                paginated={false}
+                empty={
+                  search
+                    ? 'Nessun dispositivo corrisponde alla ricerca.'
+                    : selected && selected !== root
+                      ? 'Nessun dispositivo in questo gruppo.'
+                      : 'Nessun dispositivo. Le richieste approvate compaiono qui.'
+                }
+              />
+            </TabsContent>
+            <TabsContent value="requests">
+              <DataTable
+                table={requests}
+                paginated={false}
+                empty="Nessuna richiesta in attesa. Per aggiungere un dispositivo esegui su Ubuntu il comando di Aggiungi dispositivo."
+              />
+            </TabsContent>
+          </Tabs>
+        </div>
+      </div>
       <ConfirmDialog
         confirmation={confirming}
         onClose={() => setConfirming(undefined)}
       />
+      {groupDialog?.action === 'create' && (
+        <GroupNameDialog
+          parent={groupDialog.group}
+          onClose={() => setGroupDialog(undefined)}
+        />
+      )}
+      {groupDialog?.action === 'rename' && (
+        <GroupNameDialog
+          group={groupDialog.group}
+          onClose={() => setGroupDialog(undefined)}
+        />
+      )}
+      {groupDialog?.action === 'move' && (
+        <MoveDialog
+          name={groupDialog.group.name}
+          path={`groups/${groupDialog.group.id}`}
+          field="parentId"
+          current={groupDialog.group.parentId!}
+          exclude={subtree(groups, groupDialog.group.id)}
+          groups={groups}
+          onClose={() => setGroupDialog(undefined)}
+        />
+      )}
+      {groupDialog?.action === 'configure' && (
+        <ConfigureGroupDialog
+          group={groupDialog.group}
+          onClose={() => setGroupDialog(undefined)}
+        />
+      )}
+      {groupDialog?.action === 'delete' && (
+        <DeleteGroupDialog
+          group={groupDialog.group}
+          onClose={() => setGroupDialog(undefined)}
+        />
+      )}
+      {moving && (
+        <MoveDialog
+          name={moving.name}
+          path={`devices/${moving.id}/configuration`}
+          field="groupId"
+          current={moving.groupId}
+          groups={groups}
+          onClose={() => setMoving(undefined)}
+        />
+      )}
     </ListView>
   );
 }
@@ -272,6 +519,8 @@ type Confirmation = {
 };
 type RowActions = {
   canEdit: boolean;
+  groupName: (id: string) => string;
+  move: (device: DeviceSummary) => void;
   approve: (device: DeviceSummary) => void;
   confirm: (confirmation: Confirmation) => void;
 };
@@ -283,7 +532,7 @@ function DeviceActions({
   device: DeviceSummary;
   actions: RowActions;
 }) {
-  if (!actions.canEdit || device.enrollment === 'revoked') return null;
+  if (!actions.canEdit) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -311,12 +560,21 @@ function DeviceActions({
             </DropdownMenuItem>
           </>
         ) : (
-          <DropdownMenuItem
-            variant="destructive"
-            onSelect={() => actions.confirm({ device, enrollment: 'revoked' })}
-          >
-            Revoca
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuItem onSelect={() => actions.move(device)}>
+              Sposta
+            </DropdownMenuItem>
+            {device.enrollment === 'registered' && (
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() =>
+                  actions.confirm({ device, enrollment: 'revoked' })
+                }
+              >
+                Revoca
+              </DropdownMenuItem>
+            )}
+          </>
         )}
       </DropdownMenuContent>
     </DropdownMenu>
