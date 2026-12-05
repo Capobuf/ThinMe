@@ -3,6 +3,11 @@ import type { ConfigValue, ConfigValues } from './config-schema.js';
 import type { PolicyMode, Sourced } from './resolver.js';
 
 // Response shapes, shared with the web app; `!` because the web build checks property initialization.
+export class AssetRef {
+  /** Hex SHA-256 of the image: the value of an image field (config-schema.ts). */
+  sha256!: string;
+}
+
 export class NamedRef {
   id!: string;
   name!: string;

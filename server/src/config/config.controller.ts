@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Param,
   ParseUUIDPipe,
@@ -10,9 +11,11 @@ import {
   Post,
   Query,
   Req,
+  StreamableFile,
 } from '@nestjs/common';
+import { ApiBody, ApiConsumes, ApiProduces } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { Roles } from '../auth/auth.guard.js';
+import { Public, Roles } from '../auth/auth.guard.js';
 import {
   ConfigureDeviceDto,
   DeviceConfigurationQuery,
@@ -26,6 +29,7 @@ import {
 } from './config.dto.js';
 import { ConfigService } from './config.service.js';
 import {
+  AssetRef,
   Configuration,
   GroupSummary,
   Preview,
@@ -41,6 +45,28 @@ const actor = (request: Request) => request.session!.user.id;
 @Controller()
 export class ConfigController {
   constructor(private readonly config: ConfigService) {}
+
+  /** An image for the configuration (the wallpaper): PNG or JPEG up to 5 MB, named by its SHA-256. */
+  @Roles('admin')
+  @Post('assets')
+  @ApiConsumes('image/png', 'image/jpeg')
+  @ApiBody({ schema: { type: 'string', format: 'binary' } })
+  uploadAsset(@Body() data: unknown): Promise<AssetRef> {
+    return this.config.uploadAsset(data);
+  }
+
+  /**
+   * Public, by hash: the agent downloads the image its configuration names and checks the hash; the console
+   * shows it. An image is not a secret, and its name cannot be guessed.
+   */
+  @Public()
+  @Get('agent/assets/:sha256')
+  @ApiProduces('image/png', 'image/jpeg')
+  @Header('Cache-Control', 'public, max-age=31536000, immutable')
+  async asset(@Param('sha256') sha256: string): Promise<StreamableFile> {
+    const { data, contentType } = await this.config.asset(sha256);
+    return new StreamableFile(data, { type: contentType });
+  }
 
   /** The whole tree, flat; the root is the company. */
   @Get('groups')

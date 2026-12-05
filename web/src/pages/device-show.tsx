@@ -42,7 +42,10 @@ import { useLiveDevices } from '../hooks/use-live-devices';
 import { TargetStatus } from './activities';
 import { DateTime, LastSeen, PresenceLabel, StaleNotice } from './devices';
 
-const CAPABILITIES: Record<string, string> = { adoption: 'Adozione' };
+const CAPABILITIES: Record<string, string> = {
+  adoption: 'Adozione',
+  desktop: 'Desktop e autorizzazioni',
+};
 
 // Devices with a configuration: approved, being adopted or adopted.
 const CONFIGURED: Enrollment[] = [
@@ -176,6 +179,8 @@ export function DeviceShow() {
                 {configState(device)} · ricevuta revisione{' '}
                 {device.receivedRevision}, applicata revisione{' '}
                 {device.appliedRevision}
+                {device.pendingLogout &&
+                  '. La sessione dell’account operativo riceve le modifiche al prossimo accesso: con l’accesso automatico, dopo il riavvio.'}
               </Item>
             )}
             {device.enrollment === 'adopted' && (

@@ -160,6 +160,8 @@ model Device {
   configError        String?
   /// The agent applied a setting that takes effect after a reboot.
   pendingReboot      Boolean          @default(false)
+  /// The operativo's running session predates an applied setting it reads only at login.
+  pendingLogout      Boolean          @default(false)
   /// Last RDP session state the agent reported (status.rdp payload), with the server time it arrived.
   rdp                Json?
   targets            ActivityTarget[]
@@ -268,4 +270,13 @@ model ActivityTarget {
 
   @@unique([activityId, deviceId])
   @@index([deviceId])
+}
+
+/// An image of the configuration (the wallpaper), named by the SHA-256 of its bytes. Never deleted: a device
+/// may still run a configuration that names it.
+model Asset {
+  sha256      String   @id
+  contentType String
+  data        Bytes
+  createdAt   DateTime @default(now())
 }

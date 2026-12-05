@@ -256,6 +256,7 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 - **Stato (slice 02, #2)**: azione primaria Aggiungi dispositivo (A). Tab **Dispositivi** (registrati e revocati) con colonne Nome (link al dettaglio, hostname sotto se diverso), Stato, IP (primo indirizzo riportato, ultimo noto), Adozione ("In attesa di adozione" o badge "Revocato"), Ultimo contatto ("Adesso" se online), Versione agent, menu Revoca (A). Tab **Richieste (N)** con Nome/hostname, Stato, IP, Sistema · agent, Identificativo, Richiesta e menu Approva registrazione / Rifiuta (A). Le due tab leggono la stessa risposta di `/api/devices` (filtro lato client); live via SSE, stati loading, empty, error e stale. **Albero non ancora presente**: senza gruppi avrebbe la sola radice e non filtrerebbe nulla; arriva con #3. Online con icona `success`, Offline e Sconosciuto neutri. La Panoramica conta solo i dispositivi registrati.
 - **Stato (slice 03, #3)**: albero a sinistra (224 px) con radice azienda, espandi/comprimi, conteggio dei dispositivi compresi i sottogruppi e, per A, menu Nuovo sottogruppo, Configura, Rinomina, Sposta, Elimina (solo Nuovo sottogruppo e Configura sulla radice). Sopra la lista: percorso del gruppo, profilo effettivo con provenienza ("assegnato a questo gruppo", "ereditato", "Senza profilo", "ereditarietà interrotta") e numero di campi personalizzati, interruttore "Includi sottogruppi" (attivo di default, solo se il gruppo ne ha), Configura gruppo (A). Ricerca per nome, hostname o IP. Gruppo, sottogruppi e ricerca sono nei query params (`group`, `sub=0`, `q`) e restano al ritorno dal dettaglio; il filtro vale per la tab Dispositivi. Colonne a 1280 px: Nome, Stato (ultimo contatto sotto, se non online), IP, Adozione, Gruppo e profilo (profilo sotto il gruppo), menu con Sposta e Revoca (A; sui revocati solo Sposta, per poter svuotare un gruppo). Versione agent solo nel dettaglio. Stati vuoti distinti: nessun dispositivo, nessuno nel gruppo, nessun risultato.
 - **Stato (slice 04, #4)**: la colonna Adozione mostra anche Adozione in corso, Adottato e Adozione non riuscita (in rosso); sotto Adottato, in piccolo, lo stato della configurazione (Applicata, In corso, In attesa di connessione, Riavvio richiesto, Errore, Senza profilo). Menu di riga (A): Adotta per i registrati e le adozioni non riuscite, Sposta, Revoca per tutti i non revocati.
+- **Stato (slice 06, #6)**: lo stato della configurazione comprende anche Nuovo accesso richiesto e Agent da aggiornare (agent senza la funzione desktop).
   - **Dialog** (A): nome per nuovo gruppo e rinomina; Sposta con selettore ad albero (per un gruppo non offre sé stesso né i suoi sottogruppi); Configura con la scelta Eredita / Assegna un profilo / Nessun profilo e, sotto, l'editor condiviso in modalità override con i valori che il server calcola per la scelta in corso; Elimina con conferma. Errori del server nel dialog.
 - **Ruoli**: tutti consultano. T: sincronizzazione, inventario, diagnostica, riavvio agent/PC, spegnimento, WoL, aggiornamenti già consentiti dalla policy. A: anche gruppi, spostamenti, profili, adozione, rimozione/revoca.
 
@@ -279,6 +280,8 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
   - i riavvii del client, se ce ne sono stati.
 
   Senza dati: "Nessuno stato ricevuto".
+
+- **Stato (slice 06, #6)**: fra le funzioni dell'agent "Desktop e autorizzazioni". "Sul dispositivo" mostra Nuovo accesso richiesto quando una parte della configurazione vale dal prossimo accesso dell'operativo, con una frase che lo spiega (con l'accesso automatico: dopo il riavvio), e Agent da aggiornare se l'agent non conosce la sezione desktop.
 
 - **Header**: nome, breadcrumb gruppo, stato connessione, ultima comunicazione. Azione primaria Assistenza (se abilitata dalla policy e consentita al ruolo); menu azioni strutturate: sincronizza, inventario, diagnostica, riavvia agent, power (riavvia/spegni/WoL), update, Debug live, sposta, rimuovi/revoca (A). Niente remote terminal o file manager; solo dati e permessi effettivi, nessuna icona inattiva.
 - **Riepilogo** (key-value, non mini-card): identità/OS/agent, IP e rete essenziali, profilo/origine/revisione, stato RDP, conformità, ultimo errore, ultimo reboot/cleanup, update/reboot richiesto, attività recenti.
@@ -322,6 +325,12 @@ Pagina a larghezza leggibile, navigazione per sezioni verticali o `Tabs`, mai fo
   - Le descrizioni dicono i limiti reali: audio e microfono insieme, 20 tentativi di riconnessione, Ctrl destro + F9 con l'accesso al desktop.
   - Errori inline dal server. I valori non validi si segnalano per primi (porta, formato del PEM), poi le combinazioni (certificato caricato mancante).
   - Nei riepiloghi d'impatto il PEM compare come "caricato", non per esteso.
+- **Stato (slice 06, #6)**: sezione Desktop e autorizzazioni (campi in SPEC §12.2), con lo stesso editor anche per gruppi e dispositivi.
+  - Sfondo: anteprima, selettore di file (PNG o JPEG, 5 MB, controllati anche nel browser), Rimuovi, stato "Caricamento dell'immagine…" ed errori inline. L'immagine si carica subito; il profilo ne salva l'hash.
+  - Layout, lingua, fuso orario e spegnimento sono menu con "Non gestito" in testa; il fuso usa l'elenco IANA del browser. "Impedisci di cambiare…" compare solo con un valore gestito; Blocco dello schermo solo senza accesso automatico.
+  - Le descrizioni dicono i limiti reali: lingua solo se installata, spegnimento e riavvio sempre consentiti, rete e stampanti già protette dalla password dell'amministratore.
+  - La conferma d'impatto aggiunge per dispositivo "Effetto dal prossimo accesso dell'account operativo (con l'accesso automatico: dopo il riavvio)" o "Effetto dopo il riavvio". Nei riepiloghi lo sfondo compare come "immagine caricata" o "nessuna immagine".
+  - I preferiti del dock non ci sono: arrivano con il catalogo delle applicazioni (#7).
 
 ### 5.9 Ereditarietà e override: stesso editor (11.8, 03, 12.2) — TM-07
 
@@ -391,7 +400,7 @@ Stati separati per dominio, nessun campo di stato universale; management distint
 |---|---|---|
 | Presenza | Online (verde), Offline (neutro), Sconosciuto (neutro) | `online`, `offline`, `unknown` |
 | Lifecycle | In attesa di approvazione (richiesta); In attesa di adozione (registrato, non convertito); Adozione in corso, Adottato, Rifiutato, Revocato (02) | `pending`, `registered` (slice 02), `adopting`, `adopted`, `rejected`, `failed`, `revoked` |
-| Configurazione | Applicata, In corso, In attesa di connessione, Riavvio/sessione richiesti, Errore, Non supportata/Non verificata; Senza profilo (03) | `applied`, `pending/applying`, `pending_connection`, `pending_restart`, `error`, `unsupported/not_verified`, `no_profile/invalid` |
+| Configurazione | Applicata, In corso, In attesa di connessione, Riavvio richiesto, Nuovo accesso richiesto (06), Agent da aggiornare (06), Errore, Non supportata/Non verificata; Senza profilo (03) | `applied`, `pending/applying`, `pending_connection`, `pending_restart` (`pendingReboot`, `pendingLogout`), `error`, `unsupported/not_verified`, `no_profile/invalid` |
 | Attività | In attesa, In esecuzione, Completata, Fallita, Scaduta/Annullata se supportato | `queued`, `dispatched`, `accepted`, `running`, `succeeded`, `failed`, `expired`, `skipped/cancelled`, `unknown/interrupted` |
 
 "In attesa di adozione" è lifecycle, non connettività. Offline mai come errore o spento; ACK mai come applicazione riuscita. Corrispondenza puntuale etichette/stati e colori degli stati diversi da Online/Offline/Sconosciuto da congelare con i contratti (TM-06/07/08, §8).

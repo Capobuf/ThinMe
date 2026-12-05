@@ -55,6 +55,8 @@ export class DeviceSummary {
   configError!: string | null;
   /** An applied setting takes effect after a reboot. */
   pendingReboot!: boolean;
+  /** The operativo's running session gets an applied setting only at its next login. */
+  pendingLogout!: boolean;
   /** Last RDP session state reported by the agent, with the server time it arrived; null = none yet. */
   rdp!: (RdpStatus & { receivedAt: string }) | null;
 }

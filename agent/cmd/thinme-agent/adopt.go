@@ -54,6 +54,13 @@ func (d *device) adopt(ctx context.Context, c commandMessage) (result, bool) {
 	if err == nil {
 		r, err = rdpFrom(c.Payload.Config)
 	}
+	var dc desktopConfig
+	if err == nil {
+		dc, err = desktopFrom(c.Payload.Config)
+	}
+	if err == nil {
+		err = checkSystem(dc)
+	}
 	if err == nil {
 		err = checkHost()
 	}
@@ -89,12 +96,18 @@ func (d *device) adopt(ctx context.Context, c commandMessage) (result, bool) {
 	if err == nil {
 		err = d.applyRDP(a, r)
 	}
+	if err == nil {
+		err = d.applyDesktop(a, r, dc)
+	}
 	if err != nil {
 		return failed("apply", "accounts", err), true
 	}
 	err = d.verify(a)
 	if err == nil {
 		err = verifyRDP(a, r)
+	}
+	if err == nil {
+		err = d.verifyDesktop(a, r, dc)
 	}
 	if err != nil {
 		return failed("verify", "accounts", err), true
@@ -140,11 +153,18 @@ func (d *device) verifyAdoption(a *adoption) result {
 	if err == nil {
 		r, err = rdpFrom(a.Config)
 	}
+	var dc desktopConfig
+	if err == nil {
+		dc, err = desktopFrom(a.Config)
+	}
 	if err == nil {
 		err = d.verify(accounts)
 	}
 	if err == nil {
 		err = verifyRDP(accounts, r)
+	}
+	if err == nil {
+		err = d.verifyDesktop(accounts, r, dc)
 	}
 	var s system
 	if err == nil {
@@ -167,7 +187,8 @@ func (d *device) verifyAdoption(a *adoption) result {
 	if err != nil {
 		return failed("apply", "verify", err)
 	}
-	return result{State: "succeeded", PendingReboot: &pending}
+	logout := d.pendingLogout()
+	return result{State: "succeeded", PendingReboot: &pending, PendingLogout: &logout}
 }
 
 // apply brings an adopted device to a configuration revision. Account names are fixed at the adoption.
@@ -190,6 +211,13 @@ func (d *device) apply(ctx context.Context, c commandMessage) result {
 	if err == nil {
 		r, err = rdpFrom(c.Payload.Config)
 	}
+	var dc desktopConfig
+	if err == nil {
+		dc, err = desktopFrom(c.Payload.Config)
+	}
+	if err == nil {
+		err = checkSystem(dc)
+	}
 	if err == nil {
 		err = d.setPasswords(a, *c.Payload.Credentials)
 	}
@@ -204,12 +232,18 @@ func (d *device) apply(ctx context.Context, c commandMessage) result {
 	if err == nil {
 		err = d.applyRDP(a, r)
 	}
+	if err == nil {
+		err = d.applyDesktop(a, r, dc)
+	}
 	if err != nil {
 		return failed("apply", "apply", err)
 	}
 	err = d.verify(a)
 	if err == nil {
 		err = verifyRDP(a, r)
+	}
+	if err == nil {
+		err = d.verifyDesktop(a, r, dc)
 	}
 	if err != nil {
 		return failed("verify", "verify", err)
@@ -222,5 +256,6 @@ func (d *device) apply(ctx context.Context, c commandMessage) result {
 	if err != nil {
 		return failed("apply", "apply", err)
 	}
-	return result{State: "succeeded", PendingReboot: &pending}
+	logout := d.pendingLogout()
+	return result{State: "succeeded", PendingReboot: &pending, PendingLogout: &logout}
 }

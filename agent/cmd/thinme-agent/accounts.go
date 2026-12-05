@@ -23,7 +23,9 @@ const gdmConfigPath = "/etc/gdm3/custom.conf"
 
 var (
 	accountPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
-	tools          = []string{"useradd", "usermod", "userdel", "groupmod", "chpasswd", "chage", "loginctl", "pkill", "systemctl", "sudo"}
+	tools          = []string{"useradd", "usermod", "userdel", "groupmod", "chpasswd", "chage", "loginctl", "pkill", "systemctl", "sudo",
+		// Desktop policy, applied from the adoption on.
+		"dconf", "gsettings", "runuser", "systemd-tmpfiles", "dpkg-statoverride", "localectl", "timedatectl", "locale"}
 )
 
 // checkHost returns why this host cannot be adopted; nil means the adoption capability is announced.

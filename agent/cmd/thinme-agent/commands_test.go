@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -52,7 +53,7 @@ func testDevice(t *testing.T, s state) *device {
 	if err := writeJSON(path, s); err != nil {
 		t.Fatal(err)
 	}
-	d, err := loadDevice(credentials{DeviceID: s.DeviceID}, path, "boot-2")
+	d, err := loadDevice(credentials{DeviceID: s.DeviceID}, path, "boot-2", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +64,7 @@ func testDevice(t *testing.T, s state) *device {
 // saved reads the state back from disk: what survives a restart.
 func saved(t *testing.T, d *device) state {
 	t.Helper()
-	again, err := loadDevice(credentials{DeviceID: d.id}, d.path, d.bootID)
+	again, err := loadDevice(credentials{DeviceID: d.id}, d.path, d.bootID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func command(t *testing.T, commandType string, expiresAt time.Time) []byte {
 
 func TestStateBelongsToTheIdentity(t *testing.T) {
 	d := testDevice(t, state{Adopted: true, Managed: map[string]int{"utente": 1001}})
-	again, err := loadDevice(credentials{DeviceID: newUUID()}, d.path, d.bootID)
+	again, err := loadDevice(credentials{DeviceID: newUUID()}, d.path, d.bootID, nil)
 	if err != nil || again.state.Adopted || again.state.Managed != nil {
 		t.Errorf("a new enrollment kept the previous state: %+v, %v", again.state, err)
 	}
@@ -161,4 +162,16 @@ func TestHandle(t *testing.T) {
 			t.Errorf("unexpected state %+v", s)
 		}
 	})
+}
+
+func TestHelloAfterUpgrade(t *testing.T) {
+	d := testDevice(t, state{Adopted: true, AppliedRevision: 5})
+	d.announced = &helloPayload{}
+	if err := d.publishHello(context.Background()); err != nil || d.announced.AppliedRevision != 0 {
+		t.Errorf("revision applied without the desktop policy: %d, %v", d.announced.AppliedRevision, err)
+	}
+	d.state.SessionPolicy = "1004 it_IT.UTF-8 true"
+	if err := d.publishHello(context.Background()); err != nil || d.announced.AppliedRevision != 5 {
+		t.Errorf("revision applied by this agent: %d, %v", d.announced.AppliedRevision, err)
+	}
 }

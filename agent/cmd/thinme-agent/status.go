@@ -25,6 +25,7 @@ type helloPayload struct {
 	Adopted         bool     `json:"adopted"`
 	AppliedRevision int      `json:"appliedRevision"`
 	PendingReboot   bool     `json:"pendingReboot"`
+	PendingLogout   bool     `json:"pendingLogout"`
 }
 
 type offlinePayload struct {

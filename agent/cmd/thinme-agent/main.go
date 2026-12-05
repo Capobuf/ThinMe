@@ -77,7 +77,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		d, err := loadDevice(c, statePath(path), strings.TrimSpace(string(bootID)))
+		d, err := loadDevice(c, statePath(path), strings.TrimSpace(string(bootID)), managerURL)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 	if err := checkHost(); err != nil {
 		logger.Printf("adoption not available: %v", err)
 	} else {
-		capabilities = append(capabilities, "adoption")
+		capabilities = append(capabilities, "adoption", "desktop")
 		go d.watchRDP(ctx)
 	}
 	d.resume()
@@ -142,25 +142,20 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 			d.connected(cm)
 			// Facts are read again on every connection: addresses change with the network.
 			f, err := collectFacts()
-			var hello []byte
-			if err == nil {
-				adopted, applied, pendingReboot := d.hello()
-				hello, err = statusMessage("status.hello", helloPayload{
-					AgentVersion: version, BootID: d.bootID, SessionID: sessionID, facts: f, Capabilities: capabilities,
-					Adopted: adopted, AppliedRevision: applied, PendingReboot: pendingReboot,
-				})
-			}
 			if err != nil {
 				logger.Printf("build hello: %v", err)
 				return
 			}
+			d.mu.Lock()
+			d.announced = &helloPayload{AgentVersion: version, BootID: d.bootID, SessionID: sessionID, facts: f, Capabilities: capabilities}
+			d.mu.Unlock()
 			go func() {
 				// Before the hello, which makes the server send what is pending. Refused while the enrollment is pending.
 				subscribe := &paho.Subscribe{Subscriptions: []paho.SubscribeOptions{{Topic: commandTopic, QoS: 1}}}
 				if _, err := cm.Subscribe(ctx, subscribe); err != nil {
 					logger.Printf("subscribe to commands: %v", err)
 				}
-				if _, err := cm.Publish(ctx, &paho.Publish{Topic: statusTopic, QoS: 1, Retain: true, Payload: hello}); err != nil {
+				if err := d.publishHello(ctx); err != nil {
 					logger.Printf("publish hello: %v", err)
 					return
 				}

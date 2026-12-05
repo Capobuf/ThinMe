@@ -42,6 +42,10 @@
           "description": "An applied setting takes effect only after a reboot.",
           "type": "boolean"
         },
+        "pendingLogout": {
+          "description": "An applied setting reaches the running session of the operativo account only at its next login.",
+          "type": "boolean"
+        },
         "error": {
           "type": "object",
           "required": ["code", "message"],

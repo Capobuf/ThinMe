@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -42,6 +43,7 @@ type result struct {
 	State         string       `json:"state"`
 	Phase         string       `json:"phase,omitempty"`
 	PendingReboot *bool        `json:"pendingReboot,omitempty"`
+	PendingLogout *bool        `json:"pendingLogout,omitempty"`
 	Error         *resultError `json:"error,omitempty"`
 }
 
@@ -112,6 +114,11 @@ type state struct {
 	RebootBoot string `json:"rebootBoot,omitempty"`
 	// Last change of the RDP session's files: a client started before it runs the previous configuration.
 	RDPChangedAt time.Time `json:"rdpChangedAt,omitzero"`
+	// What a session of the operativo reads only at login (profile link, language, kiosk), and the sessions
+	// of the boot in which it last changed: they still run the previous one.
+	SessionPolicy  string   `json:"sessionPolicy,omitempty"`
+	LogoutBoot     string   `json:"logoutBoot,omitempty"`
+	LogoutSessions []string `json:"logoutSessions,omitempty"`
 	// Command started and not finished: after a crash it is reported as interrupted, never run again.
 	Running  string    `json:"running,omitempty"`
 	Adoption *adoption `json:"adoption,omitempty"`
@@ -132,6 +139,7 @@ const keepResults = 20
 type device struct {
 	id       string
 	password string
+	manager  *url.URL
 	path     string
 	bootID   string
 	logger   *log.Logger
@@ -141,11 +149,13 @@ type device struct {
 	state state
 	cm    *autopaho.ConnectionManager
 	rdp   *rdpStatus // last observed RDP session state
+	// The hello of the current connection, sent again when pendingLogout changes.
+	announced *helloPayload
 }
 
-func loadDevice(c credentials, path, bootID string) (*device, error) {
+func loadDevice(c credentials, path, bootID string, manager *url.URL) (*device, error) {
 	logger := log.New(os.Stderr, c.DeviceID+" ", log.LstdFlags)
-	d := &device{id: c.DeviceID, password: c.Password, path: path, bootID: bootID, logger: logger, queue: make(chan []byte, 8)}
+	d := &device{id: c.DeviceID, password: c.Password, manager: manager, path: path, bootID: bootID, logger: logger, queue: make(chan []byte, 8)}
 	d.state.DeviceID = c.DeviceID
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -183,10 +193,31 @@ func (d *device) update(change func(*state)) error {
 	return d.save()
 }
 
-func (d *device) hello() (adopted bool, applied int, pendingReboot bool) {
+// publishHello sends the hello of the current connection with the agent's current state; it stays retained.
+func (d *device) publishHello(ctx context.Context) error {
+	logout := d.pendingLogout()
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.state.Adopted, d.state.AppliedRevision, d.state.RebootBoot == d.bootID
+	cm, h := d.cm, d.announced
+	if h != nil {
+		h.Adopted, h.AppliedRevision, h.PendingReboot, h.PendingLogout = d.state.Adopted, d.state.AppliedRevision, d.state.RebootBoot == d.bootID, logout
+		// Applied by an agent without the desktop policy (before slice 06): the server sends the revision again.
+		if d.state.SessionPolicy == "" {
+			h.AppliedRevision = 0
+		}
+	}
+	var hello []byte
+	var err error
+	if h != nil {
+		hello, err = statusMessage("status.hello", *h)
+	}
+	d.mu.Unlock()
+	if cm == nil || h == nil || err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_, err = cm.Publish(ctx, &paho.Publish{Topic: "thinme/v1/devices/" + d.id + "/status", QoS: 1, Retain: true, Payload: hello})
+	return err
 }
 
 // resume settles what the previous run left: an adoption that rebooted is verified and reported,

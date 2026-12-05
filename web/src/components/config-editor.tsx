@@ -1,4 +1,5 @@
-import type { HttpError } from '@refinedev/core';
+import { type HttpError, useCustomMutation } from '@refinedev/core';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -32,7 +33,10 @@ import {
   FIELDS,
   SECTIONS,
 } from '../../../server/src/config/config-schema';
-import type { DeviceImpact } from '../../../server/src/config/config.types';
+import type {
+  AssetRef,
+  DeviceImpact,
+} from '../../../server/src/config/config.types';
 import type { Sourced } from '../../../server/src/config/resolver';
 
 const ORIGIN = { profile: 'profilo', group: 'gruppo', device: 'dispositivo' };
@@ -148,6 +152,15 @@ export function ConfigFields({
                       ))}
                     </SelectContent>
                   </Select>
+                ) : field.image ? (
+                  <ImageField
+                    id={id}
+                    label={field.label}
+                    value={(value as string | undefined) ?? ''}
+                    disabled={disabled}
+                    invalid={!!error}
+                    onChange={set}
+                  />
                 ) : field.multiline ? (
                   <Textarea
                     id={id}
@@ -199,6 +212,97 @@ export function ConfigFields({
   );
 }
 
+const MAX_IMAGE = 5 * 1024 * 1024;
+
+/** An image field: the value is the SHA-256 of an image uploaded with POST /api/assets, '' for none. */
+function ImageField({
+  id,
+  label,
+  value,
+  disabled,
+  invalid,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  disabled: boolean;
+  invalid: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { mutate, mutation } = useCustomMutation<AssetRef>();
+  const [error, setError] = useState<string>();
+  const upload = (file: File | undefined) => {
+    if (!file) return;
+    if (file.type !== 'image/png' && file.type !== 'image/jpeg') {
+      setError('Scegli un’immagine PNG o JPEG.');
+    } else if (file.size > MAX_IMAGE) {
+      setError('L’immagine supera 5 MB.');
+    } else {
+      setError(undefined);
+      mutate(
+        {
+          url: '/api/assets',
+          method: 'post',
+          values: file,
+          config: { headers: { 'Content-Type': file.type } },
+          successNotification: false,
+          errorNotification: false,
+        },
+        {
+          onSuccess: ({ data }) => onChange(data.sha256),
+          onError: (failure) => setError(failure.message),
+        },
+      );
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      {value && (
+        <img
+          src={`/api/agent/assets/${value}`}
+          alt={label}
+          className="aspect-video w-48 rounded-md border object-cover"
+        />
+      )}
+      <div className="flex items-center gap-2">
+        <Input
+          id={id}
+          type="file"
+          accept="image/png,image/jpeg"
+          disabled={disabled || mutation.isPending}
+          aria-invalid={invalid || !!error}
+          onChange={(event) => {
+            upload(event.target.files?.[0]);
+            event.target.value = '';
+          }}
+        />
+        {value && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            onClick={() => onChange('')}
+          >
+            Rimuovi
+          </Button>
+        )}
+      </div>
+      {mutation.isPending && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Caricamento dell’immagine…
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Message of a failed save, unless the fields show it already. */
 export function SaveError({ error }: { error?: HttpError }) {
   if (!error) return null;
@@ -207,6 +311,23 @@ export function SaveError({ error }: { error?: HttpError }) {
       {error.message}
     </p>
   );
+}
+
+const IMPACT = Object.fromEntries(
+  FIELDS.filter((field) => field.impact).map((field) => [
+    field.key,
+    field.impact,
+  ]),
+);
+
+/** When the changes reach the user; no line when they apply at once. */
+function impactOf(device: DeviceImpact): string | undefined {
+  const impacts = device.changes.map((change) => IMPACT[change.key]);
+  if (impacts.includes('reboot')) return 'Effetto dopo il riavvio';
+  if (impacts.includes('session')) {
+    return 'Effetto dal prossimo accesso dell’account operativo (con l’accesso automatico: dopo il riavvio)';
+  }
+  return undefined;
 }
 
 /** What a save would change on which devices; shown by useConfigSave before saving. */
@@ -262,6 +383,7 @@ export function ImpactDialog({
                 {device.passwords && (
                   <li>Password degli account locali: impostate di nuovo</li>
                 )}
+                {impactOf(device) && <li>{impactOf(device)}</li>}
               </ul>
             </li>
           ))}

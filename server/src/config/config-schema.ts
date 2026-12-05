@@ -12,6 +12,7 @@ export type ConfigValues = Record<string, ConfigValue>;
 export const SECTIONS = {
   session: 'Sessione e account',
   rdp: 'Connessione RDP',
+  desktop: 'Desktop e autorizzazioni',
 } as const;
 
 export interface ConfigField {
@@ -27,9 +28,17 @@ export interface ConfigField {
   options?: Record<string, string>;
   /** For strings of several lines, such as a PEM certificate. */
   multiline?: boolean;
+  /** For strings: the SHA-256 of an image uploaded with POST /api/assets ('' = none). */
+  image?: boolean;
+  /** When a change reaches the user: at the operativo's next login or after a reboot (otherwise at once). */
+  impact?: 'session' | 'reboot';
   /** The field has an effect only with these values of the other fields; the editor hides it otherwise. */
   appliesWhen?: (config: ConfigValues) => boolean;
 }
+
+/** Value of a desktop setting ThinMe leaves to the device (Radix Select has no empty option). */
+export const UNMANAGED = 'unmanaged';
+const unmanaged = { [UNMANAGED]: 'Non gestito: resta quello del dispositivo' };
 
 function accountName(value: string): string | undefined {
   return /^[a-z][a-z0-9-]{0,30}$/.test(value)
@@ -64,6 +73,13 @@ const certificate = (value: string) =>
     : 'Un solo certificato in formato PEM (-----BEGIN CERTIFICATE-----).';
 
 const rdpConfigured = (config: ConfigValues) => config['rdp.host'] !== '';
+const managed = (key: string) => (config: ConfigValues) =>
+  config[key] !== UNMANAGED && config[key] !== '';
+
+const sha256 = (value: string) =>
+  value === '' || /^[0-9a-f]{64}$/.test(value)
+    ? undefined
+    : 'Immagine non valida.';
 
 export const FIELDS: ConfigField[] = [
   {
@@ -73,6 +89,7 @@ export const FIELDS: ConfigField[] = [
     description:
       "L'account operativo entra senza password all'avvio. Se disattivato, accede con la password.",
     default: true,
+    impact: 'reboot',
   },
   {
     key: 'session.requirePasswordChange',
@@ -211,8 +228,9 @@ export const FIELDS: ConfigField[] = [
     section: 'rdp',
     label: 'Accesso al desktop locale',
     description:
-      'Consente di uscire dallo schermo intero con Ctrl destro + F9 e di tornare alla stessa sessione. Se disattivato, le scorciatoie da tastiera vanno al server.',
+      'Consente di uscire dallo schermo intero con Ctrl destro + F9 e di tornare alla stessa sessione. Se disattivato, le scorciatoie da tastiera vanno al server e il desktop non mostra dock né icone; l’amministratore locale entra solo dopo averlo riattivato dalla console.',
     default: false,
+    impact: 'session',
     appliesWhen: rdpConfigured,
   },
   {
@@ -224,6 +242,131 @@ export const FIELDS: ConfigField[] = [
     default: false,
     appliesWhen: (config) =>
       rdpConfigured(config) && config['session.autologin'] === false,
+  },
+  {
+    key: 'desktop.wallpaper',
+    section: 'desktop',
+    label: 'Sfondo',
+    description:
+      'PNG o JPEG fino a 5 MB. Senza immagine resta lo sfondo di Ubuntu.',
+    default: '',
+    check: sha256,
+    image: true,
+  },
+  {
+    key: 'desktop.wallpaperLocked',
+    section: 'desktop',
+    label: 'Impedisci di cambiare lo sfondo',
+    default: false,
+    appliesWhen: managed('desktop.wallpaper'),
+  },
+  {
+    key: 'desktop.keyboard',
+    section: 'desktop',
+    label: 'Layout di tastiera',
+    description: 'Vale nella sessione e nella schermata di accesso.',
+    default: UNMANAGED,
+    options: {
+      ...unmanaged,
+      it: 'Italiano',
+      us: 'Inglese (USA)',
+      gb: 'Inglese (Regno Unito)',
+      de: 'Tedesco',
+      fr: 'Francese',
+      es: 'Spagnolo',
+      ch: 'Svizzero tedesco',
+      'ch+fr': 'Svizzero francese',
+    },
+  },
+  {
+    key: 'desktop.keyboardLocked',
+    section: 'desktop',
+    label: 'Impedisci di cambiare il layout',
+    default: false,
+    appliesWhen: managed('desktop.keyboard'),
+  },
+  {
+    key: 'desktop.language',
+    section: 'desktop',
+    label: 'Lingua',
+    description:
+      'Lingua predefinita del sistema, se installata sul dispositivo: l’utente può sceglierne un’altra nelle Impostazioni.',
+    default: UNMANAGED,
+    options: {
+      ...unmanaged,
+      'it_IT.UTF-8': 'Italiano',
+      'en_US.UTF-8': 'Inglese (USA)',
+      'en_GB.UTF-8': 'Inglese (Regno Unito)',
+      'de_DE.UTF-8': 'Tedesco',
+      'fr_FR.UTF-8': 'Francese',
+      'es_ES.UTF-8': 'Spagnolo',
+    },
+    impact: 'session',
+  },
+  {
+    key: 'desktop.timezone',
+    section: 'desktop',
+    label: 'Fuso orario',
+    description: 'Sul dispositivo lo cambia solo l’amministratore locale.',
+    default: UNMANAGED,
+    options: {
+      ...unmanaged,
+      ...Object.fromEntries(
+        Intl.supportedValuesOf('timeZone').map((zone) => [zone, zone]),
+      ),
+    },
+  },
+  {
+    key: 'desktop.screenOff',
+    section: 'desktop',
+    label: 'Spegnimento dello schermo',
+    description: 'Dopo il tempo di inattività indicato.',
+    default: UNMANAGED,
+    options: {
+      [UNMANAGED]: 'Non gestito: 5 minuti, se non cambiato sul dispositivo',
+      '0': 'Mai',
+      '60': '1 minuto',
+      '300': '5 minuti',
+      '600': '10 minuti',
+      '900': '15 minuti',
+      '1800': '30 minuti',
+    },
+  },
+  {
+    key: 'desktop.screenOffLocked',
+    section: 'desktop',
+    label: 'Impedisci di cambiare lo spegnimento',
+    default: false,
+    appliesWhen: managed('desktop.screenOff'),
+  },
+  {
+    key: 'desktop.screenLock',
+    section: 'desktop',
+    label: 'Blocco dello schermo',
+    description:
+      'Allo spegnimento dello schermo serve la password per tornare alla sessione. Con l’accesso automatico è sempre disattivato, perché l’account non ha una password.',
+    default: true,
+    appliesWhen: (config) => config['session.autologin'] === false,
+  },
+  {
+    key: 'desktop.suspend',
+    section: 'desktop',
+    label: 'Sospensione',
+    description:
+      'Se disattivata il dispositivo non va in sospensione per inattività e l’utente non può sospenderlo. Spegnimento e riavvio restano consentiti.',
+    default: false,
+  },
+  {
+    key: 'desktop.wifi',
+    section: 'desktop',
+    label: 'Reti Wi-Fi',
+    description:
+      'Indirizzi IP, DNS, connessioni di sistema e stampanti richiedono sempre la password dell’amministratore locale.',
+    default: 'allowed',
+    options: {
+      allowed: 'L’utente si collega e attiva o disattiva il Wi-Fi',
+      admin: 'Serve la password dell’amministratore locale',
+    },
   },
 ];
 

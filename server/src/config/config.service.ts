@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { encrypt } from 'unixcrypt';
 import { ActivitiesService } from '../activities/activities.service.js';
 import type { ActivityRef } from '../activities/activities.types.js';
@@ -24,10 +25,12 @@ import type {
 } from './config.dto.js';
 import {
   type ConfigValues,
+  FIELDS,
   validateConfig,
   validateValues,
 } from './config-schema.js';
 import type {
+  AssetRef,
   Configuration,
   DeviceImpact,
   GroupSummary,
@@ -522,6 +525,31 @@ export class ConfigService {
     );
   }
 
+  /** Stores an image by its hash; the same image again is the same asset. */
+  async uploadAsset(data: unknown): Promise<AssetRef> {
+    const contentType = Buffer.isBuffer(data) ? imageType(data) : undefined;
+    if (!Buffer.isBuffer(data) || !contentType) {
+      throw new BadRequestException('Carica un’immagine PNG o JPEG.');
+    }
+    const sha256 = createHash('sha256').update(data).digest('hex');
+    await this.prisma.asset.upsert({
+      where: { sha256 },
+      create: { sha256, contentType, data: new Uint8Array(data) },
+      update: {},
+    });
+    return { sha256 };
+  }
+
+  async asset(
+    sha256: string,
+  ): Promise<{ data: Uint8Array; contentType: string }> {
+    const asset = /^[0-9a-f]{64}$/.test(sha256)
+      ? await this.prisma.asset.findUnique({ where: { sha256 } })
+      : null;
+    if (!asset) throw new NotFoundException('Immagine non trovata.');
+    return asset;
+  }
+
   /** Gives a newly registered device the desired configuration of its place in the tree. */
   async sync(): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
@@ -571,6 +599,7 @@ export class ConfigService {
         };
         checkEffective(after);
         checkAccountNames(before, after);
+        await checkImages(tx, after);
         if (dryRun) throw new DryRun(result);
         await this.saveDesired(tx, after);
         await afterSave?.(tx, after);
@@ -747,6 +776,39 @@ function checkAccountNames(before: State, after: State): void {
         );
       }
     }
+  }
+}
+
+/** By its magic bytes, not by the type the client declares. */
+function imageType(data: Buffer): string | undefined {
+  if (data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) {
+    return 'image/png';
+  }
+  if (data.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))) {
+    return 'image/jpeg';
+  }
+  return undefined;
+}
+
+/** Every image a profile or override names must have been uploaded: a device could not download it. */
+async function checkImages(db: Db, { tree, devices }: State): Promise<void> {
+  const keys = FIELDS.filter((field) => field.image).map((field) => field.key);
+  const named = [
+    ...[...tree.profiles.values()].map((profile) => profile.config),
+    ...[...tree.groups.values()].map((group) => group.overrides),
+    ...devices.map((device) => device.overrides as ConfigValues),
+  ].flatMap((values) =>
+    keys.flatMap((key) => (values[key] ? [[key, values[key]] as const] : [])),
+  );
+  const found = await db.asset.findMany({
+    where: { sha256: { in: named.map(([, sha]) => String(sha)) } },
+    select: { sha256: true },
+  });
+  const missing = named.find(
+    ([, sha]) => !found.some((asset) => asset.sha256 === sha),
+  );
+  if (missing) {
+    throw invalid({ [missing[0]]: 'Immagine non trovata: caricala di nuovo.' });
   }
 }
 
