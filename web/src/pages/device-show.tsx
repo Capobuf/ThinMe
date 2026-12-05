@@ -73,6 +73,7 @@ const CAPABILITIES: Record<string, string> = {
   reboot: 'Riavvio',
   shutdown: 'Spegnimento',
   agent_restart: 'Riavvio dell’agent',
+  assist: 'Assistenza remota',
 };
 
 type Power = 'reboot' | 'shutdown' | 'agent_restart';

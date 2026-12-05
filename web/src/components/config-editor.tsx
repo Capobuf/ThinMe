@@ -71,6 +71,7 @@ const SUBSECTIONS: Record<string, string> = {
   'desktop.keyboard': 'Lingua e area geografica',
   'desktop.screenOff': 'Schermo e alimentazione',
   'desktop.wifi': 'Autorizzazioni',
+  'assist.mode': 'Accesso dalla console',
 };
 
 /** Category of an error key: a field's section; the profile's passwords, then name and policy. */

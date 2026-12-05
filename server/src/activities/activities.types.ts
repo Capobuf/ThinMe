@@ -1,7 +1,13 @@
 import { NamedRef } from '../config/config.types.js';
 
 export type ActivityType =
-  'adopt' | 'config_apply' | 'reboot' | 'shutdown' | 'agent_restart';
+  | 'adopt'
+  | 'config_apply'
+  | 'reboot'
+  | 'shutdown'
+  | 'agent_restart'
+  | 'assist_open'
+  | 'assist_close';
 export type TargetState =
   | 'queued'
   | 'dispatched'

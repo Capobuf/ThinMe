@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -66,6 +67,11 @@ const POWER = {
 } as const;
 type PowerType = keyof typeof POWER;
 const isPower = (type: ActivityType): type is PowerType => type in POWER;
+const carriesConfig = (type: ActivityType) =>
+  type === 'adopt' || type === 'config_apply';
+/** User name of the GNOME Remote Desktop credential; the password is generated for each session. */
+const ASSIST_USER = 'thinme';
+const ASSIST = 'il comando di assistenza';
 
 type Target = ActivityTarget & { activity: Activity };
 
@@ -121,7 +127,7 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
         targets: {
           create: devices.map((device) => ({
             deviceId: device.id,
-            revision: power ? null : device.desiredRevision,
+            revision: carriesConfig(type) ? device.desiredRevision : null,
             // What the device runs now: a reboot or agent restart succeeds only from another one.
             bootId: power ? device.bootId : null,
             sessionId: power ? device.sessionId : null,
@@ -236,31 +242,7 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
     return this.inSerial(async () => {
       const { activityId, targetIds } = await this.prisma.$transaction(
         async (tx) => {
-          const device = await tx.device.findUnique({
-            where: { id: deviceId },
-            include: { targets: { where: { state: { in: OPEN } } } },
-          });
-          if (!device) throw new NotFoundException('Dispositivo non trovato.');
-          if (device.enrollment !== 'adopted') {
-            throw new ConflictException(
-              `Solo un dispositivo adottato riceve ${name} dalla console.`,
-            );
-          }
-          if (device.presence !== 'online') {
-            throw new ConflictException(
-              `Il dispositivo non è online: ${name} non viene accodato.`,
-            );
-          }
-          if (!device.capabilities.includes(type)) {
-            throw new ConflictException(
-              `L’agent di questo dispositivo non supporta ${name}: va aggiornato.`,
-            );
-          }
-          if (device.targets.length > 0) {
-            throw new ConflictException(
-              'Un comando per questo dispositivo è già in corso.',
-            );
-          }
+          const device = await this.ready(tx, deviceId, type, name);
           await tx.auditEvent.create({
             data: { actorId, action: message, targetId: deviceId },
           });
@@ -270,6 +252,119 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
       await this.dispatch(targetIds);
       return { activityId };
     });
+  }
+
+  /**
+   * Assistenza (SPEC 07.5): the device's effective policy must allow it, and a device has one session at a time.
+   * The server generates the session's GNOME Remote Desktop password: it goes to the agent once, with the
+   * command, and stays in the database for the viewer until the session ends.
+   */
+  openAssist(actorId: string, deviceId: string): Promise<ActivityRef> {
+    return this.inSerial(async () => {
+      const { activityId, targetIds } = await this.prisma.$transaction(
+        async (tx) => {
+          const device = await this.ready(tx, deviceId, 'assist', ASSIST);
+          const mode =
+            (device.desiredConfig as ConfigValues | null)?.['assist.mode'] ??
+            'disabled';
+          if (mode === 'disabled') {
+            throw new ForbiddenException(
+              'La configurazione del dispositivo non consente l’assistenza remota.',
+            );
+          }
+          const open = await tx.remoteSession.count({
+            where: { deviceId, endedAt: null },
+          });
+          if (open > 0) {
+            throw new ConflictException(
+              'Una sessione di assistenza è già aperta su questo dispositivo.',
+            );
+          }
+          await tx.auditEvent.create({
+            data: { actorId, action: 'assist.open', targetId: deviceId },
+          });
+          const created = await this.create(tx, 'assist_open', actorId, [
+            device,
+          ]);
+          await tx.remoteSession.create({
+            data: {
+              deviceId,
+              operatorId: actorId,
+              viewOnly: mode === 'view',
+              bootId: device.bootId,
+              targetId: created.targetIds[0]!,
+              password: randomBytes(24).toString('base64url'),
+            },
+          });
+          return created;
+        },
+      );
+      await this.dispatch(targetIds);
+      return { activityId };
+    });
+  }
+
+  /**
+   * Ends the assistance on the device. Also without a session on record: the agent's close is idempotent and
+   * also stops a sharing the server no longer knows about (e.g. opened after the server's own timeout).
+   */
+  closeAssist(actorId: string, deviceId: string): Promise<ActivityRef> {
+    return this.inSerial(async () => {
+      const { activityId, targetIds } = await this.prisma.$transaction(
+        async (tx) => {
+          const device = await this.ready(tx, deviceId, 'assist', ASSIST);
+          await tx.auditEvent.create({
+            data: { actorId, action: 'assist.close', targetId: deviceId },
+          });
+          return this.create(tx, 'assist_close', actorId, [device]);
+        },
+      );
+      await this.dispatch(targetIds);
+      return { activityId };
+    });
+  }
+
+  /** GNOME Remote Desktop does not survive a reboot: a hello from another boot ends the device's session. */
+  async booted(deviceId: string, bootId: string): Promise<void> {
+    await this.prisma.remoteSession.updateMany({
+      where: { deviceId, endedAt: null, bootId: { not: bootId } },
+      data: { endedAt: new Date(), password: null },
+    });
+  }
+
+  /** An adopted, online device whose agent announces the capability, with no command in progress. */
+  private async ready(
+    tx: Prisma.TransactionClient,
+    deviceId: string,
+    capability: string,
+    name: string,
+  ) {
+    const device = await tx.device.findUnique({
+      where: { id: deviceId },
+      include: { targets: { where: { state: { in: OPEN } } } },
+    });
+    if (!device) throw new NotFoundException('Dispositivo non trovato.');
+    if (device.enrollment !== 'adopted') {
+      throw new ConflictException(
+        `Solo un dispositivo adottato riceve ${name} dalla console.`,
+      );
+    }
+    if (device.presence !== 'online') {
+      throw new ConflictException(
+        `Il dispositivo non è online: ${name} non viene accodato.`,
+      );
+    }
+    if (!device.capabilities.includes(capability)) {
+      throw new ConflictException(
+        `L’agent di questo dispositivo non supporta ${name}: va aggiornato.`,
+      );
+    }
+    if (device.targets.length > 0) {
+      throw new ConflictException(
+        'Un comando per questo dispositivo è già in corso.',
+      );
+    }
+    return device;
   }
 
   /**
@@ -365,6 +460,7 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
       },
     });
     await this.updateDevice(target, state, result);
+    await this.endSession(target, state);
     this.changed(deviceId);
     // Not after the agent's own `expired` (e.g. its clock is ahead): the same push would expire again at once.
     if (done && state !== 'expired') await this.realign(null, [deviceId]);
@@ -431,7 +527,7 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
     const { device } = target;
     const { type } = target.activity;
     // Saved again since the target was created: the command carries what is desired now.
-    if (!isPower(type) && target.revision !== device.desiredRevision) {
+    if (carriesConfig(type) && target.revision !== device.desiredRevision) {
       await this.prisma.activityTarget.update({
         where: { id },
         data: { revision: device.desiredRevision },
@@ -448,17 +544,22 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
     } as const;
     const message: CommandMessage = isPower(type)
       ? { ...envelope, type: POWER[type].message, payload: {} }
-      : {
-          ...envelope,
-          type: MESSAGE_TYPE[type],
-          revision: device.desiredRevision,
-          payload: {
-            config: device.desiredConfig as ConfigValues,
-            ...(device.desiredCredentials !== null && {
-              credentials: device.desiredCredentials as unknown as Credentials,
-            }),
-          },
-        };
+      : type === 'assist_open'
+        ? { ...envelope, type: 'assist.open', payload: await this.assist(id) }
+        : type === 'assist_close'
+          ? { ...envelope, type: 'assist.close', payload: {} }
+          : {
+              ...envelope,
+              type: MESSAGE_TYPE[type],
+              revision: device.desiredRevision,
+              payload: {
+                config: device.desiredConfig as ConfigValues,
+                ...(device.desiredCredentials !== null && {
+                  credentials:
+                    device.desiredCredentials as unknown as Credentials,
+                }),
+              },
+            };
     const ttl = Math.ceil((target.expiresAt.getTime() - Date.now()) / 1000);
     if (ttl <= 0) throw new Error('already expired');
     await this.mqtt.client.publishAsync(
@@ -470,6 +571,15 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
       where: { id, state: 'queued' },
       data: { state: 'dispatched' },
     });
+  }
+
+  private async assist(targetId: string) {
+    const { viewOnly, password } =
+      await this.prisma.remoteSession.findUniqueOrThrow({
+        where: { targetId },
+      });
+    if (password === null) throw new Error('assistance session ended');
+    return { viewOnly, username: ASSIST_USER, password };
   }
 
   private watch({ id, expiresAt }: { id: string; expiresAt: Date }): void {
@@ -501,6 +611,7 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
       include: { activity: true },
     });
     await this.updateDevice(target, 'expired', { state: 'expired' });
+    await this.endSession(target, 'expired');
     this.changed(target.deviceId);
     // The push was lost (e.g. the link dropped before the broker noticed): the device may be back by now.
     await this.realign(null, [target.deviceId]);
@@ -565,6 +676,22 @@ export class ActivitiesService implements OnModuleInit, OnModuleDestroy {
       await device.updateMany({
         where: { id, appliedRevision: { lte: revision } },
         data: { configError: result.error!.message },
+      });
+    }
+  }
+
+  /** A session ends when its opening fails or expires, or once the agent closed the assistance. */
+  private async endSession(target: Target, state: ResultState) {
+    const { type } = target.activity;
+    if (type === 'assist_open' && (state === 'failed' || state === 'expired')) {
+      await this.prisma.remoteSession.updateMany({
+        where: { targetId: target.id, endedAt: null },
+        data: { endedAt: new Date(), password: null },
+      });
+    } else if (type === 'assist_close' && state === 'succeeded') {
+      await this.prisma.remoteSession.updateMany({
+        where: { deviceId: target.deviceId, endedAt: null },
+        data: { endedAt: new Date(), password: null },
       });
     }
   }
