@@ -10,7 +10,11 @@ import { MoreHorizontal } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AdoptDialog } from '@/components/adopt-dialog';
-import { ConfigFields, SaveError } from '@/components/config-editor';
+import {
+  ConfigFields,
+  EditorActions,
+  SaveError,
+} from '@/components/config-editor';
 import { useConfigSave, useConfiguration } from '@/hooks/use-config';
 import { MoveDialog } from '@/components/group-dialogs';
 import { groupPath } from '@/lib/groups';
@@ -482,7 +486,7 @@ function DeviceConfiguration({
   }, [draft, setWarnWhen]);
 
   return (
-    <section className="flex max-w-xl flex-col gap-4">
+    <section className="flex flex-col gap-6">
       {configuration.error ? (
         <SaveError error={configuration.error} />
       ) : !configuration.data ? (
@@ -497,17 +501,11 @@ function DeviceConfiguration({
             errors={error?.errors as Record<string, string[]> | undefined}
             readOnly={readOnly}
           />
-          <SaveError error={error} />
-          {draft && (
-            <div className="flex gap-2">
-              <Button
-                disabled={pending}
-                onClick={() => void save({ overrides: draft })}
-              >
-                Salva
-              </Button>
+          {!readOnly && (
+            <EditorActions dirty={!!draft} error={error}>
               <Button
                 variant="outline"
+                disabled={!draft}
                 onClick={() => {
                   reset();
                   setDraft(undefined);
@@ -515,7 +513,13 @@ function DeviceConfiguration({
               >
                 Annulla
               </Button>
-            </div>
+              <Button
+                disabled={!draft || pending}
+                onClick={() => void save({ overrides: draft })}
+              >
+                Salva
+              </Button>
+            </EditorActions>
           )}
           {dialog}
         </>
