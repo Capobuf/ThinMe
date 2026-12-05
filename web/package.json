@@ -22,6 +22,7 @@
     "better-auth": "1.7.29",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",
+    "guacamole-common-js": "1.6.0",
     "lucide-react": "1.87.0",
     "radix-ui": "1.8.1",
     "react": "19.3.1",

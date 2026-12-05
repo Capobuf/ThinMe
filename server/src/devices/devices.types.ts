@@ -1,3 +1,5 @@
+import type { NamedRef } from '../config/config.types.js';
+
 export type Presence = 'unknown' | 'online' | 'offline';
 
 /** The operativo's RDP session as the agent observes it (status.schema.json, status.rdp). */
@@ -59,6 +61,23 @@ export class DeviceSummary {
   pendingLogout!: boolean;
   /** Last RDP session state reported by the agent, with the server time it arrived; null = none yet. */
   rdp!: (RdpStatus & { receivedAt: string }) | null;
+  assist!: AssistSummary;
+}
+
+/** Remote assistance (SPEC 07.5) on one device. */
+export class AssistSummary {
+  /** The policy in the device's desired configuration (assist.mode). */
+  mode!: 'disabled' | 'control' | 'view';
+  /**
+   * The session not ended yet; null = none. opening: the command is in progress; active: the viewer may connect;
+   * closing: its access ended, the device has not confirmed the end of the sharing yet.
+   */
+  session!: {
+    operator: NamedRef | null;
+    viewOnly: boolean;
+    state: 'opening' | 'active' | 'closing';
+    createdAt: string;
+  } | null;
 }
 
 export class EnrollmentCommand {

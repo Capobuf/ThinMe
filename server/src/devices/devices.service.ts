@@ -12,8 +12,14 @@ import { ConsoleEvents } from '../events.js';
 import { MqttService } from '../mqtt.service.js';
 import { PrismaService } from '../prisma.service.js';
 import { validateStatusMessage } from '../protocol.js';
-import type { Device } from '../generated/prisma/client.js';
-import type { DeviceSummary, RdpStatus } from './devices.types.js';
+import type { Device, Prisma } from '../generated/prisma/client.js';
+import type { ConfigValues } from '../config/config-schema.js';
+import type { NamedRef } from '../config/config.types.js';
+import type {
+  AssistSummary,
+  DeviceSummary,
+  RdpStatus,
+} from './devices.types.js';
 import { DEVICE_ROLE, ensureRoles, PENDING_ROLE } from './provisioning.js';
 
 const DEVICE_TOPIC = /^thinme\/v1\/devices\/([0-9a-f-]{36})\/(status|result)$/;
@@ -27,6 +33,16 @@ const CONNECTED: Device['enrollment'][] = [
 ];
 const MAX_STATUS_BYTES = 16 * 1024;
 const RESYNC_DELAY_MS = 5_000;
+// The device's assistance session not ended yet, for its summary.
+const WITH_SESSION = {
+  remoteSessions: {
+    where: { endedAt: null },
+    include: { target: { select: { state: true } } },
+  },
+} satisfies Prisma.DeviceInclude;
+type DeviceWithSession = Prisma.DeviceGetPayload<{
+  include: typeof WITH_SESSION;
+}>;
 
 interface BrokerClient {
   username: string;
@@ -85,15 +101,33 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     const devices = await this.prisma.device.findMany({
       where: { enrollment: { not: 'rejected' } },
       orderBy: { name: 'asc' },
+      include: WITH_SESSION,
     });
-    const tree = await loadTree(this.prisma);
-    return devices.map((device) => summary(device, tree));
+    return this.summaries(devices);
   }
 
   async get(id: string): Promise<DeviceSummary> {
-    const device = await this.prisma.device.findUnique({ where: { id } });
+    const device = await this.prisma.device.findUnique({
+      where: { id },
+      include: WITH_SESSION,
+    });
     if (!device) throw new NotFoundException('Dispositivo non trovato.');
-    return summary(device, await loadTree(this.prisma));
+    return (await this.summaries([device]))[0]!;
+  }
+
+  private async summaries(
+    devices: DeviceWithSession[],
+  ): Promise<DeviceSummary[]> {
+    const tree = await loadTree(this.prisma);
+    const operators = await this.prisma.user.findMany({
+      where: {
+        id: {
+          in: devices.flatMap((d) => d.remoteSessions[0]?.operatorId ?? []),
+        },
+      },
+      select: { id: true, name: true },
+    });
+    return devices.map((device) => summary(device, tree, operators));
   }
 
   changed(id?: string): void {
@@ -261,7 +295,35 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
   }
 }
 
-const summary = (device: Device, tree: Tree): DeviceSummary => ({
+function assistSummary(
+  { desiredConfig, remoteSessions: [session] }: DeviceWithSession,
+  operators: NamedRef[],
+): AssistSummary {
+  return {
+    mode:
+      ((desiredConfig as ConfigValues | null)?.[
+        'assist.mode'
+      ] as AssistSummary['mode']) ?? 'disabled',
+    session: session
+      ? {
+          operator: operators.find((o) => o.id === session.operatorId) ?? null,
+          viewOnly: session.viewOnly,
+          state: session.endReason
+            ? 'closing'
+            : session.target.state === 'succeeded'
+              ? 'active'
+              : 'opening',
+          createdAt: session.createdAt.toISOString(),
+        }
+      : null,
+  };
+}
+
+const summary = (
+  device: DeviceWithSession,
+  tree: Tree,
+  operators: NamedRef[],
+): DeviceSummary => ({
   id: device.id,
   name: device.name,
   enrollment: device.enrollment,
@@ -283,6 +345,7 @@ const summary = (device: Device, tree: Tree): DeviceSummary => ({
   pendingReboot: device.pendingReboot,
   pendingLogout: device.pendingLogout,
   rdp: device.rdp as DeviceSummary['rdp'],
+  assist: assistSummary(device, operators),
 });
 
 const profileRef = (profile?: { id: string; name: string }) =>

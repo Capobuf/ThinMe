@@ -12,7 +12,7 @@ Stato: slice 04 (#4): setup, accesso e utenti con Better Auth, console Refine + 
 | `web/`    | React 19, Vite 8, Refine, shadcn/ui (Radix, preset Nova), Tailwind 4      |
 | `agent/`  | Agent Go per Ubuntu Desktop: enrollment, connessione MQTT su WebSocket, hello e LWT (presenza), comandi di adozione e configurazione; pacchetto `.deb` e script di installazione |
 | `protocol/` | Schema JSON dei messaggi MQTT (v1) e fixture, usati da server e agent   |
-| `deploy/` | Compose di sviluppo: PostgreSQL 18, Mosquitto 2.1 (Dynamic Security), simulatore di agent |
+| `deploy/` | Compose di sviluppo: PostgreSQL 18, Mosquitto 2.1 (Dynamic Security), `guacd` 1.6.0 per il viewer di assistenza, simulatore di agent |
 | `docs/`   | Specifica e regole UI                                                     |
 
 ## Ambiente di sviluppo

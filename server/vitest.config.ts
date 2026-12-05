@@ -18,6 +18,9 @@ export default defineConfig({
       TRUST_PROXY: '',
       // test/global-setup.ts writes a stand-in installer there.
       AGENT_DIST_DIR: join(tmpdir(), 'thinme-test-agent'),
+      // test/assist.e2e-spec.ts plays guacd there.
+      GUACD_HOST: '127.0.0.1',
+      GUACD_PORT: '14822',
     },
     globalSetup: ['test/global-setup.ts'],
     // Test files share the database and the broker.

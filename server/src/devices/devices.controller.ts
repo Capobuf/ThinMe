@@ -151,14 +151,17 @@ export class DevicesController {
     return this.activities.openAssist(request.session!.user.id, id);
   }
 
-  /** Ends the assistance on the device: sharing stopped and the session's credential removed. */
+  /**
+   * Termina: the session's access ends at once; the device stops sharing and removes the credential now or as
+   * soon as it can take the command (the outcome arrives with the activity).
+   */
   @Roles('admin', 'technician')
   @Post('devices/:id/assist/close')
-  @HttpCode(202)
+  @HttpCode(204)
   closeAssist(
     @Req() request: Request,
     @Param('id', ParseUUIDPipe) id: string,
-  ): Promise<ActivityRef> {
+  ): Promise<void> {
     return this.activities.closeAssist(request.session!.user.id, id);
   }
 
