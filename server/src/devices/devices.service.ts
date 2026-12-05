@@ -122,7 +122,8 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       ],
       { qos: 1 },
     );
-    await ensureRoles(this.mqtt.client);
+    // Given the manager role just now: the broker is closing this connection, and the reconnection syncs.
+    if (await ensureRoles(this.mqtt.client)) return;
     await this.reconcile();
     // Changes saved while the server or the broker was away.
     await this.activities.realign(null);

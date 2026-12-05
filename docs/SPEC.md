@@ -2130,7 +2130,7 @@ Canali:
 - **Implementato (TM-05)**:
   - ruolo Dynamic Security `thinme-device` con ACL su `%u`: publish su `status`/`events`/`result`/`logs`, subscribe su `command`, solo del proprio ID;
   - un client per device (username e client ID vincolati al `deviceId`, password casuale), creato dall'enrollment (slice 02) con il ruolo `thinme-pending` (solo publish sul proprio `status`) e passato a `thinme-device` all'approvazione: un device non può subentrare alla sessione di un altro. I ruoli mancanti si creano a ogni connessione del server al broker. Il comando host `cli device` di TM-05 è rimosso;
-  - il server usa l'account admin del plugin: da separare prima della produzione. Il ruolo admin del plugin non può pubblicare sui topic dei dispositivi: dalla slice 04 l'account riceve anche il ruolo `thinme-manager` (publish su `thinme/v1/devices/+/command`), assegnato a ogni connessione.
+  - il server usa l'account admin del plugin: da separare prima della produzione. Il ruolo admin del plugin non può pubblicare sui topic dei dispositivi: dalla slice 04 l'account riceve anche il ruolo `thinme-manager` (publish su `thinme/v1/devices/+/command`), che il server si assegna se manca. Mosquitto applica l'assegnazione chiudendo la connessione: il server non prosegue la sincronizzazione su quella connessione e la riprende alla riconnessione (una sola volta, su un broker nuovo).
 
 **Contenuto dei topic**:
 

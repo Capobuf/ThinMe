@@ -35,9 +35,10 @@ const ROLE_ACLS = {
 
 /**
  * Creates the roles the broker does not have yet and gives the server's account the manager role.
+ * Returns true when it just gave the role: the broker then closes the account's connections to apply it.
  * The client must be subscribed to dynsec responses.
  */
-export async function ensureRoles(client: MqttClient): Promise<void> {
+export async function ensureRoles(client: MqttClient): Promise<boolean> {
   const { roles } = await dynsec<{ roles: string[] }>(client, {
     command: 'listRoles',
   });
@@ -50,11 +51,11 @@ export async function ensureRoles(client: MqttClient): Promise<void> {
   const { client: self } = await dynsec<{
     client: { roles: { rolename: string }[] };
   }>(client, { command: 'getClient', username });
-  if (!self.roles.some((role) => role.rolename === MANAGER_ROLE)) {
-    await dynsec(client, {
-      command: 'addClientRole',
-      username,
-      rolename: MANAGER_ROLE,
-    });
-  }
+  if (self.roles.some((role) => role.rolename === MANAGER_ROLE)) return false;
+  await dynsec(client, {
+    command: 'addClientRole',
+    username,
+    rolename: MANAGER_ROLE,
+  });
+  return true;
 }
