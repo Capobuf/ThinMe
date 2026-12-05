@@ -13,15 +13,22 @@
     "payload"
   ],
   "properties": {
-    "schemaVersion": { "const": 1 },
-    "messageId": { "type": "string", "format": "uuid" },
+    "schemaVersion": {
+      "const": 1
+    },
+    "messageId": {
+      "type": "string",
+      "format": "uuid"
+    },
     "type": {
       "enum": [
         "device.adopt",
         "config.apply",
         "device.reboot",
         "device.shutdown",
-        "agent.restart"
+        "agent.restart",
+        "assist.open",
+        "assist.close"
       ]
     },
     "commandId": {
@@ -29,7 +36,10 @@
       "type": "string",
       "format": "uuid"
     },
-    "timestamp": { "type": "string", "format": "date-time" },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
     "expiresAt": {
       "description": "The agent does not start a command after this time.",
       "type": "string",
@@ -40,37 +50,88 @@
       "type": "integer",
       "minimum": 1
     },
-    "payload": { "type": "object" }
+    "payload": {
+      "type": "object"
+    }
   },
   "allOf": [
     {
       "if": {
-        "properties": { "type": { "enum": ["device.adopt", "config.apply"] } }
-      },
-      "then": {
-        "required": ["revision"],
-        "properties": { "payload": { "$ref": "#/$defs/payload" } }
-      }
-    },
-    {
-      "description": "Reboot, shutdown and agent restart with systemd: no configuration revision. device.reboot succeeds from the next boot (the server checks the new bootId), device.shutdown once systemd accepted the poweroff, agent.restart from the new agent process (the server checks the new sessionId).",
-      "if": {
         "properties": {
           "type": {
-            "enum": ["device.reboot", "device.shutdown", "agent.restart"]
+            "enum": ["device.adopt", "config.apply"]
           }
         }
       },
       "then": {
-        "not": { "required": ["revision"] },
-        "properties": { "payload": { "type": "object", "maxProperties": 0 } }
+        "required": ["revision"],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload"
+          }
+        }
       }
     },
     {
-      "if": { "properties": { "type": { "const": "device.adopt" } } },
+      "description": "Reboot, shutdown and agent restart with systemd: no configuration revision. device.reboot succeeds from the next boot (the server checks the new bootId), device.shutdown once systemd accepted the poweroff, agent.restart from the new agent process (the server checks the new sessionId). assist.close ends a remote assistance session (SPEC 07.4).",
+      "if": {
+        "properties": {
+          "type": {
+            "enum": [
+              "device.reboot",
+              "device.shutdown",
+              "agent.restart",
+              "assist.close"
+            ]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": ["revision"]
+        },
+        "properties": {
+          "payload": {
+            "type": "object",
+            "maxProperties": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "device.adopt"
+          }
+        }
+      },
       "then": {
         "properties": {
-          "payload": { "type": "object", "required": ["config", "credentials"] }
+          "payload": {
+            "type": "object",
+            "required": ["config", "credentials"]
+          }
+        }
+      }
+    },
+    {
+      "description": "Remote assistance (SPEC 07.4): shares the operativo's running GNOME session with GNOME Remote Desktop, with a credential for this session only. No configuration revision.",
+      "if": {
+        "properties": {
+          "type": {
+            "const": "assist.open"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": ["revision"]
+        },
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/assist"
+          }
         }
       }
     }
@@ -84,7 +145,14 @@
           "description": "The complete effective configuration, keyed section.field (server/src/config/config-schema.ts).",
           "type": "object",
           "additionalProperties": {
-            "anyOf": [{ "type": "boolean" }, { "type": "string" }]
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ]
           }
         },
         "credentials": {
@@ -92,8 +160,12 @@
           "type": "object",
           "required": ["adminPasswordHash"],
           "properties": {
-            "adminPasswordHash": { "$ref": "#/$defs/hash" },
-            "userPasswordHash": { "$ref": "#/$defs/hash" }
+            "adminPasswordHash": {
+              "$ref": "#/$defs/hash"
+            },
+            "userPasswordHash": {
+              "$ref": "#/$defs/hash"
+            }
           },
           "additionalProperties": false
         }
@@ -102,6 +174,26 @@
     "hash": {
       "type": "string",
       "pattern": "^\\$6\\$(rounds=[0-9]{4,9}\\$)?[./0-9A-Za-z]{1,16}\\$[./0-9A-Za-z]{86}$"
+    },
+    "assist": {
+      "type": "object",
+      "required": ["viewOnly", "username", "password"],
+      "properties": {
+        "viewOnly": {
+          "description": "Mouse and keyboard of the viewer are ignored.",
+          "type": "boolean"
+        },
+        "username": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        },
+        "password": {
+          "description": "Generated by the manager for this session only; the agent sets it in GNOME Remote Desktop and clears it at assist.close. Never logged.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22,128}$"
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

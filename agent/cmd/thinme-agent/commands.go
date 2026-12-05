@@ -30,6 +30,7 @@ type commandMessage struct {
 	Payload       struct {
 		Config      map[string]any `json:"config"`
 		Credentials *passwords     `json:"credentials"`
+		assistRequest
 	} `json:"payload"`
 }
 
@@ -60,6 +61,9 @@ type resultMessage struct {
 var (
 	uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	hashPattern = regexp.MustCompile(`^\$6\$(rounds=[0-9]{4,9}\$)?[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{86}$`)
+	// The credential goes to a terminal one line each: no line breaks or other control characters.
+	assistUserPattern     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	assistPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{22,128}$`)
 )
 
 // decodeCommand returns the command and an error if it is not one this agent may run.
@@ -85,10 +89,16 @@ func decodeCommand(data []byte) (commandMessage, error) {
 		if c.Type == "device.adopt" && c.Payload.Credentials == nil {
 			return c, fmt.Errorf("password mancanti")
 		}
-	case "device.reboot", "device.shutdown", "agent.restart":
+	case "device.reboot", "device.shutdown", "agent.restart", "assist.close":
 		// A power command never carries configuration.
-		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil {
+		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil || c.Payload.assistRequest != (assistRequest{}) {
 			return c, fmt.Errorf("il comando %s non ha revisione né configurazione", c.Type)
+		}
+	case "assist.open":
+		a := c.Payload.assistRequest
+		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil || a.ViewOnly == nil ||
+			!assistUserPattern.MatchString(a.Username) || !assistPasswordPattern.MatchString(a.Password) {
+			return c, errors.New("richiesta di assistenza non valida")
 		}
 	default:
 		return c, fmt.Errorf("tipo di comando %q non supportato", c.Type)
@@ -337,6 +347,10 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 		if r, final := d.power(ctx, c); final {
 			d.finish(c.CommandID, r)
 		}
+	case "assist.open":
+		d.finish(c.CommandID, d.openAssist(ctx, c))
+	case "assist.close":
+		d.finish(c.CommandID, d.stopAssist(ctx))
 	}
 }
 

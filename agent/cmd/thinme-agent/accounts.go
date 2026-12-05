@@ -36,6 +36,10 @@ func checkHost() error {
 	if _, err := os.Stat(gdmConfigPath); err != nil {
 		return fmt.Errorf("GDM non trovato: %w", err)
 	}
+	return checkTools(tools)
+}
+
+func checkTools(tools []string) error {
 	for _, tool := range tools {
 		if _, err := exec.LookPath(tool); err != nil {
 			return err
@@ -449,8 +453,20 @@ func (d *device) setPasswords(a accountConfig, p passwords) error {
 	field := s.shadow[a.user]
 	locked := strings.HasPrefix(field, "!")
 	hash, mustChange := strings.TrimPrefix(field, "!"), s.mustChange[a.user]
+	u, ok := s.user(a.user)
+	if !ok {
+		return fmt.Errorf("account %s mancante", a.user)
+	}
+	home, err := os.OpenRoot(u.Home)
+	if err != nil {
+		return err
+	}
+	defer home.Close()
+	if err := loginKeyring(home, u.UID, u.GID, a.autologin); err != nil {
+		return fmt.Errorf("portachiavi di %s: %w", a.user, err)
+	}
 	if a.autologin {
-		// Autologin with a locked password (SPEC §01, B1); the login keyring of a password session would stay locked.
+		// Autologin with a locked password (SPEC §01, B1).
 		if !locked {
 			if err := run("", "usermod", "-L", a.user); err != nil {
 				return err
@@ -461,18 +477,6 @@ func (d *device) setPasswords(a accountConfig, p passwords) error {
 			if err := run("", "chage", "-d", time.Now().Format(time.DateOnly), a.user); err != nil {
 				return err
 			}
-		}
-		u, ok := s.user(a.user)
-		if !ok {
-			return fmt.Errorf("account %s mancante", a.user)
-		}
-		home, err := os.OpenRoot(u.Home)
-		if err != nil {
-			return err
-		}
-		defer home.Close()
-		if err := home.Remove(".local/share/keyrings/login.keyring"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
 		}
 		return nil
 	}
@@ -551,4 +555,57 @@ func removeAccount(u passwdEntry) error {
 		return fmt.Errorf("home %s non rimossa: %w", u.Home, errors.Join(err, statErr))
 	}
 	return removeNamed(u.Name)
+}
+
+// The file GNOME writes for a keyring with an empty password: not encrypted, opened without a prompt.
+const plainKeyring = "[keyring]\ndisplay-name=Login\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n"
+
+// loginKeyring gives the operativo the login keyring its login can open (SPEC §01). With autologin nobody types
+// a password, so it is the unencrypted keyring GNOME creates for an empty password: GNOME Remote Desktop,
+// Remmina and Chrome keep their secrets there, on disk, protected only by the permissions of the home. An
+// encrypted one left by a password login could never be unlocked and is replaced. With a password login PAM
+// creates and unlocks an encrypted one: an unencrypted one left by the autologin is removed. gnome-keyring reads
+// a keyring created during a session only at the next login.
+func loginKeyring(home *os.Root, uid, gid int, autologin bool) error {
+	const dir = ".local/share/keyrings"
+	path := dir + "/login.keyring"
+	data, err := home.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	plain := strings.HasPrefix(string(data), "[keyring]\n")
+	if !autologin {
+		if plain {
+			return home.Remove(path)
+		}
+		return nil
+	}
+	if err := home.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	files := map[string]string{dir + "/default": "login"}
+	if !plain {
+		files[path] = plainKeyring
+	}
+	for _, p := range []string{".local", ".local/share", dir} {
+		if err := home.Lchown(p, uid, gid); err != nil {
+			return err
+		}
+	}
+	for p, content := range files {
+		if old, err := home.ReadFile(p); err == nil && string(old) == content {
+			continue
+		}
+		tmp := p + ".thinme"
+		if err := home.WriteFile(tmp, []byte(content), 0o600); err != nil {
+			return err
+		}
+		if err := home.Lchown(tmp, uid, gid); err != nil {
+			return err
+		}
+		if err := home.Rename(tmp, p); err != nil {
+			return err
+		}
+	}
+	return nil
 }

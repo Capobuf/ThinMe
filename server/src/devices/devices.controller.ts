@@ -137,6 +137,31 @@ export class DevicesController {
     return this.activities.power(request.session!.user.id, id, 'agent_restart');
   }
 
+  /**
+   * Assistenza: shares the operativo's session with GNOME Remote Desktop, if the device's configuration allows
+   * it; the outcome arrives with the activity.
+   */
+  @Roles('admin', 'technician')
+  @Post('devices/:id/assist')
+  @HttpCode(202)
+  openAssist(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ActivityRef> {
+    return this.activities.openAssist(request.session!.user.id, id);
+  }
+
+  /** Ends the assistance on the device: sharing stopped and the session's credential removed. */
+  @Roles('admin', 'technician')
+  @Post('devices/:id/assist/close')
+  @HttpCode(202)
+  closeAssist(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ActivityRef> {
+    return this.activities.closeAssist(request.session!.user.id, id);
+  }
+
   /** Aggiungi dispositivo: the install command with a new enrollment token. */
   @Roles('admin')
   @Post('enrollment-tokens')

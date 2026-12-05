@@ -118,6 +118,8 @@ export const ACTIVITY_TYPE: Record<ActivityType, string> = {
   reboot: 'Riavvio',
   shutdown: 'Spegnimento',
   agent_restart: 'Riavvio dell’agent',
+  assist_open: 'Apertura assistenza',
+  assist_close: 'Chiusura assistenza',
 };
 
 export const TARGET_STATE: Record<TargetState, string> = {

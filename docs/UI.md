@@ -299,9 +299,9 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 
 ### 5.6 Viewer di assistenza (11.6, 07, 10) — TM-14 · A/T secondo policy del dispositivo
 
-- Pagina dedicata in-app (non modal piccolo, non app esterna), massimo spazio; barra sottile con nome dispositivo, stato/consenso, sola visualizzazione/controllo, fullscreen, Termina sessione, ritorno al dettaglio.
-- Solo controlli realmente supportati dal backend; nessun secondo login; messaggi per offline, consenso negato, sessione bloccata. Mai interrompere l'RDP operativo.
-- Unattended secondo policy; consenso richiesto mai forzato, e l'operatore non può cambiare la policy per aggirarlo. Niente chat, registrazione, file transfer. L escluso.
+- Pagina dedicata in-app (non modal piccolo, non app esterna), massimo spazio; barra sottile con nome dispositivo, stato, sola visualizzazione/controllo, fullscreen, Termina sessione, ritorno al dettaglio.
+- Solo controlli realmente supportati dal backend; nessun secondo login; messaggi per offline, sessione bloccata. Mai interrompere l'RDP operativo.
+- Unattended secondo policy, senza modalità con consenso (decisione del 05/12, #35); l'operatore non può cambiare la policy. Niente chat, registrazione, file transfer. L escluso.
 
 ### 5.7 Profili: lista (11.7) — TM-07
 
@@ -319,7 +319,7 @@ Pagina a larghezza leggibile, navigazione per sezioni verticali o `Tabs`, mai fo
 3. **Desktop**: sfondo, preferiti, lingua/layout/timezone, autorizzazioni native rete/stampa/alimentazione e preferenze supportate; controllo libero/imposto solo dove reale (05: non gestita / default modificabile / imposto); monitor: preferenze locali e limiti. Non ogni chiave GSettings.
 4. **Applicazioni e Chrome**: catalogo gestito, web app selezionate, modalità di navigazione, URL consentiti/bloccati, homepage/preferiti ove supportati, download/stampa/password, webcam/mic/screen share; hardening base senza decine di toggle.
 5. **Dati e periferiche**: modalità di persistenza mutuamente esclusive con descrizione esplicita (06), N giorni se previsto, testo esplicito sulla perdita dati, toggle avviso all'utente; sessioni browser; USB storage vietato/sola lettura/lettura-scrittura con redirezione RDP subordinata; avvisi mirati su pulizia e cambio policy. Toggle download non duplicato: rimanda alla policy browser (06).
-6. **Assistenza e aggiornamenti**: abilitazione, consenso o unattended, modalità supportate; update automatico/manuale/sospeso, finestra, eventuale reboot; logging default se previsto. Nessuna duplicazione di retention globale o ruoli.
+6. **Assistenza e aggiornamenti**: assistenza remota disattivata, controllo o sola visualizzazione (#35, categoria «Assistenza remota» anche in gruppo e dispositivo); update automatico/manuale/sospeso, finestra, eventuale reboot; logging default se previsto. Nessuna duplicazione di retention globale o ruoli.
 
 **Salva e applica**: validazione → anteprima impatto solo per modifiche rilevanti (numero dispositivi, online/offline, campi cambiati, restart/logout/reboot, rischi distruttivi) → conferma → nuova revisione → propagazione event-driven. Nessuna promessa di applicazione istantanea agli offline; stato per dispositivo in Attività/Dispositivi. Nessun motore draft/publish salvo esigenza; Annulla e avviso dirty.
 

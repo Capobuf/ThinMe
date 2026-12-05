@@ -17,6 +17,7 @@ import { MqttService } from '../src/mqtt.service.js';
 import { PrismaService } from '../src/prisma.service.js';
 import {
   type CommandMessage,
+  type Credentials,
   validateCommandMessage,
 } from '../src/protocol.js';
 import {
@@ -31,6 +32,8 @@ import {
 
 const ADMIN_PASSWORD = 'admin password 2026';
 const USER_PASSWORD = 'utente 2026';
+const credentials = (command: CommandMessage) =>
+  (command.payload as { credentials: Credentials }).credentials;
 const topic = (id: string, kind: string) => `thinme/v1/devices/${id}/${kind}`;
 const envelope = (type: string, rest: object) =>
   JSON.stringify({
@@ -260,7 +263,7 @@ describe('adoption, commands and configuration push', () => {
       payload: { config: DEFAULT_CONFIG },
     });
     expect(
-      verify(ADMIN_PASSWORD, command!.payload.credentials!.adminPasswordHash),
+      verify(ADMIN_PASSWORD, credentials(command!).adminPasswordHash),
     ).toBe(true);
     expect(await target(activityId)).toMatchObject({ state: 'dispatched' });
     expect(JSON.stringify(await device(first.deviceId))).not.toContain('$6$');
@@ -352,9 +355,9 @@ describe('adoption, commands and configuration push', () => {
       revision: desiredRevision,
       payload: { config: { 'session.autologin': false } },
     });
-    expect(
-      verify(USER_PASSWORD, push.payload.credentials!.userPasswordHash!),
-    ).toBe(true);
+    expect(verify(USER_PASSWORD, credentials(push).userPasswordHash!)).toBe(
+      true,
+    );
 
     await agent.answer(push.commandId, { state: 'accepted' });
     await agent.answer(push.commandId, {
@@ -541,6 +544,186 @@ describe('adoption, commands and configuration push', () => {
       expect(after[key], key).toEqual(before[key]);
     }
     expect(await audits()).toBe(3);
+  });
+
+  it('opens remote assistance only as the configuration allows, one session at a time, never exposing its credential', async () => {
+    const assist = (action: '' | '/close' = '', cookie = technician) =>
+      http()
+        .post(`/api/devices/${first.deviceId}/assist${action}`)
+        .set('Cookie', cookie);
+    const viewer = await login(app, 'viewer@example.test', password);
+    await assist('', viewer).expect(403);
+    await assist('/close', viewer).expect(403);
+    // The agent connected in the previous test cannot share the session.
+    expect((await assist().expect(409)).body.message).toMatch(/agent/);
+    await disconnect(agents.at(-1)!, first.deviceId);
+    expect((await assist().expect(409)).body.message).toMatch(/online/);
+    const hello = {
+      capabilities: ['adoption', 'reboot', 'assist'],
+      adopted: true,
+      appliedRevision: (await device(first.deviceId)).desiredRevision,
+    };
+    const bootId = randomUUID();
+    let agent = await connectAgent(first, { ...hello, bootId });
+    expect((await assist().expect(403)).body.message).toMatch(/consente/);
+    const answered = new Set<string>();
+    const answer = async (...payloads: object[]) => {
+      const command = await vi.waitFor(() => {
+        const next = agent.commands.find((c) => !answered.has(c.commandId));
+        expect(next).toBeDefined();
+        return next!;
+      });
+      answered.add(command.commandId);
+      for (const payload of payloads) {
+        await agent.answer(command.commandId, payload);
+      }
+      return command;
+    };
+    /** The policy is configuration: the device gets it like any other change. */
+    const allow = async (mode: string) => {
+      await save(
+        `devices/${first.deviceId}/configuration`,
+        { overrides: { 'assist.mode': mode } },
+        204,
+      );
+      await answer({ state: 'succeeded' });
+      const { desiredRevision } = await device(first.deviceId);
+      await vi.waitFor(async () =>
+        expect((await device(first.deviceId)).appliedRevision).toBe(
+          desiredRevision,
+        ),
+      );
+      hello.appliedRevision = desiredRevision; // what the agent reports when it connects again
+    };
+    const sessions = () =>
+      prisma.remoteSession.findMany({
+        where: { deviceId: first.deviceId },
+        orderBy: { createdAt: 'asc' },
+      });
+    const visible = async () =>
+      JSON.stringify([
+        await get('activities'),
+        await get(`devices/${first.deviceId}`),
+        await get(`devices/${first.deviceId}/configuration`),
+        await prisma.auditEvent.findMany(),
+      ]);
+
+    // View only: the command carries the session's own credential, sent once.
+    await allow('view');
+    const viewOnly = (await assist().expect(202)).body as ActivityRef;
+    const open = await answer();
+    expect(validateCommandMessage(open), 'schema').toBe(true);
+    expect(open).toMatchObject({
+      type: 'assist.open',
+      commandId: (await target(viewOnly.activityId)).id,
+      retained: false,
+      payload: { viewOnly: true, username: 'thinme' },
+    });
+    expect(open).not.toHaveProperty('revision');
+    const secret = (open.payload as { password: string }).password;
+    expect(secret).toMatch(/^[\w-]{32}$/);
+    await assist('/close').expect(409); // one command at a time
+    await agent.answer(open.commandId, { state: 'accepted' });
+    await agent.answer(open.commandId, { state: 'running', phase: 'apply' });
+    await agent.answer(open.commandId, { state: 'succeeded' });
+    await vi.waitFor(async () =>
+      expect((await target(viewOnly.activityId)).state).toBe('succeeded'),
+    );
+    expect((await assist('', admin).expect(409)).body.message).toMatch(
+      /aperta/,
+    );
+    expect(await sessions()).toEqual([
+      expect.objectContaining({
+        operatorId: (await prisma.user.findFirstOrThrow({
+          where: { email: 'tech@example.test' },
+        }))!.id,
+        viewOnly: true,
+        bootId,
+        password: secret,
+        endedAt: null,
+      }),
+    ]);
+    expect(await visible()).not.toContain(secret);
+
+    // Closed by the agent: the credential is gone from the server too.
+    const closed = (await assist('/close', admin).expect(202))
+      .body as ActivityRef;
+    expect(
+      await answer({ state: 'accepted' }, { state: 'succeeded' }),
+    ).toMatchObject({ type: 'assist.close', payload: {} });
+    await vi.waitFor(async () =>
+      expect((await target(closed.activityId)).state).toBe('succeeded'),
+    );
+    expect(await sessions()).toEqual([
+      expect.objectContaining({ password: null, endedAt: expect.any(Date) }),
+    ]);
+
+    // Control: a session that could not open ends at once, and one never accepted expires.
+    await allow('control');
+    const before = await device(first.deviceId);
+    await assist().expect(202);
+    expect(
+      await answer(
+        { state: 'accepted' },
+        {
+          state: 'failed',
+          phase: 'preflight',
+          error: { code: 'preflight', message: 'nessuna sessione grafica' },
+        },
+      ),
+    ).toMatchObject({ payload: { viewOnly: false } });
+    await vi.waitFor(async () =>
+      expect((await sessions()).at(-1)).toMatchObject({ password: null }),
+    );
+    const lost = (await assist().expect(202)).body as ActivityRef;
+    const { commandId: lostId } = await answer();
+    await prisma.activityTarget.updateMany({
+      where: { activityId: lost.activityId },
+      data: { expiresAt: new Date(Date.now() - 31_000) },
+    });
+    await app.get(ActivitiesService).onModuleInit();
+    await vi.waitFor(async () =>
+      expect((await target(lost.activityId)).state).toBe('expired'),
+    );
+    expect((await sessions()).at(-1)).toMatchObject({ password: null });
+    expect(agent.commands.filter((c) => c.commandId === lostId)).toHaveLength(
+      1,
+    );
+
+    // A reconnection keeps the session; a new boot ends it.
+    await assist().expect(202);
+    await answer({ state: 'accepted' }, { state: 'succeeded' });
+    await vi.waitFor(async () =>
+      expect((await sessions()).at(-1)!.password).not.toBeNull(),
+    );
+    await disconnect(agent, first.deviceId);
+    agent = await connectAgent(first, { ...hello, bootId });
+    expect((await sessions()).at(-1)).toMatchObject({ endedAt: null });
+    await disconnect(agent, first.deviceId);
+    agent = await connectAgent(first, { ...hello, bootId: randomUUID() });
+    await vi.waitFor(async () =>
+      expect((await sessions()).at(-1)).toMatchObject({
+        password: null,
+        endedAt: expect.any(Date),
+      }),
+    );
+
+    const after = await device(first.deviceId);
+    for (const key of [
+      'enrollment',
+      'desiredRevision',
+      'receivedRevision',
+      'appliedRevision',
+      'configError',
+    ] as const) {
+      expect(after[key], key).toEqual(before[key]);
+    }
+    const audits = async (action: string) =>
+      prisma.auditEvent.count({
+        where: { action, targetId: first.deviceId },
+      });
+    expect(await audits('assist.open')).toBe(4);
+    expect(await audits('assist.close')).toBe(1);
   });
 
   it('shuts down and restarts the agent of one device, verified by the agent, never repeated', async () => {

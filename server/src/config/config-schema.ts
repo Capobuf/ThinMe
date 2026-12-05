@@ -13,6 +13,7 @@ export const SECTIONS = {
   session: 'Sessione e account',
   rdp: 'Connessione RDP',
   desktop: 'Desktop e autorizzazioni',
+  assist: 'Assistenza remota',
 } as const;
 
 export interface ConfigField {
@@ -366,6 +367,19 @@ export const FIELDS: ConfigField[] = [
     options: {
       allowed: 'L’utente si collega e attiva o disattiva il Wi-Fi',
       admin: 'Serve la password dell’amministratore locale',
+    },
+  },
+  {
+    key: 'assist.mode',
+    section: 'assist',
+    label: 'Assistenza remota',
+    description:
+      'Amministratori e tecnici vedono la sessione dell’utente dalla console, senza che gli venga chiesta conferma. Serve l’utente collegato con lo schermo sbloccato.',
+    default: 'disabled',
+    options: {
+      disabled: 'Disattivata',
+      control: 'Visualizzazione e controllo',
+      view: 'Solo visualizzazione',
     },
   },
 ];

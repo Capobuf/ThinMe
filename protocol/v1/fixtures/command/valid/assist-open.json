@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "messageId": "3d5f7a9c-1b2e-4c4d-8f6a-5b7c9d1e3f86",
+  "type": "assist.open",
+  "commandId": "6a8c0e2f-4b3d-4f5e-9c7a-9e1a3d5f7b19",
+  "timestamp": "2026-12-05T18:10:00Z",
+  "expiresAt": "2026-12-05T18:11:00Z",
+  "payload": {
+    "viewOnly": true,
+    "username": "thinme",
+    "password": "a1B2c3D4e5F6g7H8i9J0kLmN"
+  }
+}

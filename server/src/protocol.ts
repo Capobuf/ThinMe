@@ -50,10 +50,14 @@ export type CommandMessage =
       'device.adopt' | 'config.apply',
       { config: ConfigValues; credentials?: Credentials }
     > & { revision: number })
-  // A power command carries no configuration revision.
+  // Power commands and assistance carry no configuration revision.
   | (Command<
-      'device.reboot' | 'device.shutdown' | 'agent.restart',
+      'device.reboot' | 'device.shutdown' | 'agent.restart' | 'assist.close',
       Record<string, never>
+    > & { revision?: never })
+  | (Command<
+      'assist.open',
+      { viewOnly: boolean; username: string; password: string }
     > & { revision?: never });
 
 export type ResultState =
