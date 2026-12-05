@@ -149,7 +149,7 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 | `/login` | Accesso | pubblica |
 | `/` | Panoramica | A/T/L |
 | `/devices` | Dispositivi (tab Dispositivi e Richieste) | A/T/L; Aggiungi, approva, rifiuta, revoca solo A |
-| `/devices/:id` | Dettaglio dispositivo: identità, posizione e Configurazione (slice 03) | A/T/L; Sposta e override solo A |
+| `/devices/:id` | Dettaglio dispositivo: tab Riepilogo, Configurazione, Attività (`?tab=configuration`, `?tab=activities`) | A/T/L; Sposta e override solo A |
 | `/profiles` | Profili | A/T/L; Nuovo ed Elimina solo A |
 | `/profiles/new`, `/profiles/:id` | Editor profilo | modifica A; T/L in sola lettura |
 | `/settings` | Impostazioni › Generali (modifica solo A) | A/T/L |
@@ -282,6 +282,8 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
   Senza dati: "Nessuno stato ricevuto".
 
 - **Stato (slice 06, #6)**: fra le funzioni dell'agent "Desktop e autorizzazioni". "Sul dispositivo" mostra Nuovo accesso richiesto quando una parte della configurazione vale dal prossimo accesso dell'operativo, con una frase che lo spiega (con l'accesso automatico: dopo il riavvio), e Agent da aggiornare se l'agent non conosce la sezione desktop.
+
+- **Stato (#61)**: sotto il titolo una riga con stato live, percorso del gruppo (link alla lista filtrata), profilo (link all'editor) e versione dell'agent. Azioni nell'header: Sincronizza (A e T, adottati), menu `…` "Altre azioni" con Sposta (A), Adotta (A, primaria, per ultima). Assistenza arriverà come primaria al posto di Adotta, i comandi di alimentazione nel menu. `Tabs` con la scheda nella query (`?tab=`, una voce di cronologia per scheda, attivazione manuale da tastiera): **Riepilogo** con tre pannelli (Stato e identità con sessione RDP e, sotto un separatore, funzioni dell'agent, identificativo e data di richiesta; Configurazione con revisioni, stato sul dispositivo ed errore; Attività recenti), **Configurazione** (solo con configurazione, come slice 03–06) e **Attività** (la tabella di Attività filtrata sul dispositivo). Cambiare scheda con modifiche non salvate chiede conferma; gli aggiornamenti SSE non cambiano scheda né bozza. Hardware e rete, Software e Log arrivano con #38, #39, #41.
 
 - **Header**: nome, breadcrumb gruppo, stato connessione, ultima comunicazione. Azione primaria Assistenza (se abilitata dalla policy e consentita al ruolo); menu azioni strutturate: sincronizza, inventario, diagnostica, riavvia agent, power (riavvia/spegni/WoL), update, Debug live, sposta, rimuovi/revoca (A). Niente remote terminal o file manager; solo dati e permessi effettivi, nessuna icona inattiva.
 - **Riepilogo** (key-value, non mini-card): identità/OS/agent, IP e rete essenziali, profilo/origine/revisione, stato RDP, conformità, ultimo errore, ultimo reboot/cleanup, update/reboot richiesto, attività recenti.

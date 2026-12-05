@@ -6,8 +6,9 @@ import {
   useShow,
   useWarnAboutChange,
 } from '@refinedev/core';
+import { MoreHorizontal } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { AdoptDialog } from '@/components/adopt-dialog';
 import { ConfigFields, SaveError } from '@/components/config-editor';
 import { useConfigSave, useConfiguration } from '@/hooks/use-config';
@@ -18,7 +19,27 @@ import {
   ListViewHeader,
 } from '@/components/refine-ui/views/list-view';
 import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {
   ACTIVITY_TYPE,
   ADOPTABLE,
@@ -39,7 +60,7 @@ import type {
   Enrollment,
 } from '../../../server/src/devices/devices.types';
 import { useLiveDevices } from '../hooks/use-live-devices';
-import { TargetStatus } from './activities';
+import { ActivityTable, TargetStatus } from './activities';
 import { DateTime, LastSeen, PresenceLabel, StaleNotice } from './devices';
 
 const CAPABILITIES: Record<string, string> = {
@@ -55,18 +76,20 @@ const CONFIGURED: Enrollment[] = [
   'failed',
 ];
 
+const TABS = ['summary', 'configuration', 'activities'];
+
 function Item({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
       <dt className="text-muted-foreground">{label}</dt>
-      <dd>{children}</dd>
+      <dd className="min-w-0 break-words">{children}</dd>
     </>
   );
 }
 
 /**
- * Device detail (UI.md §5.5): identity, OS and agent, place in the tree, lifecycle and configuration
- * state (desired, received, applied), recent activities.
+ * Device detail (UI.md §5.5): header with presence, place in the tree, profile and the actions the role
+ * allows; tabs Riepilogo, Configurazione and Attività, the selected one in `?tab=`.
  */
 export function DeviceShow() {
   const live = useLiveDevices();
@@ -84,52 +107,113 @@ export function DeviceShow() {
   const [adopting, setAdopting] = useState(false);
   const sync = useCustomMutation<ActivityRef>();
   const configured = !!device && CONFIGURED.includes(device.enrollment);
+  const path = device && groupPath(groups, device.groupId);
+  // A pushed entry per tab, so Back returns to the previous tab; an unknown or unavailable tab shows the summary.
+  const [params, setParams] = useSearchParams();
+  const requested = params.get('tab') ?? 'summary';
+  const tab =
+    TABS.includes(requested) && (requested !== 'configuration' || configured)
+      ? requested
+      : 'summary';
 
   return (
     <ListView>
-      <ListViewHeader
-        title={device?.name ?? 'Dispositivo'}
-        actions={
-          device && (
-            <div className="flex gap-2">
-              {access?.can && ADOPTABLE.includes(device.enrollment) && (
-                <Button onClick={() => setAdopting(true)}>Adotta</Button>
-              )}
-              {syncAccess?.can && device.enrollment === 'adopted' && (
-                <Button
-                  variant="outline"
-                  disabled={sync.mutation.isPending}
-                  onClick={() =>
-                    sync.mutate({
-                      url: `/api/devices/${device.id}/sync`,
-                      method: 'post',
-                      values: {},
-                      successNotification: {
-                        type: 'success',
-                        message: 'Sincronizzazione richiesta',
-                        description:
-                          'L’esito compare nelle attività del dispositivo.',
-                      },
-                      errorNotification: (error?: HttpError) => ({
-                        type: 'error',
-                        message: 'Sincronizzazione non avviata',
-                        description: error?.message,
-                      }),
-                    })
-                  }
+      <div className="flex flex-col gap-1">
+        <ListViewHeader
+          title={device?.name ?? 'Dispositivo'}
+          actions={
+            device && (
+              <>
+                {syncAccess?.can && device.enrollment === 'adopted' && (
+                  <Button
+                    variant="outline"
+                    disabled={sync.mutation.isPending}
+                    onClick={() =>
+                      sync.mutate({
+                        url: `/api/devices/${device.id}/sync`,
+                        method: 'post',
+                        values: {},
+                        successNotification: {
+                          type: 'success',
+                          message: 'Sincronizzazione richiesta',
+                          description:
+                            'L’esito compare nelle attività del dispositivo.',
+                        },
+                        errorNotification: (error?: HttpError) => ({
+                          type: 'error',
+                          message: 'Sincronizzazione non avviata',
+                          description: error?.message,
+                        }),
+                      })
+                    }
+                  >
+                    Sincronizza
+                  </Button>
+                )}
+                {access?.can && (
+                  <DropdownMenu>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            aria-label="Altre azioni"
+                          >
+                            <MoreHorizontal aria-hidden />
+                          </Button>
+                        </DropdownMenuTrigger>
+                      </TooltipTrigger>
+                      <TooltipContent>Altre azioni</TooltipContent>
+                    </Tooltip>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => setMoving(true)}>
+                        Sposta
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {access?.can && ADOPTABLE.includes(device.enrollment) && (
+                  <Button onClick={() => setAdopting(true)}>Adotta</Button>
+                )}
+              </>
+            )
+          }
+        />
+        {device && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+            <PresenceLabel presence={device.presence} />
+            {path && (
+              <>
+                <span aria-hidden>·</span>
+                <Link
+                  to={`/devices?group=${device.groupId}`}
+                  className="hover:text-foreground hover:underline"
                 >
-                  Sincronizza
-                </Button>
-              )}
-              {access?.can && (
-                <Button variant="outline" onClick={() => setMoving(true)}>
-                  Sposta
-                </Button>
-              )}
-            </div>
-          )
-        }
-      />
+                  {path}
+                </Link>
+              </>
+            )}
+            <span aria-hidden>·</span>
+            {device.profile ? (
+              <Link
+                to={`/profiles/${device.profile.id}`}
+                className="hover:text-foreground hover:underline"
+              >
+                Profilo {device.profile.name}
+              </Link>
+            ) : (
+              <span>Senza profilo</span>
+            )}
+            {device.agentVersion && (
+              <>
+                <span aria-hidden>·</span>
+                <span>Agent {device.agentVersion}</span>
+              </>
+            )}
+          </div>
+        )}
+      </div>
       <StaleNotice live={live} />
       {isError ? (
         <div role="alert" className="rounded-lg border px-4 py-3 text-sm">
@@ -143,76 +227,36 @@ export function DeviceShow() {
           </Button>
         </div>
       ) : isLoading || !device ? (
-        <Skeleton className="h-64 max-w-2xl" />
+        <Skeleton className="h-64" />
       ) : (
         <>
-          <dl className="grid max-w-2xl grid-cols-[12rem_1fr] gap-x-6 gap-y-3 text-sm">
-            <Item label="Stato">
-              <PresenceLabel presence={device.presence} />
-            </Item>
-            <Item label="Ultimo contatto">
-              <LastSeen device={device} />
-            </Item>
-            <Item label="Adozione">
-              <span
-                className={cn(
-                  device.enrollment === 'failed' && 'text-destructive',
-                )}
-              >
-                {ENROLLMENT[device.enrollment]}
-              </span>
-            </Item>
-            <Item label="Gruppo">
-              {groupPath(groups, device.groupId) || '—'}
-            </Item>
-            <Item label="Profilo">
-              {device.profile?.name ?? 'Senza profilo'}
-            </Item>
-            <Item label="Configurazione desiderata">
-              {device.desiredRevision === 0
-                ? 'Nessuna'
-                : `Revisione ${device.desiredRevision}` +
-                  (device.profile ? '' : ' (ultima valida, senza profilo)')}
-            </Item>
-            {device.enrollment === 'adopted' && (
-              <Item label="Sul dispositivo">
-                {configState(device)} · ricevuta revisione{' '}
-                {device.receivedRevision}, applicata revisione{' '}
-                {device.appliedRevision}
-                {device.pendingLogout &&
-                  '. La sessione dell’account operativo riceve le modifiche al prossimo accesso: con l’accesso automatico, dopo il riavvio.'}
-              </Item>
+          <Tabs
+            value={tab}
+            // Automatic activation selects on mousedown and again on focus: two history entries per click.
+            activationMode="manual"
+            onValueChange={(value) =>
+              setParams(value === 'summary' ? {} : { tab: value })
+            }
+          >
+            <TabsList>
+              <TabsTrigger value="summary">Riepilogo</TabsTrigger>
+              {configured && (
+                <TabsTrigger value="configuration">Configurazione</TabsTrigger>
+              )}
+              <TabsTrigger value="activities">Attività</TabsTrigger>
+            </TabsList>
+            <TabsContent value="summary" className="mt-2">
+              <Summary device={device} />
+            </TabsContent>
+            {configured && (
+              <TabsContent value="configuration" className="mt-2">
+                <DeviceConfiguration id={device.id} readOnly={!access?.can} />
+              </TabsContent>
             )}
-            {device.enrollment === 'adopted' && (
-              <Item label="Sessione RDP">
-                <RdpSession device={device} />
-              </Item>
-            )}
-            {device.configError && (
-              <Item label="Ultimo errore">
-                <span className="text-destructive">{device.configError}</span>
-              </Item>
-            )}
-            <Item label="Hostname">{device.hostname ?? '—'}</Item>
-            <Item label="IP">{device.addresses.join(', ') || '—'}</Item>
-            <Item label="Sistema operativo">{device.osName ?? '—'}</Item>
-            <Item label="Versione agent">{device.agentVersion ?? '—'}</Item>
-            <Item label="Funzioni dell'agent">
-              {device.capabilities
-                .map((capability) => CAPABILITIES[capability] ?? capability)
-                .join(', ') || 'Nessuna funzione aggiuntiva'}
-            </Item>
-            <Item label="Identificativo">
-              <span className="font-mono text-xs">{device.id}</span>
-            </Item>
-            <Item label="Richiesta">
-              <DateTime value={device.createdAt} />
-            </Item>
-          </dl>
-          {configured && <RecentActivities deviceId={device.id} />}
-          {configured && (
-            <DeviceConfiguration id={device.id} readOnly={!access?.can} />
-          )}
+            <TabsContent value="activities" className="mt-2">
+              <ActivityTable deviceId={device.id} />
+            </TabsContent>
+          </Tabs>
           {adopting && (
             <AdoptDialog
               device={device}
@@ -233,6 +277,88 @@ export function DeviceShow() {
         </>
       )}
     </ListView>
+  );
+}
+
+/** Riepilogo: state and identity with the RDP session, configuration state, latest activities. */
+function Summary({ device }: { device: DeviceSummary }) {
+  const adopted = device.enrollment === 'adopted';
+  return (
+    <div className="grid items-start gap-4 xl:grid-cols-2">
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle>Stato e identità</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2">
+            <Item label="Ultimo contatto">
+              <LastSeen device={device} />
+            </Item>
+            <Item label="Adozione">
+              <span
+                className={cn(
+                  device.enrollment === 'failed' && 'text-destructive',
+                )}
+              >
+                {ENROLLMENT[device.enrollment]}
+              </span>
+            </Item>
+            {adopted && (
+              <Item label="Sessione RDP">
+                <RdpSession device={device} />
+              </Item>
+            )}
+            <Item label="Hostname">{device.hostname ?? '—'}</Item>
+            <Item label="IP">{device.addresses.join(', ') || '—'}</Item>
+            <Item label="Sistema operativo">{device.osName ?? '—'}</Item>
+          </dl>
+          <Separator />
+          <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2 text-xs">
+            <Item label="Funzioni dell'agent">
+              {device.capabilities
+                .map((capability) => CAPABILITIES[capability] ?? capability)
+                .join(', ') || 'Nessuna funzione aggiuntiva'}
+            </Item>
+            <Item label="Identificativo">
+              <span className="font-mono">{device.id}</span>
+            </Item>
+            <Item label="Richiesta">
+              <DateTime value={device.createdAt} />
+            </Item>
+          </dl>
+        </CardContent>
+      </Card>
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle>Configurazione</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2">
+            <Item label="Desiderata">
+              {device.desiredRevision === 0
+                ? 'Nessuna'
+                : `Revisione ${device.desiredRevision}` +
+                  (device.profile ? '' : ' (ultima valida, senza profilo)')}
+            </Item>
+            {adopted && (
+              <Item label="Sul dispositivo">
+                {configState(device)} · ricevuta revisione{' '}
+                {device.receivedRevision}, applicata revisione{' '}
+                {device.appliedRevision}
+                {device.pendingLogout &&
+                  '. La sessione dell’account operativo riceve le modifiche al prossimo accesso: con l’accesso automatico, dopo il riavvio.'}
+              </Item>
+            )}
+            {device.configError && (
+              <Item label="Ultimo errore">
+                <span className="text-destructive">{device.configError}</span>
+              </Item>
+            )}
+          </dl>
+        </CardContent>
+      </Card>
+      <RecentActivities deviceId={device.id} />
+    </div>
   );
 }
 
@@ -282,51 +408,55 @@ function RecentActivities({ deviceId }: { deviceId: string }) {
     pagination: { pageSize: 5 },
   });
   return (
-    <section className="flex max-w-2xl flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Attività recenti</h2>
+    <Card size="sm" className="xl:col-span-2">
+      <CardHeader>
+        <CardTitle>Attività recenti</CardTitle>
         {result.data.length > 0 && (
-          <Button variant="link" asChild>
-            <Link to={`/activities?device=${deviceId}`}>Tutte le attività</Link>
-          </Button>
+          <CardAction>
+            <Button variant="link" size="sm" className="h-auto p-0" asChild>
+              <Link to="?tab=activities">Tutte le attività</Link>
+            </Button>
+          </CardAction>
         )}
-      </div>
-      {query.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {query.error.message}
-        </p>
-      ) : query.isLoading ? (
-        <Skeleton className="h-24" />
-      ) : result.data.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nessuna attività.</p>
-      ) : (
-        <ul className="flex flex-col divide-y rounded-md border text-sm">
-          {result.data.map((activity) => {
-            const target = activity.targets.find(
-              (t) => t.device.id === deviceId,
-            )!;
-            return (
-              <li
-                key={activity.id}
-                className="grid grid-cols-[18rem_1fr] gap-4 px-4 py-3"
-              >
-                <div className="flex flex-col">
-                  <span className="font-medium">
-                    {ACTIVITY_TYPE[activity.type]}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    <DateTime value={activity.createdAt} /> ·{' '}
-                    {activity.actor?.name ?? 'Sistema'} · revisione{' '}
-                    {target.revision}
-                  </span>
-                </div>
-                <TargetStatus target={target} />
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
+      </CardHeader>
+      <CardContent>
+        {query.isError ? (
+          <p role="alert" className="text-destructive">
+            {query.error.message}
+          </p>
+        ) : query.isLoading ? (
+          <Skeleton className="h-24" />
+        ) : result.data.length === 0 ? (
+          <p className="text-muted-foreground">Nessuna attività.</p>
+        ) : (
+          <ul className="flex flex-col divide-y">
+            {result.data.map((activity) => {
+              const target = activity.targets.find(
+                (t) => t.device.id === deviceId,
+              )!;
+              return (
+                <li
+                  key={activity.id}
+                  className="grid grid-cols-[22rem_1fr] gap-4 py-2 first:pt-0 last:pb-0"
+                >
+                  <div className="flex flex-col">
+                    <span className="font-medium">
+                      {ACTIVITY_TYPE[activity.type]}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      <DateTime value={activity.createdAt} /> ·{' '}
+                      {activity.actor?.name ?? 'Sistema'} · revisione{' '}
+                      {target.revision}
+                    </span>
+                  </div>
+                  <TargetStatus target={target} />
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -353,7 +483,6 @@ function DeviceConfiguration({
 
   return (
     <section className="flex max-w-xl flex-col gap-4">
-      <h2 className="text-lg font-semibold">Configurazione</h2>
       {configuration.error ? (
         <SaveError error={configuration.error} />
       ) : !configuration.data ? (
