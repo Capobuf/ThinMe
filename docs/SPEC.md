@@ -364,7 +364,7 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
   - Con il flag "uscita consentita" (§01), accesso a GNOME senza chiudere la sessione RDP.
 - **Credenziali.** Login RDP interattivo per default; il profilo può abilitare "Ricorda password". Le credenziali le inserisce l'utente; se salvate, restano solo sul dispositivo, protette, e non vanno mai al server ThinMe. Nessun vault centralizzato.
 - **Interfaccia.** Nessun editor di hotkey: si usano le combinazioni standard del client. Assistenza nella schermata di errore solo se fattibile, senza dipendenze RMM obbligatorie.
-- **Rilancio immediato.** Dopo un logoff o una disconnessione dalla sessione RDS il client ritenta subito, senza mostrare il desktop locale (richiesta dell'utente, C3). Lo gestisce un'unità systemd utente con `Restart=always` e `RestartSec=0`.
+- **Rilancio immediato.** Dopo un logoff o una disconnessione dalla sessione RDS il client ritenta subito, senza mostrare il desktop locale (richiesta dell'utente, C3). Lo gestisce un'unità systemd utente con `Restart=always` e `RestartSec=0`. Dalla slice 05 si ferma dopo 4 avvii in un minuto e riprende dopo 2 minuti (G-26), da confermare.
 
 ### Limiti nativi accettati (decisione 03/12/2026)
 
@@ -377,6 +377,71 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
 - **G-16 — certificato diverso da quello precaricato.**
   - Se il certificato presentato differisce dalla fiducia precaricata, Remmina chiede all'utente; se accetta, il PEM viene sovrascritto.
   - Nessuna azione richiesta, anche se questo comportamento diverge dal principio "l'utente non ignora l'errore certificato".
+
+### Implementazione (slice 05, #5 — 05/12/2026)
+
+Client: Remmina con il plugin RDP dai repository Ubuntu, configurato solo con opzioni native. Il pacchetto dell'agent non lo dichiara come dipendenza: senza `remmina` l'applicazione fallisce con un errore esplicito.
+
+- **Campi del profilo** (sezione Connessione RDP, §12.2): server, porta, dominio, sicurezza (Auto, NLA, TLS, RDP legacy), certificato (CA del sistema, attendibile se uguale a quello caricato, ignorato) con il PEM, tutti i monitor, appunti, audio e microfono, stampanti, riconnessione automatica, accesso al desktop locale, ricorda password. Server vuoto = nessuna sessione RDP (default). Il server valida valori e combinazioni; l'agent rivalida tutto, perché i valori finiscono in file e argv.
+- **File sul dispositivo** (root, scritti dall'agent e verificati rileggendoli):
+  - `/etc/thinme/rdp/`: modello minimo del profilo, `remmina.pref` (`disable_tray_icon=true`, G-22) e, con il certificato fissato, `server.pem`;
+  - `/etc/systemd/user/thinme-rdp.service` e `thinme-rdp-retry.timer`, abilitati con un collegamento in `graphical-session.target.wants`. `ConditionUser=` limita l'unità all'account operativo: l'amministratore che entra da GDM non avvia la sessione.
+- **Prima di ogni avvio** l'unità:
+  - crea il profilo `~/.config/thinme/rdp.remmina` dal modello se manca o se il server è cambiato: nome utente e password salvati per un server non vanno mai a un altro. La password resta nel keyring, non più usata, finché un nuovo salvataggio non la sostituisce;
+  - imposta le chiavi gestite con `remmina --update-profile … --set-option` (G-20). Remmina resta padrone del profilo e conserva ciò che vi salva: nome utente e, se consentita, la password nel keyring. Chiavi: `server`, `domain`, `security`, `cert_ignore`, `viewmode=4`, `multimon`, `disableclipboard`, `sound` (`local` o `off`), `shareprinter`, `disableautoreconnect`, `keyboard_grab`, `disablepasswordstoring`;
+  - copia `remmina.pref` e rimuove l'autostart dell'applet (G-22);
+  - installa il PEM nell'archivio FreeRDP `~/.config/freerdp/server/<host>_<porta>.pem` (C1.a), oppure lo rimuove se la policy non è "certificato caricato";
+  - senza accesso al desktop, preimposta il permesso `shortcuts-inhibitor` (D1.h).
+- **Lanciatore**: `remmina --disable-toolbar --no-tray-icon --disable-news --disable-stats -c <profilo>`. Senza accesso al desktop si aggiunge `--enable-extra-hardening` e si imposta `keyboard_grab=1`; i lock dconf (dock, `restore-shortcuts`, `switch-to-session-*`) arrivano con #6.
+- **Rilancio e limite** (G-22, G-26): `Restart=always` e `RestartSec=0` mantengono il rilancio immediato. Dopo 4 avvii in 60 s (`StartLimitBurst`) l'unità si ferma e il timer la riavvia dopo 2 minuti. Un client che esce subito apre quindi al massimo 4 connessioni ogni 2–3 minuti, contro le circa 20 in 2 minuti che hanno fatto scattare il blocco del server di laboratorio.
+- **Applicazione di una modifica**: un client in esecuzione tiene la configurazione fino al prossimo avvio, per non chiudere la sessione dell'utente; la console lo segnala ("La configurazione applicata vale dal prossimo avvio del client RDP"). Se il client non è in esecuzione, anche in pausa, parte subito. Server vuoto: l'unità viene fermata, file e collegamento rimossi.
+- **Password**: per default si chiede a ogni connessione nel prompt di Remmina e non passa mai da argv, log o server.
+  - "Ricorda password" vale solo con il login con password dell'operativo: il keyring si sblocca con il login e il plugin Secret Service salva lì la password. Con l'autologin non si salva mai, qualunque sia il profilo (G-06, G-18).
+  - Quando la policy si spegne, `disablepasswordstoring=1` fa cancellare a Remmina, al successivo avvio del client, la password salvata.
+  - Con credenziali rifiutate Remmina ripropone il prompt all'utente: nessun tentativo automatico con la stessa password.
+- **Cambio password Windows**: con `keyboard_grab=1` Ctrl+Alt+Canc arriva al server (D1.2, E8). Ctrl+Alt+Fine si inoltra come un tasto normale. Il percorso RDWeb per la password scaduta non è implementato.
+- **Stato della sessione** (`status.rdp`, §12.3): l'agent lo ricava ogni 5 s da evidenze e lo pubblica quando cambia e a ogni connessione. Le evidenze sono:
+  - stato e riavvii dell'unità utente;
+  - timer di ripresa in attesa (= pausa);
+  - connessione TCP stabilita del processo verso la porta del server;
+  - file di stato che Remmina scrive dopo un login riuscito, più recente dell'avvio;
+  - ultimo codice FreeRDP nel journal dell'unità (G-27). Del journal esce solo il codice (`ERRCONNECT_*`, `ERRINFO_*`, errori del certificato), mai la riga.
+- **Limiti**:
+  - un solo server, nessun server alternativo;
+  - nessuna distribuzione di CA: "CA del sistema" usa l'archivio di Ubuntu;
+  - indirizzi IPv6 letterali non ammessi;
+  - audio e microfono insieme (`sound=local` di Remmina li attiva entrambi; il microfono si blocca con le policy RDS);
+  - con il certificato caricato vale G-16;
+  - le chiavette USB arrivano con #8.
+
+### Collaudo slice 05 (VM di laboratorio, 05/12/2026)
+
+VM adottata con agent 0.3.0 (Remmina 1.4.43), operativo in autologin e console di sviluppo. Contro l'RDS di laboratorio è stata aperta una connessione per volta, senza credenziali (G-26).
+
+- **Senza server: PASS.** Stato "Nessun server RDP configurato"; l'agent precedente alla slice, senza i campi RDP, è riconosciuto come tale.
+- **Applicazione: PASS.**
+  - File e unità scritti, abilitati e avviati subito; preparazione in circa 150 ms.
+  - Chiavi del profilo impostate; file `0600` dell'operativo; autostart dell'applet assente; permesso `shortcuts-inhibitor` concesso.
+- **Server irraggiungibile: PASS.** Porta chiusa: `ERRCONNECT_CONNECT_FAILED` e stato "Non connessa" in circa 2 s. Dopo 4 avvii in un minuto l'unità si ferma e lo stato passa a "In pausa"; dopo 2 minuti il timer riavvia il client.
+- **Modifica a client avviato: PASS.** La console mostra il riavvio in attesa; il nuovo avvio applica la configurazione (accesso al desktop consentito: niente hardening, `keyboard_grab=0`).
+- **Certificato caricato: PASS.** Il PEM installato nell'archivio FreeRDP coincide con quello del profilo.
+- **RDS di laboratorio: PASS.** Connessione TCP stabilita e prompt di Remmina aperto; stato "In connessione o in attesa delle credenziali", non "Connessa".
+  - Una prima versione mostrava "Connessa": la preparazione riscrive il file di stato di Remmina nello stesso secondo dell'avvio. Corretto confrontando i tempi al microsecondo; un test copre il caso.
+- **Cambio di server: PASS** (dopo la review). Con un nome utente nel profilo, un riavvio verso lo stesso server lo conserva; il passaggio a un altro server ricrea il profilo senza nome utente.
+- **Rimozione: PASS.** Server vuoto: unità fermata, unità, timer e collegamento rimossi, Remmina chiuso, stato "Nessun server RDP configurato". Ripristinato il server, il client riparte subito.
+- **Console: PASS** a 1280×720 e 1440×900 (Playwright). Verificati:
+  - la sezione Connessione RDP e i suoi menu;
+  - il PEM visibile solo con il certificato caricato;
+  - i campi nascosti senza server;
+  - gli errori inline per porta e PEM mancante;
+  - la riga "Sessione RDP" nel dettaglio del dispositivo.
+- **NOT RUN.** Richiedono un account RDS di prova e la console della VM:
+  - login completo e stato "Connessa"; logoff con nuovo prompt immediato; credenziali errate;
+  - Ctrl_R+F9 con accesso consentito; scorciatoie con accesso negato; Ctrl+Alt+Fine e "Cambia password";
+  - caduta di rete e riconnessione; appunti, audio e microfono; due monitor; stampanti;
+  - assenza del dialogo certificato con il PEM caricato (già C2);
+  - "Ricorda password" con il login con password e la sua cancellazione;
+  - RDS 2025.
 
 ### Client: candidati e selezione (gate TM-02 aperto)
 
@@ -622,7 +687,7 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
   - Distinguere certificato, autenticazione, rete, timeout, sessione terminata e stato del server ThinMe.
   - Nessun loop con credenziali errate.
 - **Server ThinMe fuori dal data path.** Senza connessione al server vale l'ultimo profilo valido.
-- **Riavvii.** Rilancio immediato per decisione; resta aperto un limite o un backoff per uscite immediate ripetute (G-22, G-26).
+- **Riavvii.** Rilancio immediato per decisione; per le uscite immediate ripetute (G-22, G-26) vale il limite della slice 05: 4 avvii in un minuto, poi una pausa di 2 minuti.
 
 **Evidenza laboratorio 13.0:**
 - **C3.e (PARTIAL).** Se il server rifiuta, il nuovo tentativo parte solo dopo "Chiudi" (G-25).
@@ -706,7 +771,7 @@ Sono evidenze, non garanzie. Non sono stati provati hardware reale, USB fisiche,
 - Scelta del client.
 - Opzioni UI, server alternativi, salvataggio password su account condiviso, percorso NLA per password scaduta.
 - G-18: bastano i permessi dei file per "locale e protetta" (§01) o serve altro, per esempio la cifratura del disco?
-- G-22: limite ai riavvii; `--gapplication-app-id` per un'istanza separata, da provare.
+- G-22: limite ai riavvii implementato nella slice 05 (valori da confermare); `--gapplication-app-id` per un'istanza separata, da provare.
 - G-26, G-20, G-03, G-19, G-23, G-31.
 - Uscita tramite Windows quando l'uscita è vietata: Alt+F4 e "Disconnetti" del menu utente fanno logoff (G-41); disconnessione vera NOT RUN.
 - G-40: risoluzione della sessione ripresa.
@@ -2011,6 +2076,7 @@ Entità minime (nomi indicativi):
   - `session.autologin` (default `true`);
   - `session.requirePasswordChange` (default `false`; ha effetto solo senza accesso automatico, e l'editor lo mostra solo allora);
   - `session.userName` (default `utente`) e `session.adminName` (default `thinme-admin`, confermato il 05/12/2026): da 1 a 31 caratteri, lettere minuscole, cifre e trattini, lettera iniziale; devono essere diversi tra loro.
+  - Dalla slice 05 la sezione Connessione RDP (§04): `rdp.host` (default vuoto = nessuna sessione; nome DNS o IPv4), `rdp.port` (`3389`), `rdp.domain`, `rdp.security` (`auto`, `nla`, `tls`, `rdp`), `rdp.certificate` (`system`, `pinned`, `ignore`) con `rdp.certificatePem` (un solo certificato PEM, obbligatorio con `pinned`), `rdp.allMonitors` (`false`), `rdp.clipboard` (`true`), `rdp.audio` (`true`, comprende il microfono), `rdp.printers` (`false`), `rdp.reconnect` (`true`), `rdp.desktopAccess` (`false`), `rdp.rememberPassword` (`false`, mostrato solo senza accesso automatico). Gli altri campi RDP compaiono solo con un server. Un campo può avere valori ammessi (`options`, reso come menu) o testo su più righe (`multiline`). La migrazione dà i default ai profili e alle configurazioni desiderate esistenti senza nuove revisioni: la configurazione cambia quando un salvataggio la ricalcola.
   - **Aggiungere un campo**: una voce in `FIELDS` (chiave, sezione, etichetta, default, eventuale controllo e condizione di applicabilità) e una migrazione che dà il default ai profili esistenti; le regole tra campi stanno in `validateConfig`. L'editor lo mostra senza altro codice finché il tipo è booleano o stringa. Nessun framework di policy: un nuovo tipo di valore si aggiunge quando un campo lo richiede. `schemaVersion` sul profilo non è stato introdotto: serve quando esisterà una seconda versione.
   - **Credenziali**: non sono campi dello schema e non entrano nei JSON di profili, override o configurazione desiderata, che quindi non contengono segreti. La conservazione protetta delle password degli account locali arriva con #4, in un record separato con revisione propria; la password RDP dell'utente non passa mai dal server.
 
@@ -2072,6 +2138,7 @@ Test anche su `false`/`0`/vuoto, cambio gruppo, concorrenza e override incompati
   - Scadenza prima dell'avvio ≠ timeout dopo l'avvio.
   - L'aggregato mostra i conteggi per target: "completata con errori" se gli esiti sono misti, mai successo con target non verificati.
 - **RDP/sessione**: stato separato, basato su evidenze effettive (04/07) e non sul solo processo.
+  - Implementato (slice 05): messaggio `status.rdp` (non retained) con `state`, `since`, `restarts` (riavvii del client dall'accesso), `pendingRestart` (configurazione applicata ma client avviato prima) e `lastError` (solo il codice FreeRDP, con l'ora). Stati: `not_configured`, `stopped` (nessun accesso dell'operativo o unità ferma), `connecting` (client avviato, connessione o prompt delle credenziali), `connected` (login riuscito e connessione TCP attiva), `disconnected` (errore o connessione persa dopo il login), `paused` (troppi avvii, timer di ripresa in attesa), `unknown` (verifica non riuscita, causa nel log dell'agent). Il server salva l'ultimo stato in `Device.rdp` con l'ora di ricezione, senza toccare la presenza; offline la console lo mostra come ultimo noto. Le evidenze sono in §04, "Implementazione (slice 05)".
 - **Assistenza**: stato e motivo di disconnessione propri.
 - **Debug**: stato richiesto/effettivo e scadenza.
 
@@ -2139,7 +2206,7 @@ Canali:
   - Session/connection ID e `bootId` per scartare stati obsoleti; dopo un restart del broker si gestisce `unknown`.
   - Timestamp di ricezione dal server.
   - Niente heartbeat applicativo 30/90 s come meccanismo primario.
-  - Implementato (TM-05): schema `protocol/v1/status.schema.json` con fixture valide e non valide. `status.hello` porta `agentVersion`, `bootId`, `sessionId` e, dalla slice 02, `hostname`, `osName`, `addresses` (IP unicast globali, inventario e mai identità) e `capabilities` (vuota finché una slice non aggiunge funzioni opzionali); `status.offline` porta `sessionId`. Dalla slice 04 l'hello porta anche `adopted`, `appliedRevision` e `pendingReboot`, considerati solo se live, e la capability `adoption`; l'hash inventario arriva con la slice che lo usa. Hello e will sono retained QoS 1, con un nuovo `sessionId` a ogni connessione. Il server scarta, con log, payload oltre 16 KiB, non validi o da device non registrati.
+  - Implementato (TM-05): schema `protocol/v1/status.schema.json` con fixture valide e non valide. `status.hello` porta `agentVersion`, `bootId`, `sessionId` e, dalla slice 02, `hostname`, `osName`, `addresses` (IP unicast globali, inventario e mai identità) e `capabilities` (vuota finché una slice non aggiunge funzioni opzionali); `status.offline` porta `sessionId`. Dalla slice 04 l'hello porta anche `adopted`, `appliedRevision` e `pendingReboot`, considerati solo se live, e la capability `adoption`; dalla slice 05 c'è anche `status.rdp` (§12.3), QoS 1 e non retained; l'hash inventario arriva con la slice che lo usa. Hello e will sono retained QoS 1, con un nuovo `sessionId` a ogni connessione. Il server scarta, con log, payload oltre 16 KiB, non validi o da device non registrati.
 - **`events`**: cambi hardware/rete/sessione/RDP/pacchetti, `inventory.snapshot` o categorie su richiesta, policy drift, richiesta di supporto. Debounce/coalescenza; nessuna promessa su eventi che le API native non espongono.
 - **`command`**: comandi tipizzati verso un solo device: `config.apply`, `inventory.refresh`, `diagnostics.collect`, `agent.restart`, `power.reboot`/`power.shutdown`, `package.update` (scope 08), `support.start`/`support.stop`, `debug.set`/`debug.stop`, ecc.
   - **Nessuna shell arbitraria.**

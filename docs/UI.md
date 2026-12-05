@@ -272,6 +272,13 @@ Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice 
 
 - **Stato (slice 03, #3)**: al riepilogo si aggiungono Gruppo (percorso), Profilo e Configurazione desiderata (revisione; "ultima valida, senza profilo" quando il ramo non ha profilo). Azione Sposta (A); per i dispositivi registrati, sezione Configurazione con l'editor condiviso in modalità override; Salva e Annulla compaiono alla prima modifica, con avviso di modifiche non salvate. T e L vedono valori e origini senza controlli di modifica.
 - **Stato (slice 04, #4)**: azioni nell'header: Adotta (A, primaria, per registrati e adozioni non riuscite), Sincronizza (A e T, dispositivi adottati; toast "Sincronizzazione richiesta", errore con il motivo), Sposta (A). Riepilogo: Adozione (Adozione non riuscita in rosso), "Sul dispositivo" per gli adottati (stato della configurazione con revisione ricevuta e applicata), Ultimo errore se presente; le funzioni dell'agent hanno un nome italiano. Sezione Attività recenti (ultime 5: operazione, data, origine, revisione, stato con fase o errore) con link "Tutte le attività". La sezione Configurazione vale per registrati, in adozione, adottati e adozioni non riuscite; i nomi degli account sono rifiutati dal server dopo l'adozione.
+- **Stato (slice 05, #5)**: per gli adottati, riga "Sessione RDP" nel riepilogo, dopo "Sul dispositivo". Mostra:
+  - lo stato con la data da cui vale; "Non connessa" e "In pausa" in colore errore; "Ultimo stato noto:" se il dispositivo è offline;
+  - una nota se la configurazione vale dal prossimo avvio del client;
+  - l'ultimo errore, con il codice FreeRDP tradotto in italiano (codice originale se sconosciuto) e la data;
+  - i riavvii del client, se ce ne sono stati.
+
+  Senza dati: "Nessuno stato ricevuto".
 
 - **Header**: nome, breadcrumb gruppo, stato connessione, ultima comunicazione. Azione primaria Assistenza (se abilitata dalla policy e consentita al ruolo); menu azioni strutturate: sincronizza, inventario, diagnostica, riavvia agent, power (riavvia/spegni/WoL), update, Debug live, sposta, rimuovi/revoca (A). Niente remote terminal o file manager; solo dati e permessi effettivi, nessuna icona inattiva.
 - **Riepilogo** (key-value, non mini-card): identità/OS/agent, IP e rete essenziali, profilo/origine/revisione, stato RDP, conformità, ultimo errore, ultimo reboot/cleanup, update/reboot richiesto, attività recenti.
@@ -309,6 +316,12 @@ Pagina a larghezza leggibile, navigazione per sezioni verticali o `Tabs`, mai fo
 
 - **Stato (slice 03, #3)**: pagina con Nome, Descrizione e la sola sezione Sessione e account (campi in SPEC §12.2); per un profilo esistente, in testa il numero di gruppi e dispositivi. Salva è attivo solo con modifiche; Annulla torna alla lista; avviso di modifiche non salvate. Salvando: anteprima dal server e, se cambia la configurazione di almeno un dispositivo, conferma con elenco dei dispositivi (quanti online) e dei campi "da → a"; altrimenti salva subito. Se nel frattempo l'albero è cambiato, la conferma mostra la nuova anteprima. Il testo parla di configurazione desiderata, mai di applicazione.
 - **Stato (slice 04, #4)**: dopo i campi, Password dell'amministratore locale e Password dell'account operativo (obbligatoria solo se il profilo disattiva l'accesso automatico; serve anche quando lo disattiva un gruppo o un dispositivo). Un profilo nuovo o senza password mostra il campo (con Mostra/Nascondi, `autocomplete=new-password`); una password già salvata mostra "Impostata" e Cambia, che apre un campo vuoto con "Non cambiare". La password non viene mai letta né rimandata dal server; obbligatoria se manca (12 caratteri per l'admin, 8 per l'operativo), errori inline. La conferma d'impatto aggiunge per dispositivo "Password degli account locali: impostate di nuovo". T e L vedono solo Impostata/Non impostata.
+- **Stato (slice 05, #5)**: sezione Connessione RDP (campi in SPEC §12.2), con lo stesso editor anche per gruppi e dispositivi.
+  - Sicurezza e Certificato del server sono menu (`Select`); il certificato attendibile è un'area di testo monospazio per il PEM, visibile solo con "Attendibile se uguale al certificato caricato".
+  - Senza Server RDS resta solo quel campo. Ricorda password compare solo senza accesso automatico.
+  - Le descrizioni dicono i limiti reali: audio e microfono insieme, 20 tentativi di riconnessione, Ctrl destro + F9 con l'accesso al desktop.
+  - Errori inline dal server. I valori non validi si segnalano per primi (porta, formato del PEM), poi le combinazioni (certificato caricato mancante).
+  - Nei riepiloghi d'impatto il PEM compare come "caricato", non per esteso.
 
 ### 5.9 Ereditarietà e override: stesso editor (11.8, 03, 12.2) — TM-07
 

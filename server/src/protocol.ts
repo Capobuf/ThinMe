@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import type { ConfigValues } from './config/config-schema.js';
+import type { RdpStatus } from './devices/devices.types.js';
 
 type Envelope<Type extends string, Payload> = {
   schemaVersion: 1;
@@ -28,7 +29,8 @@ export type StatusMessage =
         pendingReboot?: boolean;
       }
     >
-  | Envelope<'status.offline', { sessionId: string }>;
+  | Envelope<'status.offline', { sessionId: string }>
+  | Envelope<'status.rdp', RdpStatus>;
 
 /** Password hashes of the local accounts, crypt(3) SHA-512. */
 export type Credentials = {

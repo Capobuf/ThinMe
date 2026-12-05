@@ -6,7 +6,7 @@
   "properties": {
     "schemaVersion": { "const": 1 },
     "messageId": { "type": "string", "format": "uuid" },
-    "type": { "enum": ["status.hello", "status.offline"] },
+    "type": { "enum": ["status.hello", "status.offline", "status.rdp"] },
     "timestamp": { "type": "string", "format": "date-time" },
     "payload": { "type": "object" }
   },
@@ -18,6 +18,10 @@
     {
       "if": { "properties": { "type": { "const": "status.offline" } } },
       "then": { "properties": { "payload": { "$ref": "#/$defs/offline" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "status.rdp" } } },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/rdp" } } }
     }
   ],
   "$defs": {
@@ -75,6 +79,50 @@
       "properties": {
         "sessionId": { "type": "string", "format": "uuid" }
       }
+    },
+    "rdp": {
+      "description": "State of the operativo's RDP session, from evidence: the systemd user unit, the client's TCP connection to the server, the file Remmina writes after a login, FreeRDP's error codes in the journal. Sent at every connection and on every change, never retained.",
+      "type": "object",
+      "required": ["state", "since", "restarts", "pendingRestart"],
+      "properties": {
+        "state": {
+          "description": "not_configured: no RDP server in the applied configuration. stopped: no session of the operativo account, or the client is not running. connecting: client started, no login completed yet. connected: login completed and connection to the server open. disconnected: client running without a connection (error, cancelled, reconnecting). paused: too many starts in a minute, a new attempt follows. unknown: the agent could not check.",
+          "enum": [
+            "not_configured",
+            "stopped",
+            "connecting",
+            "connected",
+            "disconnected",
+            "paused",
+            "unknown"
+          ]
+        },
+        "since": {
+          "description": "When the agent first observed this state.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "restarts": {
+          "description": "Restarts of the client since the operativo's login.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "pendingRestart": {
+          "description": "The running client started before the latest configuration: it applies at the next start.",
+          "type": "boolean"
+        },
+        "lastError": {
+          "description": "Latest FreeRDP error code of this boot. Only the code leaves the device, never the log line.",
+          "type": "object",
+          "required": ["code", "at"],
+          "properties": {
+            "code": { "type": "string", "pattern": "^[A-Z0-9_]{1,64}$" },
+            "at": { "type": "string", "format": "date-time" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

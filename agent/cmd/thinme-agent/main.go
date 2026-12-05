@@ -119,6 +119,7 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 		logger.Printf("adoption not available: %v", err)
 	} else {
 		capabilities = append(capabilities, "adoption")
+		go d.watchRDP(ctx)
 	}
 	d.resume()
 	go d.work(ctx)
@@ -164,6 +165,7 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 					return
 				}
 				logger.Print("connected")
+				d.publishRDP(ctx)
 				d.flush(ctx)
 			}()
 		},

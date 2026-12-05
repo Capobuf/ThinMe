@@ -110,6 +110,8 @@ type state struct {
 	Managed map[string]int `json:"managed,omitempty"`
 	// Boot in which a setting that needs a reboot was applied.
 	RebootBoot string `json:"rebootBoot,omitempty"`
+	// Last change of the RDP session's files: a client started before it runs the previous configuration.
+	RDPChangedAt time.Time `json:"rdpChangedAt,omitzero"`
 	// Command started and not finished: after a crash it is reported as interrupted, never run again.
 	Running  string    `json:"running,omitempty"`
 	Adoption *adoption `json:"adoption,omitempty"`
@@ -135,9 +137,10 @@ type device struct {
 	logger   *log.Logger
 	queue    chan []byte
 
-	mu    sync.Mutex // guards state and cm
+	mu    sync.Mutex // guards state, cm and rdp
 	state state
 	cm    *autopaho.ConnectionManager
+	rdp   *rdpStatus // last observed RDP session state
 }
 
 func loadDevice(c credentials, path, bootID string) (*device, error) {

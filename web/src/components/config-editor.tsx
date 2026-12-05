@@ -15,7 +15,15 @@ import {
   FieldLabel,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
 import { FIELD_LABELS, showValue } from '@/lib/config';
 import { cn } from '@/lib/utils';
 import {
@@ -119,6 +127,38 @@ export function ConfigFields({
                     aria-invalid={!!error}
                     onCheckedChange={set}
                   />
+                ) : field.options ? (
+                  <Select
+                    value={value as string | undefined}
+                    disabled={disabled}
+                    onValueChange={set}
+                  >
+                    <SelectTrigger
+                      id={id}
+                      className="w-full"
+                      aria-invalid={!!error}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(field.options).map(([option, label]) => (
+                        <SelectItem key={option} value={option}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : field.multiline ? (
+                  <Textarea
+                    id={id}
+                    value={(value as string | undefined) ?? ''}
+                    disabled={disabled}
+                    rows={6}
+                    spellCheck={false}
+                    className="max-h-64 font-mono text-xs"
+                    aria-invalid={!!error}
+                    onChange={(event) => set(event.target.value)}
+                  />
                 ) : (
                   <Input
                     id={id}
@@ -139,10 +179,10 @@ export function ConfigFields({
                     {customised
                       ? `Personalizzato su ${own}` +
                         (source
-                          ? ` · valore ereditato: ${showValue(source.value)}`
+                          ? ` · valore ereditato: ${showValue(field.key, source.value)}`
                           : '')
                       : source
-                        ? `${showValue(source.value)} · dal ${ORIGIN[source.origin.type]} ${source.origin.name}`
+                        ? `${showValue(field.key, source.value)} · dal ${ORIGIN[source.origin.type]} ${source.origin.name}`
                         : 'Nessun valore'}
                   </p>
                 )}
@@ -214,7 +254,8 @@ export function ImpactDialog({
                   device.changes.map((change) => (
                     <li key={change.key}>
                       {FIELD_LABELS[change.key] ?? change.key}:{' '}
-                      {showValue(change.from)} → {showValue(change.to)}
+                      {showValue(change.key, change.from)} →{' '}
+                      {showValue(change.key, change.to)}
                     </li>
                   ))
                 )}

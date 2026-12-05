@@ -160,6 +160,8 @@ model Device {
   configError        String?
   /// The agent applied a setting that takes effect after a reboot.
   pendingReboot      Boolean          @default(false)
+  /// Last RDP session state the agent reported (status.rdp payload), with the server time it arrived.
+  rdp                Json?
   targets            ActivityTarget[]
 }
 
