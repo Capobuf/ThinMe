@@ -4,10 +4,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { ConfigureDeviceDto } from '../devices/devices.dto.js';
-import { DevicesService } from '../devices/devices.service.js';
-import type { Device, Prisma } from '../generated/prisma/client.js';
+import { encrypt } from 'unixcrypt';
+import { ActivitiesService } from '../activities/activities.service.js';
+import type { ActivityRef } from '../activities/activities.types.js';
+import { ConsoleEvents } from '../events.js';
+import type {
+  AdoptDeviceDto,
+  ConfigureDeviceDto,
+} from '../devices/devices.dto.js';
+import { type Device, Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma.service.js';
+import type { Credentials } from '../protocol.js';
 import type {
   CreateGroupDto,
   CreateProfileDto,
@@ -31,6 +38,7 @@ import { plainValues, type Resolution, resolve } from './resolver.js';
 import {
   type Db,
   loadTree,
+  type Passwords,
   resolveDevice,
   ROOT_GROUP_ID,
   type Tree,
@@ -38,6 +46,17 @@ import {
 
 // Arbitrary but fixed key of the PostgreSQL advisory lock that serializes changes to the tree.
 const CONFIG_LOCK = 7_101_002;
+// crypt(3) SHA-512, the format chpasswd -e accepts; about 0.1 s per password on the server.
+const PASSWORD_HASH = '$6$rounds=50000';
+/** Lifecycle states that get a desired configuration. */
+const CONFIGURED: Device['enrollment'][] = [
+  'registered',
+  'adopting',
+  'adopted',
+  'failed',
+];
+/** The device has, or is creating, the managed accounts: their names and passwords must stay usable. */
+const MANAGED: Device['enrollment'][] = ['adopting', 'adopted'];
 
 type Tx = Prisma.TransactionClient;
 interface State {
@@ -53,6 +72,8 @@ interface Change {
   previewed?: boolean;
   revision?: number;
   dryRun?: boolean;
+  /** Runs once the new desired configurations are saved, in the same transaction. */
+  afterSave?: (tx: Tx, after: State) => Promise<void>;
 }
 
 class DryRun {
@@ -82,6 +103,43 @@ function checkValues(
 const ref = (node?: { id: string; name: string }) =>
   node ? { id: node.id, name: node.name } : null;
 
+/** The passwords a device of this configuration needs: the admin's always, the user's without autologin. */
+function credentials(
+  passwords: Passwords | undefined,
+  config: ConfigValues,
+): { credentials: Credentials | null; missing: Record<string, string> } {
+  const missing: Record<string, string> = {};
+  if (!passwords?.admin) {
+    missing.adminPassword = 'Imposta la password dell’amministratore locale.';
+  }
+  if (config['session.autologin'] === false && !passwords?.user) {
+    missing.userPassword =
+      'Senza accesso automatico serve la password dell’account operativo.';
+  }
+  return {
+    credentials: passwords?.admin
+      ? {
+          adminPasswordHash: passwords.admin,
+          ...(passwords.user && { userPasswordHash: passwords.user }),
+        }
+      : null,
+    missing,
+  };
+}
+
+const deviceCredentials = (tree: Tree, resolution: Resolution) =>
+  credentials(
+    tree.passwords.get(resolution.profile.id),
+    plainValues(resolution.values),
+  );
+
+const sameCredentials = (a: Credentials | null, b: Credentials | null) =>
+  a?.adminPasswordHash === b?.adminPasswordHash &&
+  a?.userPasswordHash === b?.userPasswordHash;
+
+const hash = (password?: string) =>
+  password === undefined ? undefined : encrypt(password, PASSWORD_HASH);
+
 /**
  * Groups, profiles, overrides and device placement (SPEC 03, 12.2). Every change runs alone, in one
  * transaction: it is applied, the whole tree is resolved and validated again, and each device whose
@@ -91,7 +149,8 @@ const ref = (node?: { id: string; name: string }) =>
 export class ConfigService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly devices: DevicesService,
+    private readonly events: ConsoleEvents,
+    private readonly activities: ActivitiesService,
   ) {}
 
   async listGroups(): Promise<GroupSummary[]> {
@@ -221,6 +280,8 @@ export class ConfigService {
       name: profile.name,
       description: profile.description,
       config: profile.config as ConfigValues,
+      adminPasswordSet: profile.adminPasswordHash !== null,
+      userPasswordSet: profile.userPasswordHash !== null,
       groupCount: [...tree.groups.values()].filter(
         (group) => group.profileId === profile.id,
       ).length,
@@ -236,15 +297,31 @@ export class ConfigService {
   }
 
   async createProfile(actorId: string, dto: CreateProfileDto): Promise<string> {
-    const { config } = dto;
+    const { config, adminPassword, userPassword } = dto;
     checkValues(config, true);
     let id = '';
     await this.change({ actorId, action: 'profile.create' }, async (tx) => {
       await this.checkProfileName(tx, dto.name);
-      const errors = validateConfig(config);
+      const passwords = {
+        admin: hash(adminPassword),
+        user: hash(userPassword),
+      };
+      const errors = {
+        ...validateConfig(config),
+        ...credentials(
+          { admin: passwords.admin ?? null, user: passwords.user ?? null },
+          config,
+        ).missing,
+      };
       if (Object.keys(errors).length > 0) throw invalid(errors);
       ({ id } = await tx.profile.create({
-        data: { name: dto.name, description: dto.description, config },
+        data: {
+          name: dto.name,
+          description: dto.description,
+          config,
+          adminPasswordHash: passwords.admin,
+          userPasswordHash: passwords.user,
+        },
       }));
     });
     return id;
@@ -256,28 +333,46 @@ export class ConfigService {
     { revision, ...dto }: UpdateProfileDto,
     dryRun: boolean,
   ): Promise<Preview> {
-    const { config } = dto;
+    const { config, adminPassword, userPassword, ...names } = dto;
     if (config) checkValues(config, true);
+    const passwordsChange =
+      adminPassword !== undefined || userPassword !== undefined;
     return this.change(
       {
         actorId,
         action: 'profile.update',
         targetId: id,
-        previewed: !!config,
+        previewed: !!config || passwordsChange,
         revision,
         dryRun,
       },
       async (tx, tree) => {
         const profile = tree.profiles.get(id);
         if (!profile) throw new NotFoundException('Profilo non trovato.');
-        if (dto.name !== undefined && dto.name !== profile.name) {
-          await this.checkProfileName(tx, dto.name);
+        if (names.name !== undefined && names.name !== profile.name) {
+          await this.checkProfileName(tx, names.name);
         }
-        if (config) {
-          const errors = validateConfig(config);
+        // A new password is an explicit reset: it is set again on every device of the profile.
+        const passwords = {
+          admin: hash(adminPassword) ?? tree.passwords.get(id)!.admin,
+          user: hash(userPassword) ?? tree.passwords.get(id)!.user,
+        };
+        if (config || passwordsChange) {
+          const errors = {
+            ...validateConfig(config ?? profile.config),
+            ...credentials(passwords, config ?? profile.config).missing,
+          };
           if (Object.keys(errors).length > 0) throw invalid(errors);
         }
-        await tx.profile.update({ where: { id }, data: { ...dto, config } });
+        await tx.profile.update({
+          where: { id },
+          data: {
+            ...names,
+            config,
+            adminPasswordHash: passwords.admin,
+            userPasswordHash: passwords.user,
+          },
+        });
       },
     );
   }
@@ -299,15 +394,100 @@ export class ConfigService {
     );
   }
 
-  async deviceConfiguration(id: string): Promise<Configuration> {
+  /** `groupId`: what the device would inherit there, e.g. before adopting it into that group. */
+  async deviceConfiguration(
+    id: string,
+    groupId?: string,
+  ): Promise<Configuration> {
     const tree = await loadTree(this.prisma);
     const device = await this.prisma.device.findUnique({ where: { id } });
     if (!device) throw new NotFoundException('Dispositivo non trovato.');
+    if (groupId && !tree.groups.has(groupId)) {
+      throw new NotFoundException('Gruppo non trovato.');
+    }
     return configuration(
       tree.revision,
       device.overrides as ConfigValues,
-      resolve(tree.groups, tree.profiles, device.groupId),
+      resolve(tree.groups, tree.profiles, groupId ?? device.groupId),
     );
+  }
+
+  /**
+   * Adotta (SPEC 02): name and destination, then the one-time destructive conversion, in one change.
+   * Only an online device whose agent can adopt, with a valid profile and its passwords at the destination.
+   */
+  async adopt(
+    actorId: string,
+    id: string,
+    { name, groupId }: AdoptDeviceDto,
+  ): Promise<ActivityRef> {
+    let created: { activityId: string; targetIds: string[] } | undefined;
+    await this.change(
+      {
+        actorId,
+        action: 'device.adopt',
+        targetId: id,
+        afterSave: async (tx, { tree, devices }) => {
+          const device = devices.find((d) => d.id === id)!;
+          const resolution = resolveDevice(tree, device);
+          if (!resolution) {
+            throw new ConflictException(
+              'Nella destinazione il dispositivo non ha un profilo: assegna un profilo al gruppo o scegli un altro gruppo.',
+            );
+          }
+          const { missing } = deviceCredentials(tree, resolution);
+          if (Object.keys(missing).length > 0) {
+            throw new ConflictException(
+              `Profilo ${resolution.profile.name}: ${Object.values(missing).join(' ')}`,
+            );
+          }
+          // Conditional: a hello reporting the device adopted may have landed since the check below.
+          const { count } = await tx.device.updateMany({
+            where: { id, enrollment: { in: ['registered', 'failed'] } },
+            data: { enrollment: 'adopting', configError: null },
+          });
+          if (count === 0) {
+            throw new ConflictException(
+              'Il dispositivo non è in attesa di adozione.',
+            );
+          }
+          const { desiredRevision } = await tx.device.findUniqueOrThrow({
+            where: { id },
+          });
+          created = await this.activities.create(tx, 'adopt', actorId, [
+            { id, desiredRevision },
+          ]);
+        },
+      },
+      async (tx, tree) => {
+        const device = await tx.device.findUnique({ where: { id } });
+        if (!device) throw new NotFoundException('Dispositivo non trovato.');
+        if (
+          device.enrollment !== 'registered' &&
+          device.enrollment !== 'failed'
+        ) {
+          throw new ConflictException(
+            'Il dispositivo non è in attesa di adozione.',
+          );
+        }
+        if (device.presence !== 'online') {
+          throw new ConflictException(
+            'Il dispositivo non è online: l’adozione parte solo con il dispositivo connesso.',
+          );
+        }
+        if (!device.capabilities.includes('adoption')) {
+          throw new ConflictException(
+            'L’agent di questo dispositivo non esegue l’adozione: aggiornalo eseguendo di nuovo il comando di installazione.',
+          );
+        }
+        if (!tree.groups.has(groupId)) {
+          throw invalid({ groupId: 'Gruppo non trovato.' });
+        }
+        await tx.device.update({ where: { id }, data: { name, groupId } });
+      },
+    );
+    await this.activities.dispatch(created!.targetIds);
+    return { activityId: created!.activityId };
   }
 
   /** Moves a device or replaces its overrides. Nothing is sent to the device here. */
@@ -354,14 +534,22 @@ export class ConfigService {
     return {
       tree: await loadTree(db),
       devices: await db.device.findMany({
-        where: { enrollment: 'registered' },
+        where: { enrollment: { in: CONFIGURED } },
         orderBy: { name: 'asc' },
       }),
     };
   }
 
   private async change(
-    { actorId, action, targetId, previewed, revision, dryRun }: Change,
+    {
+      actorId,
+      action,
+      targetId,
+      previewed,
+      revision,
+      dryRun,
+      afterSave,
+    }: Change,
     mutate: (tx: Tx, tree: Tree) => Promise<void>,
   ): Promise<Preview> {
     let preview: Preview;
@@ -382,8 +570,10 @@ export class ConfigService {
           devices: impact(before, after),
         };
         checkEffective(after);
+        checkAccountNames(before, after);
         if (dryRun) throw new DryRun(result);
         await this.saveDesired(tx, after);
+        await afterSave?.(tx, after);
         await tx.settings.update({
           where: { id: 1 },
           data: { configRevision: { increment: 1 } },
@@ -395,21 +585,33 @@ export class ConfigService {
       if (error instanceof DryRun) return error.preview;
       throw error;
     }
-    this.devices.events.next({ type: 'config.changed', data: {} });
+    this.events.next({ type: 'config.changed', data: {} });
+    await this.activities.realign(actorId);
     return preview;
   }
 
-  /** A new desired revision for each device whose effective configuration is not the stored one. */
+  /** A new desired revision for each device whose effective configuration or passwords changed. */
   private async saveDesired(tx: Tx, { tree, devices }: State): Promise<void> {
     for (const device of devices) {
       const resolution = resolveDevice(tree, device);
       // Without a profile the device keeps its last valid configuration (SPEC 03).
       if (!resolution) continue;
       const desired = plainValues(resolution.values);
-      if (!sameValues(desired, device.desiredConfig as ConfigValues | null)) {
+      const { credentials } = deviceCredentials(tree, resolution);
+      if (
+        !sameValues(desired, device.desiredConfig as ConfigValues | null) ||
+        !sameCredentials(
+          credentials,
+          device.desiredCredentials as Credentials | null,
+        )
+      ) {
         await tx.device.update({
           where: { id: device.id },
-          data: { desiredConfig: desired, desiredRevision: { increment: 1 } },
+          data: {
+            desiredConfig: desired,
+            desiredCredentials: credentials ?? Prisma.DbNull,
+            desiredRevision: { increment: 1 },
+          },
         });
       }
     }
@@ -493,47 +695,84 @@ function sameValues(a: ConfigValues, b: ConfigValues | null): boolean {
   );
 }
 
-/** Registered devices whose effective configuration differs between the two states. */
+/** Devices whose effective configuration or passwords differ between the two states. */
 function impact(before: State, after: State): DeviceImpact[] {
   return after.devices.flatMap((device) => {
     const old = before.devices.find((d) => d.id === device.id);
-    const from = old ? resolveDevice(before.tree, old)?.values : undefined;
-    const to = resolveDevice(after.tree, device)?.values;
-    const changes = Object.keys(to ?? from ?? {})
+    const from = old ? resolveDevice(before.tree, old) : null;
+    const to = resolveDevice(after.tree, device);
+    const changes = Object.keys(to?.values ?? from?.values ?? {})
       .map((key) => ({
         key,
-        from: from?.[key]?.value ?? null,
-        to: to?.[key]?.value ?? null,
+        from: from?.values[key]?.value ?? null,
+        to: to?.values[key]?.value ?? null,
       }))
       .filter((change) => change.from !== change.to);
-    return changes.length > 0
+    // Without a profile the device keeps its passwords too.
+    const passwords =
+      !!from &&
+      !!to &&
+      !sameCredentials(
+        deviceCredentials(before.tree, from).credentials,
+        deviceCredentials(after.tree, to).credentials,
+      );
+    return changes.length > 0 || passwords
       ? [
           {
             id: device.id,
             name: device.name,
             presence: device.presence,
             changes,
+            passwords,
           },
         ]
       : [];
   });
 }
 
-/** No group or device may end up with an invalid combination of fields. */
+/** Adopted devices keep the account names they were adopted with: renaming accounts is not supported. */
+function checkAccountNames(before: State, after: State): void {
+  for (const device of after.devices) {
+    const old = before.devices.find((d) => d.id === device.id);
+    if (!old || !MANAGED.includes(old.enrollment)) continue;
+    const from = resolveDevice(before.tree, old)?.values;
+    const to = resolveDevice(after.tree, device)?.values;
+    for (const key of ['session.userName', 'session.adminName']) {
+      if (from && to && from[key]!.value !== to[key]!.value) {
+        throw invalid(
+          {
+            [key]: `${device.name} è già adottato con l’account ${String(from[key]!.value)}: il nome non cambia sui dispositivi adottati.`,
+          },
+          `La modifica rinominerebbe un account locale di ${device.name}, già adottato.`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * No group or device may end up with an invalid combination of fields, and an adopted device keeps the
+ * passwords its accounts need.
+ */
 function checkEffective({ tree, devices }: State): void {
   const nodes = [
     ...[...tree.groups.values()].map((group) => ({
       label: `il gruppo ${group.name}`,
       resolution: resolve(tree.groups, tree.profiles, group.id),
+      managed: false,
     })),
     ...devices.map((device) => ({
       label: `il dispositivo ${device.name}`,
       resolution: resolveDevice(tree, device),
+      managed: MANAGED.includes(device.enrollment),
     })),
   ];
-  for (const { label, resolution } of nodes) {
+  for (const { label, resolution, managed } of nodes) {
     if (!resolution) continue;
-    const errors = validateConfig(plainValues(resolution.values));
+    const errors = {
+      ...validateConfig(plainValues(resolution.values)),
+      ...(managed && deviceCredentials(tree, resolution).missing),
+    };
     if (Object.keys(errors).length > 0) {
       throw invalid(
         errors,

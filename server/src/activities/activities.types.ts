@@ -1,0 +1,41 @@
+import { NamedRef } from '../config/config.types.js';
+
+export type ActivityType = 'adopt' | 'config_apply';
+export type TargetState =
+  | 'queued'
+  | 'dispatched'
+  | 'accepted'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'expired';
+
+// Response shapes, shared with the web app; `!` because the web build checks property initialization.
+export class TargetSummary {
+  /** Also the commandId the agent answers with. */
+  id!: string;
+  device!: NamedRef;
+  /** Desired configuration revision the command carries. */
+  revision!: number;
+  state!: TargetState;
+  /** Last phase the agent reported, e.g. cleanup. */
+  phase!: string | null;
+  error!: string | null;
+  acceptedAt!: string | null;
+  finishedAt!: string | null;
+  updatedAt!: string;
+}
+
+export class ActivitySummary {
+  id!: string;
+  type!: ActivityType;
+  /** Who asked for it; null = the server itself (configuration pushes after a reconnect). */
+  actor!: NamedRef | null;
+  createdAt!: string;
+  targets!: TargetSummary[];
+}
+
+/** An asynchronous request was saved and sent: its outcome arrives with the activity. */
+export class ActivityRef {
+  activityId!: string;
+}

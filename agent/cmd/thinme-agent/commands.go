@@ -1,0 +1,350 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/eclipse/paho.golang/autopaho"
+	"github.com/eclipse/paho.golang/paho"
+)
+
+// Commands and results follow protocol/v1/command.schema.json and result.schema.json; commands_test.go
+// checks this code against their fixtures.
+
+type commandMessage struct {
+	SchemaVersion int       `json:"schemaVersion"`
+	Type          string    `json:"type"`
+	CommandID     string    `json:"commandId"`
+	ExpiresAt     time.Time `json:"expiresAt"`
+	Revision      int       `json:"revision"`
+	Payload       struct {
+		Config      map[string]any `json:"config"`
+		Credentials *passwords     `json:"credentials"`
+	} `json:"payload"`
+}
+
+// passwords are crypt(3) SHA-512 hashes: the server never sends a password in plain text.
+type passwords struct {
+	Admin string `json:"adminPasswordHash"`
+	User  string `json:"userPasswordHash,omitempty"`
+}
+
+type result struct {
+	State         string       `json:"state"`
+	Phase         string       `json:"phase,omitempty"`
+	PendingReboot *bool        `json:"pendingReboot,omitempty"`
+	Error         *resultError `json:"error,omitempty"`
+}
+
+type resultError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type resultMessage struct {
+	envelope
+	CommandID string `json:"commandId"`
+}
+
+var (
+	uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	hashPattern = regexp.MustCompile(`^\$6\$(rounds=[0-9]{4,9}\$)?[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{86}$`)
+)
+
+// decodeCommand returns the command and an error if it is not one this agent may run.
+// The command id is returned when it could be read, so the refusal can be reported.
+func decodeCommand(data []byte) (commandMessage, error) {
+	var c commandMessage
+	if err := json.Unmarshal(data, &c); err != nil {
+		return c, err
+	}
+	switch {
+	case c.SchemaVersion != 1:
+		return c, fmt.Errorf("schemaVersion %d non supportata", c.SchemaVersion)
+	case !uuidPattern.MatchString(c.CommandID):
+		return c, fmt.Errorf("commandId non valido")
+	case c.Type != "device.adopt" && c.Type != "config.apply":
+		return c, fmt.Errorf("tipo di comando %q non supportato", c.Type)
+	case c.ExpiresAt.IsZero() || c.Revision < 1 || c.Payload.Config == nil:
+		return c, fmt.Errorf("scadenza, revisione o configurazione mancanti")
+	case c.Type == "device.adopt" && c.Payload.Credentials == nil:
+		return c, fmt.Errorf("password mancanti")
+	}
+	if p := c.Payload.Credentials; p != nil {
+		if !hashPattern.MatchString(p.Admin) || (p.User != "" && !hashPattern.MatchString(p.User)) {
+			return c, fmt.Errorf("formato delle password non valido")
+		}
+	}
+	return c, nil
+}
+
+func failed(code, phase string, err error) result {
+	message := err.Error()
+	if len(message) > 500 {
+		message = message[:497] + "..."
+	}
+	return result{State: "failed", Phase: phase, Error: &resultError{Code: code, Message: message}}
+}
+
+// state is the agent's own record, root-only next to its credentials. It survives restarts and reboots:
+// the server never has to replay anything.
+type state struct {
+	// The identity this state belongs to: after a revocation and a new enrollment it starts over.
+	DeviceID        string         `json:"deviceId"`
+	Adopted         bool           `json:"adopted"`
+	AppliedRevision int            `json:"appliedRevision"`
+	Config          map[string]any `json:"config,omitempty"`
+	// Hashes last set by the agent: a password is set again only when the server sends another one.
+	AdminHash string `json:"adminHash,omitempty"`
+	UserHash  string `json:"userHash,omitempty"`
+	// Accounts the agent created, by name: same name with another UID is somebody else's account.
+	Managed map[string]int `json:"managed,omitempty"`
+	// Boot in which a setting that needs a reboot was applied.
+	RebootBoot string `json:"rebootBoot,omitempty"`
+	// Command started and not finished: after a crash it is reported as interrupted, never run again.
+	Running  string    `json:"running,omitempty"`
+	Adoption *adoption `json:"adoption,omitempty"`
+	// Final results of the latest commands: a duplicate gets the same answer, an unsent one goes at the
+	// next connection.
+	Done []done `json:"done,omitempty"`
+}
+
+type done struct {
+	CommandID string `json:"commandId"`
+	Result    result `json:"result"`
+	Sent      bool   `json:"sent"`
+}
+
+const keepResults = 20
+
+// device runs the commands of one identity, one at a time, in arrival order.
+type device struct {
+	id       string
+	password string
+	path     string
+	bootID   string
+	logger   *log.Logger
+	queue    chan []byte
+
+	mu    sync.Mutex // guards state and cm
+	state state
+	cm    *autopaho.ConnectionManager
+}
+
+func loadDevice(c credentials, path, bootID string) (*device, error) {
+	logger := log.New(os.Stderr, c.DeviceID+" ", log.LstdFlags)
+	d := &device{id: c.DeviceID, password: c.Password, path: path, bootID: bootID, logger: logger, queue: make(chan []byte, 8)}
+	d.state.DeviceID = c.DeviceID
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return d, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &d.state)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("state %s: %w", path, err)
+	}
+	if d.state.DeviceID != c.DeviceID {
+		logger.Printf("state of %s ignored: new identity", d.state.DeviceID)
+		d.state = state{DeviceID: c.DeviceID}
+	}
+	return d, nil
+}
+
+// statePath keeps one state file per credentials file: /var/lib/thinme/credentials.state (JSON, 0600).
+// Not .json, so a glob of credentials files (the development simulator) does not match it.
+func statePath(credentialsPath string) string {
+	return strings.TrimSuffix(credentialsPath, ".json") + ".state"
+}
+
+// save must be called with d.mu held. Losing the state would lose the adoption markers: a failed write
+// stops the command.
+func (d *device) save() error {
+	return writeJSON(d.path, d.state)
+}
+
+func (d *device) update(change func(*state)) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	change(&d.state)
+	return d.save()
+}
+
+func (d *device) hello() (adopted bool, applied int, pendingReboot bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.state.Adopted, d.state.AppliedRevision, d.state.RebootBoot == d.bootID
+}
+
+// resume settles what the previous run left: an adoption that rebooted is verified and reported,
+// any other unfinished command is reported as interrupted. Nothing is executed again.
+func (d *device) resume() {
+	d.mu.Lock()
+	id, a := d.state.Running, d.state.Adoption
+	d.mu.Unlock()
+	if id == "" {
+		return
+	}
+	if a != nil && a.CommandID == id && a.Phase == "reboot" && a.RebootFrom != d.bootID {
+		d.finish(id, d.verifyAdoption(a))
+		return
+	}
+	phase := ""
+	if a != nil && a.CommandID == id {
+		phase = a.Phase
+	}
+	d.finish(id, failed("interrupted", phase, fmt.Errorf("comando interrotto (riavvio o arresto dell'agent): riprova dalla console; le fasi già completate non si ripetono")))
+}
+
+// receive is called by the MQTT client: it must not block.
+func (d *device) receive(payload []byte) {
+	select {
+	case d.queue <- payload:
+	default:
+		d.logger.Print("command dropped: queue full")
+	}
+}
+
+func (d *device) work(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case payload := <-d.queue:
+			d.handle(ctx, payload)
+		}
+	}
+}
+
+func (d *device) handle(ctx context.Context, payload []byte) {
+	c, err := decodeCommand(payload)
+	if err != nil {
+		d.logger.Printf("refused command %s: %v", c.CommandID, err)
+		if uuidPattern.MatchString(c.CommandID) {
+			d.finish(c.CommandID, failed("invalid", "", err))
+		}
+		return
+	}
+	d.mu.Lock()
+	for i, r := range d.state.Done {
+		if r.CommandID == c.CommandID {
+			d.state.Done[i].Sent = false // a duplicate: the same answer again
+			d.mu.Unlock()
+			d.flush(ctx)
+			return
+		}
+	}
+	running := d.state.Running // only between the adoption's reboot command and the reboot
+	d.mu.Unlock()
+	if running == c.CommandID {
+		return // a copy of the adoption itself: its result comes after the reboot
+	}
+	busy := running != ""
+	if busy {
+		d.finish(c.CommandID, failed("apply", "", errors.New("riavvio dopo l'adozione in corso")))
+		return
+	}
+	if time.Now().After(c.ExpiresAt) {
+		d.finish(c.CommandID, result{State: "expired"})
+		return
+	}
+	if err := d.update(func(s *state) { s.Running = c.CommandID }); err != nil {
+		d.finish(c.CommandID, failed("apply", "", err))
+		return
+	}
+	d.progress(ctx, c.CommandID, result{State: "accepted"})
+	d.logger.Printf("%s %s, revision %d", c.Type, c.CommandID, c.Revision)
+	if c.Type == "device.adopt" {
+		if r, final := d.adopt(ctx, c); final {
+			d.finish(c.CommandID, r)
+		}
+		return
+	}
+	d.finish(c.CommandID, d.apply(ctx, c))
+}
+
+// progress sends an intermediate state; it is not kept if the connection is down.
+func (d *device) progress(ctx context.Context, commandID string, r result) {
+	if err := d.publish(ctx, commandID, r); err != nil {
+		d.logger.Printf("publish %s %s: %v", r.State, commandID, err)
+	}
+}
+
+// finish records the final result before sending it, so it survives until the broker has it.
+func (d *device) finish(commandID string, r result) {
+	err := d.update(func(s *state) {
+		if s.Running == commandID {
+			s.Running = ""
+		}
+		s.Done = append(s.Done, done{CommandID: commandID, Result: r})
+		if len(s.Done) > keepResults {
+			s.Done = s.Done[len(s.Done)-keepResults:]
+		}
+	})
+	if err != nil {
+		d.logger.Printf("save result of %s: %v", commandID, err)
+	}
+	d.logger.Printf("command %s: %s", commandID, r.State)
+	d.flush(context.Background())
+}
+
+// flush sends the final results the broker has not acknowledged yet.
+func (d *device) flush(ctx context.Context) {
+	d.mu.Lock()
+	var unsent []done
+	for _, r := range d.state.Done {
+		if !r.Sent {
+			unsent = append(unsent, r)
+		}
+	}
+	d.mu.Unlock()
+	for _, r := range unsent {
+		if err := d.publish(ctx, r.CommandID, r.Result); err != nil {
+			d.logger.Printf("result of %s not sent yet: %v", r.CommandID, err)
+			return
+		}
+		_ = d.update(func(s *state) {
+			for i := range s.Done {
+				if s.Done[i].CommandID == r.CommandID {
+					s.Done[i].Sent = true
+				}
+			}
+		})
+	}
+}
+
+func (d *device) publish(ctx context.Context, commandID string, r result) error {
+	d.mu.Lock()
+	cm := d.cm
+	d.mu.Unlock()
+	if cm == nil {
+		return autopaho.ConnectionDownError
+	}
+	data, err := json.Marshal(resultMessage{
+		envelope:  envelope{SchemaVersion: 1, MessageID: newUUID(), Type: "command.result", Timestamp: time.Now().UTC().Format(time.RFC3339), Payload: r},
+		CommandID: commandID,
+	})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_, err = cm.Publish(ctx, &paho.Publish{Topic: "thinme/v1/devices/" + d.id + "/result", QoS: 1, Payload: data})
+	return err
+}
+
+func (d *device) connected(cm *autopaho.ConnectionManager) {
+	d.mu.Lock()
+	d.cm = cm
+	d.mu.Unlock()
+}

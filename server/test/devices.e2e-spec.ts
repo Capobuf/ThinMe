@@ -208,6 +208,39 @@ describe('device presence', () => {
     }
   }, 15_000);
 
+  it('gives itself the manager role on a broker that lacks it, then works again', async () => {
+    const { client } = app.get(MqttService);
+    const username = client.options.username!;
+    const roles = async () =>
+      (
+        await dynsec<{ client: { roles: { rolename: string }[] } }>(client, {
+          command: 'getClient',
+          username,
+        })
+      ).client.roles.map((role) => role.rolename);
+    // Removing the role closes the server's connection; the reconnection gives it back.
+    await dynsec(client, {
+      command: 'removeClientRole',
+      username,
+      rolename: 'thinme-manager',
+    });
+    await vi.waitFor(
+      async () => expect(await roles()).toContain('thinme-manager'),
+      { timeout: 15_000 },
+    );
+    const device1 = await connectDevice(first);
+    try {
+      await hello(device1, first.deviceId);
+      await vi.waitFor(
+        async () =>
+          expect((await device(first.deviceId)).presence).toBe('online'),
+        { timeout: 10_000 },
+      );
+    } finally {
+      await device1.endAsync(true);
+    }
+  }, 30_000);
+
   it('takes presence from the broker after a server restart', async () => {
     const client = await connectDevice(first);
     try {

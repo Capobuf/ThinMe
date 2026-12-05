@@ -203,20 +203,25 @@ export function ImpactDialog({
           {devices.map((device) => (
             <li key={device.id}>
               <span className="font-medium">{device.name}</span>
-              {device.changes.every((change) => change.to === null) ? (
-                <p className="text-muted-foreground">
-                  Resta senza profilo: conserva l'ultima configurazione valida.
-                </p>
-              ) : (
-                <ul className="text-muted-foreground">
-                  {device.changes.map((change) => (
+              <ul className="text-muted-foreground">
+                {device.changes.length > 0 &&
+                device.changes.every((change) => change.to === null) ? (
+                  <li>
+                    Resta senza profilo: conserva l'ultima configurazione
+                    valida.
+                  </li>
+                ) : (
+                  device.changes.map((change) => (
                     <li key={change.key}>
                       {FIELD_LABELS[change.key] ?? change.key}:{' '}
                       {showValue(change.from)} → {showValue(change.to)}
                     </li>
-                  ))}
-                </ul>
-              )}
+                  ))
+                )}
+                {device.passwords && (
+                  <li>Password degli account locali: impostate di nuovo</li>
+                )}
+              </ul>
             </li>
           ))}
         </ul>

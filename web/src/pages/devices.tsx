@@ -10,6 +10,7 @@ import type { ColumnDef, FilterFn, Row } from '@tanstack/react-table';
 import { Check, Copy, MoreHorizontal, Plus, Search } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { AdoptDialog } from '@/components/adopt-dialog';
 import {
   ConfigureGroupDialog,
   DeleteGroupDialog,
@@ -43,7 +44,7 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ENROLLMENT, PRESENCE } from '@/lib/presence';
+import { ADOPTABLE, ENROLLMENT, PRESENCE, configState } from '@/lib/presence';
 import { cn } from '@/lib/utils';
 import type { GroupSummary } from '../../../server/src/config/config.types';
 import type {
@@ -185,6 +186,7 @@ export function Devices() {
     group: GroupSummary;
   }>();
   const [moving, setMoving] = useState<DeviceSummary>();
+  const [adopting, setAdopting] = useState<DeviceSummary>();
   const { mutate: update } = useUpdate<DeviceSummary>();
 
   // Selected group, subgroups and search live in the URL: back from a device keeps them.
@@ -219,6 +221,7 @@ export function Devices() {
     canEdit: !!canEdit?.can,
     groupName: (id) => groups.find((group) => group.id === id)?.name ?? '—',
     move: setMoving,
+    adopt: setAdopting,
     approve: (device) =>
       update({
         resource: 'devices',
@@ -245,12 +248,30 @@ export function Devices() {
         filterFn: isPending,
         header: 'Adozione',
         size: 150,
-        cell: ({ row }) =>
-          row.original.enrollment === 'revoked' ? (
-            <Badge variant="outline">{ENROLLMENT.revoked}</Badge>
-          ) : (
-            ENROLLMENT[row.original.enrollment]
-          ),
+        // Adopted: the configuration state below (UI.md §6.2), a separate domain from the lifecycle.
+        cell: ({ row }) => {
+          const device = row.original;
+          if (device.enrollment === 'revoked') {
+            return <Badge variant="outline">{ENROLLMENT.revoked}</Badge>;
+          }
+          return (
+            <div className="flex flex-col">
+              <span
+                className={cn(
+                  device.enrollment === 'failed' && 'text-destructive',
+                )}
+              >
+                {ENROLLMENT[device.enrollment]}
+              </span>
+              {device.enrollment === 'adopted' && (
+                <span className="text-xs text-muted-foreground">
+                  <span className="sr-only">Configurazione: </span>
+                  {configState(device)}
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         id: 'group',
@@ -509,6 +530,13 @@ export function Devices() {
           onClose={() => setMoving(undefined)}
         />
       )}
+      {adopting && (
+        <AdoptDialog
+          device={adopting}
+          groups={groups}
+          onClose={() => setAdopting(undefined)}
+        />
+      )}
     </ListView>
   );
 }
@@ -521,6 +549,7 @@ type RowActions = {
   canEdit: boolean;
   groupName: (id: string) => string;
   move: (device: DeviceSummary) => void;
+  adopt: (device: DeviceSummary) => void;
   approve: (device: DeviceSummary) => void;
   confirm: (confirmation: Confirmation) => void;
 };
@@ -561,10 +590,15 @@ function DeviceActions({
           </>
         ) : (
           <>
+            {ADOPTABLE.includes(device.enrollment) && (
+              <DropdownMenuItem onSelect={() => actions.adopt(device)}>
+                Adotta
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => actions.move(device)}>
               Sposta
             </DropdownMenuItem>
-            {device.enrollment === 'registered' && (
+            {device.enrollment !== 'revoked' && (
               <DropdownMenuItem
                 variant="destructive"
                 onSelect={() =>
@@ -592,7 +626,7 @@ const CONFIRMATIONS = {
   revoked: {
     title: (name: string) => `Revocare ${name}?`,
     description:
-      'Il dispositivo viene disconnesso e non potrà più collegarsi. Sul dispositivo non viene cancellato nulla: per gestirlo di nuovo elimina /var/lib/thinme/credentials.json, esegui di nuovo il comando di installazione e approva la nuova richiesta.',
+      'Il dispositivo viene disconnesso e non potrà più collegarsi. Sul dispositivo non viene cancellato nulla, né account né configurazione: per gestirlo di nuovo elimina /var/lib/thinme/credentials.json, esegui di nuovo il comando di installazione e approva la nuova richiesta.',
     action: 'Revoca',
     done: 'Dispositivo revocato',
   },

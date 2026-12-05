@@ -72,7 +72,7 @@ func enroll(manager *url.URL, path string, stdin io.Reader) error {
 	}
 	if c.DeviceID == "" {
 		c.DeviceID = newUUID()
-		if err := writeCredentials(path, c); err != nil {
+		if err := writeJSON(path, c); err != nil {
 			return err
 		}
 	}
@@ -112,19 +112,19 @@ func enroll(manager *url.URL, path string, stdin io.Reader) error {
 		return fmt.Errorf("enrollment refused (HTTP %d): %v", resp.StatusCode, cmp.Or[any](result.Message, string(reply)))
 	}
 	c.Password = result.Password
-	if err := writeCredentials(path, c); err != nil {
+	if err := writeJSON(path, c); err != nil {
 		return err
 	}
 	fmt.Println("enrollment requested as", c.DeviceID)
 	return nil
 }
 
-// writeCredentials replaces the file atomically; only root can read it.
-func writeCredentials(path string, c credentials) error {
+// writeJSON replaces the file atomically; only root can read it.
+func writeJSON(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(c)
+	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}

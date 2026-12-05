@@ -7,8 +7,8 @@ import { currentUser, forgetSession } from '../providers';
 const SILENT_STREAM_MS = 25_000;
 
 /**
- * Keeps devices, groups and profiles current through the server's event stream (UI.md §4.8); false while the
- * stream is down. A refused stream re-checks the session, so a revoked one returns to the login.
+ * Keeps devices, groups, profiles and activities current through the server's event stream (UI.md §4.8);
+ * false while the stream is down. A refused stream re-checks the session, so a revoked one returns to the login.
  */
 export function useLiveDevices(): boolean {
   const invalidate = useInvalidate();
@@ -26,6 +26,9 @@ export function useLiveDevices(): boolean {
     }
     void queryClient.invalidateQueries({ queryKey: ['configuration'] });
   });
+  const refreshActivities = useEffectEvent(
+    () => void invalidate({ resource: 'activities', invalidates: ['all'] }),
+  );
   // Re-checking the auth store remounts the console, so only do it when the session is really gone.
   const recheckSession = useEffectEvent(async () => {
     forgetSession();
@@ -69,6 +72,10 @@ export function useLiveDevices(): boolean {
     events.addEventListener('config.changed', () => {
       alive();
       refreshConfig();
+    });
+    events.addEventListener('activity.changed', () => {
+      alive();
+      refreshActivities();
     });
     return () => {
       events.close();

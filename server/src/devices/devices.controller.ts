@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Inject,
   MessageEvent,
   Param,
@@ -23,9 +24,13 @@ import {
   startWith,
   takeUntil,
 } from 'rxjs';
+import { ActivitiesService } from '../activities/activities.service.js';
+import { ActivityRef } from '../activities/activities.types.js';
 import { AUTH, type Auth } from '../auth/auth.js';
 import { Public, Roles } from '../auth/auth.guard.js';
-import { EnrollDto, UpdateDeviceDto } from './devices.dto.js';
+import { ConfigService } from '../config/config.service.js';
+import { ConsoleEvents } from '../events.js';
+import { AdoptDeviceDto, EnrollDto, UpdateDeviceDto } from './devices.dto.js';
 import { DevicesService } from './devices.service.js';
 import {
   DeviceSummary,
@@ -42,6 +47,9 @@ export class DevicesController {
   constructor(
     private readonly devices: DevicesService,
     private readonly enrollment: EnrollmentService,
+    private readonly config: ConfigService,
+    private readonly activities: ActivitiesService,
+    private readonly consoleEvents: ConsoleEvents,
     @Inject(AUTH) private readonly auth: Auth,
   ) {}
 
@@ -68,6 +76,32 @@ export class DevicesController {
       dto.enrollment,
     );
     return this.devices.get(id);
+  }
+
+  /**
+   * Adotta: names and places the device, then sends the one-time destructive conversion. Accepted means
+   * sent: the outcome arrives with the activity.
+   */
+  @Roles('admin')
+  @Post('devices/:id/adopt')
+  @HttpCode(202)
+  adopt(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AdoptDeviceDto,
+  ): Promise<ActivityRef> {
+    return this.config.adopt(request.session!.user.id, id, dto);
+  }
+
+  /** Sincronizza: applies the desired configuration again on an adopted, online device. */
+  @Roles('admin', 'technician')
+  @Post('devices/:id/sync')
+  @HttpCode(202)
+  sync(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ActivityRef> {
+    return this.activities.sync(request.session!.user.id, id);
   }
 
   /** Aggiungi dispositivo: the install command with a new enrollment token. */
@@ -97,7 +131,7 @@ export class DevicesController {
       filter((session) => !session),
     );
     return merge(
-      this.devices.events,
+      this.consoleEvents,
       keepalive.pipe(
         startWith(0),
         map((): MessageEvent => ({ type: 'keepalive', data: {} })),

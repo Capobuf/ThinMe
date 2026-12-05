@@ -65,8 +65,13 @@ describe('groups, profiles and effective configuration', () => {
   };
   const createProfile = async (name: string, config = DEFAULT_CONFIG) =>
     (
-      (await send('post', 'profiles', { name, config }).expect(201))
-        .body as ProfileSummary
+      (
+        await send('post', 'profiles', {
+          name,
+          config,
+          adminPassword: 'admin password 2026',
+        }).expect(201)
+      ).body as ProfileSummary
     ).id;
   const effective = async (deviceId: string) => {
     const { inherited, overrides } = await get<Configuration>(

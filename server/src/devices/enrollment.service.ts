@@ -16,6 +16,7 @@ import { PrismaService } from '../prisma.service.js';
 import type { EnrollDto, UpdateDeviceDto } from './devices.dto.js';
 import { DevicesService } from './devices.service.js';
 import type {
+  Enrollment,
   EnrollmentCommand,
   EnrollmentCredentials,
 } from './devices.types.js';
@@ -141,11 +142,15 @@ export class EnrollmentService {
     id: string,
     enrollment: UpdateDeviceDto['enrollment'],
   ): Promise<void> {
-    const from = enrollment === 'revoked' ? 'registered' : 'pending';
+    // Any device with a broker identity can be revoked, also while it is being adopted.
+    const from: Enrollment[] =
+      enrollment === 'revoked'
+        ? ['registered', 'adopting', 'adopted', 'failed']
+        : ['pending'];
     const conflict = new ConflictException(
       'Operazione non consentita nello stato attuale del dispositivo.',
     );
-    if ((await this.devices.get(id)).enrollment !== from) throw conflict;
+    if (!from.includes((await this.devices.get(id)).enrollment)) throw conflict;
     const { client } = this.mqtt;
     if (enrollment === 'registered') {
       await dynsec(client, {
@@ -163,7 +168,7 @@ export class EnrollmentService {
     }
     await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.device.updateMany({
-        where: { id, enrollment: from },
+        where: { id, enrollment: { in: from } },
         // Without an identity it cannot connect; its will is refused, so set offline here.
         data:
           enrollment === 'registered'

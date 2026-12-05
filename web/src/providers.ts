@@ -110,6 +110,10 @@ export const accessControlProvider: AccessControlProvider = {
     if (resource === 'settings' && action === 'edit') {
       return { can: role === 'admin' };
     }
+    // Sincronizza only re-applies what an admin configured (SPEC 10).
+    if (resource === 'devices' && action === 'sync') {
+      return { can: role === 'admin' || role === 'technician' };
+    }
     // Adding devices, their lifecycle and place; groups and profiles (SPEC 10).
     if (
       ['devices', 'groups', 'profiles'].includes(resource ?? '') &&

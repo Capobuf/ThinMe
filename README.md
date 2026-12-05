@@ -2,7 +2,7 @@
 
 Piattaforma self-hosted per la gestione centralizzata di thin client basati su Ubuntu Desktop LTS: console web, server NestJS, broker MQTT 5 e agent Go sui dispositivi.
 
-Stato: slice 03 (#3): setup, accesso e utenti con Better Auth, console Refine + shadcn/ui, installazione dell'agent con enrollment (richiesta, approvazione, rifiuto, revoca), presenza dei dispositivi via MQTT su WebSocket, gruppi annidati, profili e override con configurazione effettiva calcolata dal server (non ancora applicata dall'agent); agent simulato per lo sviluppo. Specifica consolidata in [docs/SPEC.md](docs/SPEC.md), regole UI in [docs/UI.md](docs/UI.md), regole per chi sviluppa in [AGENTS.md](AGENTS.md).
+Stato: slice 04 (#4): setup, accesso e utenti con Better Auth, console Refine + shadcn/ui, installazione dell'agent con enrollment (richiesta, approvazione, rifiuto, revoca), presenza dei dispositivi via MQTT su WebSocket, gruppi annidati, profili e override con configurazione effettiva calcolata dal server, adozione distruttiva (account locali, password del profilo, autologin GDM) e applicazione della configurazione con stati e Attività; agent simulato per lo sviluppo. Specifica consolidata in [docs/SPEC.md](docs/SPEC.md), regole UI in [docs/UI.md](docs/UI.md), regole per chi sviluppa in [AGENTS.md](AGENTS.md).
 
 ## Struttura
 
@@ -10,7 +10,7 @@ Stato: slice 03 (#3): setup, accesso e utenti con Better Auth, console Refine + 
 | --------- | ------------------------------------------------------------------------- |
 | `server/` | NestJS 12, Prisma 7 (PostgreSQL), Better Auth, MQTT.js, OpenAPI su `/api/docs` |
 | `web/`    | React 19, Vite 8, Refine, shadcn/ui (Radix, preset Nova), Tailwind 4      |
-| `agent/`  | Agent Go per Ubuntu Desktop: enrollment, connessione MQTT su WebSocket, hello e LWT (presenza); pacchetto `.deb` e script di installazione |
+| `agent/`  | Agent Go per Ubuntu Desktop: enrollment, connessione MQTT su WebSocket, hello e LWT (presenza), comandi di adozione e configurazione; pacchetto `.deb` e script di installazione |
 | `protocol/` | Schema JSON dei messaggi MQTT (v1) e fixture, usati da server e agent   |
 | `deploy/` | Compose di sviluppo: PostgreSQL 18, Mosquitto 2.1 (Dynamic Security), simulatore di agent |
 | `docs/`   | Specifica e regole UI                                                     |
@@ -57,7 +57,7 @@ mkdir -p deploy/dev-agents
 docker compose -f deploy/compose.dev.yaml --profile sim run --rm -T agent-sim sh -c 'go run ./cmd/thinme-agent -manager http://web:5173 -enroll /src/deploy/dev-agents/<nome>.json' < <file-con-il-token>
 ```
 
-Dopo una nuova registrazione il simulatore va riavviato (`restart` al posto di `up -d`).
+Dopo una nuova registrazione il simulatore va riavviato (`restart` al posto di `up -d`). Accanto a ogni file di credenziali l'agent salva il proprio stato (`<nome>.state`). Il simulatore non gira come root su Ubuntu con GDM, quindi non annuncia la funzione di adozione: si approva e si configura, ma non si adotta (l'adozione si prova su una VM, vedi SPEC §02).
 
 ```bash
 docker compose -f deploy/compose.dev.yaml --profile sim up -d agent-sim

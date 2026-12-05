@@ -3,6 +3,7 @@
 // With -enroll it registers the installation with the manager (token on stdin) and saves its credentials.
 // Otherwise it keeps one MQTT 5 connection per credentials file: a real device passes one file,
 // the development simulator passes several. The broker is reached over WebSocket at <manager>/mqtt.
+// Next to each credentials file the agent keeps its state (<name>.state): adoption, applied revision, results.
 package main
 
 import (
@@ -70,20 +71,24 @@ func main() {
 	if err != nil {
 		log.Fatalf("read boot id: %v", err)
 	}
-	devices := make([]credentials, 0, flag.NArg())
+	devices := make([]*device, 0, flag.NArg())
 	for _, path := range flag.Args() {
 		c, err := readCredentials(path)
 		if err != nil {
 			log.Fatal(err)
 		}
-		devices = append(devices, c)
+		d, err := loadDevice(c, statePath(path), strings.TrimSpace(string(bootID)))
+		if err != nil {
+			log.Fatal(err)
+		}
+		devices = append(devices, d)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var wg sync.WaitGroup
-	for _, c := range devices {
-		wg.Go(func() { run(ctx, brokerURL, c, strings.TrimSpace(string(bootID))) })
+	for _, d := range devices {
+		wg.Go(func() { d.run(ctx, brokerURL) })
 	}
 	wg.Wait()
 }
@@ -103,10 +108,20 @@ func readCredentials(path string) (credentials, error) {
 	return c, nil
 }
 
-// run keeps the device connected until ctx is cancelled, announcing itself with a hello on every connection.
-func run(ctx context.Context, broker *url.URL, c credentials, bootID string) {
-	logger := log.New(os.Stderr, c.DeviceID+" ", log.LstdFlags)
-	statusTopic := "thinme/v1/devices/" + c.DeviceID + "/status"
+// run keeps the device connected until ctx is cancelled, announcing itself with a hello on every connection,
+// and runs its commands.
+func (d *device) run(ctx context.Context, broker *url.URL) {
+	logger := d.logger
+	statusTopic := "thinme/v1/devices/" + d.id + "/status"
+	commandTopic := "thinme/v1/devices/" + d.id + "/command"
+	capabilities := []string{}
+	if err := checkHost(); err != nil {
+		logger.Printf("adoption not available: %v", err)
+	} else {
+		capabilities = append(capabilities, "adoption")
+	}
+	d.resume()
+	go d.work(ctx)
 	var sessionID string // one per connection, written and read on the connection goroutine
 	cm, err := autopaho.NewConnection(ctx, autopaho.ClientConfig{
 		ServerUrls: []*url.URL{broker},
@@ -114,8 +129,8 @@ func run(ctx context.Context, broker *url.URL, c credentials, bootID string) {
 		// Jitter spreads the fleet's reconnects after a broker restart.
 		ReconnectBackoff:              autopaho.NewExponentialBackoff(time.Second, 2*time.Minute, 5*time.Second, 2),
 		CleanStartOnInitialConnection: true,
-		ConnectUsername:               c.DeviceID,
-		ConnectPassword:               []byte(c.Password),
+		ConnectUsername:               d.id,
+		ConnectPassword:               []byte(d.password),
 		ConnectPacketBuilder: func(cp *paho.Connect, _ *url.URL) (*paho.Connect, error) {
 			sessionID = newUUID()
 			offline, err := statusMessage("status.offline", offlinePayload{SessionID: sessionID})
@@ -123,12 +138,15 @@ func run(ctx context.Context, broker *url.URL, c credentials, bootID string) {
 			return cp, err
 		},
 		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
+			d.connected(cm)
 			// Facts are read again on every connection: addresses change with the network.
 			f, err := collectFacts()
 			var hello []byte
 			if err == nil {
+				adopted, applied, pendingReboot := d.hello()
 				hello, err = statusMessage("status.hello", helloPayload{
-					AgentVersion: version, BootID: bootID, SessionID: sessionID, facts: f, Capabilities: []string{},
+					AgentVersion: version, BootID: d.bootID, SessionID: sessionID, facts: f, Capabilities: capabilities,
+					Adopted: adopted, AppliedRevision: applied, PendingReboot: pendingReboot,
 				})
 			}
 			if err != nil {
@@ -136,11 +154,17 @@ func run(ctx context.Context, broker *url.URL, c credentials, bootID string) {
 				return
 			}
 			go func() {
+				// Before the hello, which makes the server send what is pending. Refused while the enrollment is pending.
+				subscribe := &paho.Subscribe{Subscriptions: []paho.SubscribeOptions{{Topic: commandTopic, QoS: 1}}}
+				if _, err := cm.Subscribe(ctx, subscribe); err != nil {
+					logger.Printf("subscribe to commands: %v", err)
+				}
 				if _, err := cm.Publish(ctx, &paho.Publish{Topic: statusTopic, QoS: 1, Retain: true, Payload: hello}); err != nil {
 					logger.Printf("publish hello: %v", err)
 					return
 				}
 				logger.Print("connected")
+				d.flush(ctx)
 			}()
 		},
 		OnConnectError: func(err error) { logger.Printf("connection failed: %v", err) },
@@ -148,7 +172,15 @@ func run(ctx context.Context, broker *url.URL, c credentials, bootID string) {
 			return &paho.Disconnect{ReasonCode: disconnectWithWill}
 		},
 		ClientConfig: paho.ClientConfig{
-			ClientID:           c.DeviceID,
+			ClientID: d.id,
+			OnPublishReceived: []func(paho.PublishReceived) (bool, error){
+				func(r paho.PublishReceived) (bool, error) {
+					if r.Packet.Topic == commandTopic {
+						d.receive(r.Packet.Payload)
+					}
+					return true, nil
+				},
+			},
 			OnClientError:      func(err error) { logger.Printf("client error: %v", err) },
 			OnServerDisconnect: func(d *paho.Disconnect) { logger.Printf("disconnected by broker: reason %d", d.ReasonCode) },
 		},

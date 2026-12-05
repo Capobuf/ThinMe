@@ -5,6 +5,7 @@ import routerProvider, {
   UnsavedChangesNotifier,
 } from '@refinedev/react-router';
 import {
+  History,
   LayoutDashboard,
   Monitor,
   MonitorSmartphone,
@@ -17,6 +18,7 @@ import { Layout } from '@/components/refine-ui/layout/layout';
 import { Toaster } from '@/components/refine-ui/notification/toaster';
 import { useNotificationProvider } from '@/components/refine-ui/notification/use-notification-provider';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { Activities } from './pages/activities';
 import { DeviceShow } from './pages/device-show';
 import { Devices } from './pages/devices';
 import { GeneralSettings } from './pages/general-settings';
@@ -62,6 +64,11 @@ export default function App() {
               meta: { label: 'Profili', icon: <SlidersHorizontal /> },
             },
             {
+              name: 'activities',
+              list: '/activities',
+              meta: { label: 'Attività', icon: <History /> },
+            },
+            {
               name: 'settings-menu',
               meta: { label: 'Impostazioni', icon: <Settings /> },
             },
@@ -99,6 +106,7 @@ export default function App() {
               <Route path="/profiles" element={<Profiles />} />
               <Route path="/profiles/new" element={<ProfileEdit />} />
               <Route path="/profiles/:id" element={<ProfileEdit />} />
+              <Route path="/activities" element={<Activities />} />
               <Route path="/settings" element={<GeneralSettings />} />
               <Route path="/settings/users" element={<Users />} />
               <Route path="*" element={<ErrorComponent />} />

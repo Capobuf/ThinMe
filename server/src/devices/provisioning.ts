@@ -4,6 +4,8 @@ import { dynsec } from '../dynsec.js';
 export const DEVICE_ROLE = 'thinme-device';
 /** A pending enrollment may only report its own status: presence works, nothing else does. */
 export const PENDING_ROLE = 'thinme-pending';
+/** The server's own account: the plugin's admin role cannot publish on device topics. */
+const MANAGER_ROLE = 'thinme-manager';
 
 const publish = (topic: string) => ({
   acltype: 'publishClientSend',
@@ -22,10 +24,21 @@ const ROLE_ACLS = {
     },
   ],
   [PENDING_ROLE]: [publish('status')],
+  [MANAGER_ROLE]: [
+    {
+      acltype: 'publishClientSend',
+      topic: 'thinme/v1/devices/+/command',
+      allow: true,
+    },
+  ],
 };
 
-/** Creates the device roles the broker does not have yet. The client must be subscribed to dynsec responses. */
-export async function ensureRoles(client: MqttClient): Promise<void> {
+/**
+ * Creates the roles the broker does not have yet and gives the server's account the manager role.
+ * Returns true when it just gave the role: the broker then closes the account's connections to apply it.
+ * The client must be subscribed to dynsec responses.
+ */
+export async function ensureRoles(client: MqttClient): Promise<boolean> {
   const { roles } = await dynsec<{ roles: string[] }>(client, {
     command: 'listRoles',
   });
@@ -34,4 +47,15 @@ export async function ensureRoles(client: MqttClient): Promise<void> {
       await dynsec(client, { command: 'createRole', rolename, acls });
     }
   }
+  const username = client.options.username!;
+  const { client: self } = await dynsec<{
+    client: { roles: { rolename: string }[] };
+  }>(client, { command: 'getClient', username });
+  if (self.roles.some((role) => role.rolename === MANAGER_ROLE)) return false;
+  await dynsec(client, {
+    command: 'addClientRole',
+    username,
+    rolename: MANAGER_ROLE,
+  });
+  return true;
 }

@@ -12,12 +12,15 @@ import type { Request, Response } from 'express';
 import { AUTH, type Auth, CLIENT_IP_HEADER, createAuth } from './auth/auth.js';
 import { AuthErrorFilter } from './auth/auth-error.filter.js';
 import { AuthGuard } from './auth/auth.guard.js';
+import { ActivitiesController } from './activities/activities.controller.js';
+import { ActivitiesService } from './activities/activities.service.js';
 import { ConfigController } from './config/config.controller.js';
 import { ConfigService } from './config/config.service.js';
 import { DevicesController } from './devices/devices.controller.js';
 import { DevicesService } from './devices/devices.service.js';
 import { EnrollmentService } from './devices/enrollment.service.js';
 import { requiredEnv } from './env.js';
+import { ConsoleEvents } from './events.js';
 import { HealthController } from './health/health.controller.js';
 import { MqttService } from './mqtt.service.js';
 import { PrismaService } from './prisma.service.js';
@@ -45,10 +48,13 @@ const FIELD_ERROR_MESSAGES: Record<string, string> = {
     UsersController,
     DevicesController,
     ConfigController,
+    ActivitiesController,
   ],
   providers: [
     PrismaService,
     MqttService,
+    ConsoleEvents,
+    ActivitiesService,
     DevicesService,
     ConfigService,
     EnrollmentService,

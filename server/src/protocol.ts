@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
+import type { ConfigValues } from './config/config-schema.js';
 
 type Envelope<Type extends string, Payload> = {
   schemaVersion: 1;
@@ -21,15 +22,52 @@ export type StatusMessage =
         osName: string;
         addresses: string[];
         capabilities: string[];
+        // Absent from agents before slice 04.
+        adopted?: boolean;
+        appliedRevision?: number;
+        pendingReboot?: boolean;
       }
     >
   | Envelope<'status.offline', { sessionId: string }>;
+
+/** Password hashes of the local accounts, crypt(3) SHA-512. */
+export type Credentials = {
+  adminPasswordHash: string;
+  userPasswordHash?: string;
+};
+
+export type CommandMessage = Envelope<
+  'device.adopt' | 'config.apply',
+  { config: ConfigValues; credentials?: Credentials }
+> & { commandId: string; expiresAt: string; revision: number };
+
+export type ResultState =
+  'accepted' | 'running' | 'succeeded' | 'failed' | 'expired';
+
+export type ResultMessage = Envelope<
+  'command.result',
+  {
+    state: ResultState;
+    phase?: string;
+    pendingReboot?: boolean;
+    error?: { code: string; message: string };
+  }
+> & { commandId: string };
 
 const ajv = new Ajv2020({ allErrors: true });
 addFormats.default(ajv);
 
 const require = createRequire(import.meta.url);
+const schema = (name: string) =>
+  require(`@thinme/protocol/v1/${name}.schema.json`) as object;
 
 export const validateStatusMessage = ajv.compile<StatusMessage>(
-  require('@thinme/protocol/v1/status.schema.json') as object,
+  schema('status'),
+);
+export const validateResultMessage = ajv.compile<ResultMessage>(
+  schema('result'),
+);
+/** The server builds commands itself: this checks them in the tests. */
+export const validateCommandMessage = ajv.compile<CommandMessage>(
+  schema('command'),
 );
