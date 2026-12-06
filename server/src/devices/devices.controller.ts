@@ -71,11 +71,7 @@ export class DevicesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateDeviceDto,
   ): Promise<DeviceSummary> {
-    await this.enrollment.setEnrollment(
-      request.session!.user.id,
-      id,
-      dto.enrollment,
-    );
+    await this.enrollment.setEnrollment(request.session!.user.id, id, dto);
     return this.devices.get(id);
   }
 

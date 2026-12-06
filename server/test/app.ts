@@ -10,6 +10,7 @@ import type { Role } from '../src/auth/roles.js';
 import type {
   EnrollmentCommand,
   EnrollmentCredentials,
+  Hardware,
 } from '../src/devices/devices.types.js';
 import request from 'supertest';
 
@@ -83,6 +84,7 @@ export async function enroll(
   app: INestApplication,
   token: string,
   deviceId: string = randomUUID(),
+  hardware?: Hardware,
 ): Promise<DeviceCredentials> {
   const response = await request(app.getHttpServer() as Server)
     .post('/api/enrollments')
@@ -93,21 +95,23 @@ export async function enroll(
       osName: 'Ubuntu 26.04 LTS',
       addresses: ['192.0.2.10'],
       agentVersion: '0.1.0',
+      hardware,
     })
     .expect(201);
   const { password } = response.body as EnrollmentCredentials;
   return { deviceId, password };
 }
 
-/** Sets a device's lifecycle as an admin does in the console (approve, reject, revoke). */
+/** Sets a device's lifecycle as an admin does in the console (approve, reject, revoke, remove, reassociate). */
 export function setEnrollment(
   app: INestApplication,
   cookie: string,
   deviceId: string,
-  enrollment: 'registered' | 'rejected' | 'revoked',
+  enrollment: 'registered' | 'rejected' | 'revoked' | 'removed',
+  replaces?: string,
 ) {
   return request(app.getHttpServer() as Server)
     .patch(`/api/devices/${deviceId}`)
     .set('Cookie', cookie)
-    .send({ enrollment });
+    .send({ enrollment, replaces });
 }

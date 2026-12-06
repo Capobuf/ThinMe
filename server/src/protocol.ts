@@ -3,6 +3,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import type { ConfigValues } from './config/config-schema.js';
 import type {
+  Hardware,
   Inventory,
   RdpStatus,
   StatusLogs,
@@ -33,6 +34,8 @@ export type StatusMessage =
         pendingReboot?: boolean;
         // Absent from agents before slice 06.
         pendingLogout?: boolean;
+        // Absent from agents before 0.9.
+        hardware?: Hardware;
       }
     >
   | Envelope<'status.offline', { sessionId: string }>

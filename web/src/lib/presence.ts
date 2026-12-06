@@ -47,15 +47,25 @@ export const ADOPTION = {
   adopted: { label: 'Adottato', tone: 'success' },
   rejected: { label: 'Rifiutato', tone: 'unknown' },
   revoked: { label: 'Revocato', tone: 'unknown' },
+  removed: { label: 'Rimosso', tone: 'unknown' },
 } satisfies Record<string, { label: string; tone: Tone }>;
 export type Adoption = keyof typeof ADOPTION;
 
 export const adoption = (enrollment: Enrollment): Adoption =>
   enrollment === 'pending' ||
   enrollment === 'rejected' ||
-  enrollment === 'revoked'
+  enrollment === 'revoked' ||
+  enrollment === 'removed'
     ? enrollment
     : 'adopted';
+
+/** Devices the console manages: approved, not revoked or removed; pending requests are apart. */
+export const MANAGED: Enrollment[] = [
+  'registered',
+  'adopting',
+  'adopted',
+  'failed',
+];
 
 /** Adopted devices whose workstation can be prepared: not converted yet, or a failed preparation to retry. */
 export const ADOPTABLE: Enrollment[] = ['registered', 'failed'];

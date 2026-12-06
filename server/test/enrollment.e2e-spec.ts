@@ -7,7 +7,9 @@ import request from 'supertest';
 import type {
   DeviceSummary,
   EnrollmentCommand,
+  Hardware,
 } from '../src/devices/devices.types.js';
+import { ROOT_GROUP_ID } from '../src/config/tree.js';
 import { dynsec } from '../src/dynsec.js';
 import { MqttService } from '../src/mqtt.service.js';
 import { PrismaService } from '../src/prisma.service.js';
@@ -17,6 +19,7 @@ import {
   enroll,
   enrollmentToken,
   login,
+  sameOrigin,
   setEnrollment,
   startApp,
 } from './app.js';
@@ -50,8 +53,12 @@ describe('device enrollment', () => {
         .set('Cookie', admin)
         .expect(200)
     ).body as DeviceSummary[];
-  const enrolled = async (token: string, deviceId?: string) => {
-    const credentials = await enroll(app, token, deviceId);
+  const enrolled = async (
+    token: string,
+    deviceId?: string,
+    hardware?: Hardware,
+  ) => {
+    const credentials = await enroll(app, token, deviceId, hardware);
     created.push(credentials.deviceId);
     return credentials;
   };
@@ -211,6 +218,227 @@ describe('device enrollment', () => {
       'device.registered',
       'device.rejected',
       'device.revoked',
+    ]);
+  });
+
+  it('removes a device from management, also a revoked one, keeping its record', async () => {
+    const token = await enrollmentToken(app, admin);
+    const managed = await enrolled(token);
+    const revoked = await enrolled(token);
+    for (const { deviceId } of [managed, revoked]) {
+      await setEnrollment(app, admin, deviceId, 'registered').expect(200);
+    }
+    await setEnrollment(app, admin, revoked.deviceId, 'revoked').expect(200);
+    const device = await connect(managed);
+    await setEnrollment(app, technician, managed.deviceId, 'removed').expect(
+      403,
+    );
+
+    await setEnrollment(app, admin, managed.deviceId, 'removed').expect(200);
+    await vi.waitFor(() => expect(device.connected).toBe(false));
+    await expect(connect(managed)).rejects.toThrow();
+    await setEnrollment(app, admin, revoked.deviceId, 'removed').expect(200);
+    const ids = (await devices()).map((d) => d.id);
+    expect(ids).not.toContain(managed.deviceId);
+    expect(ids).not.toContain(revoked.deviceId);
+    // Kept for the history, reachable by its link; removing it again changes nothing.
+    await request(app.getHttpServer())
+      .get(`/api/devices/${managed.deviceId}`)
+      .set('Cookie', admin)
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({ enrollment: 'removed' }),
+      );
+    await setEnrollment(app, admin, managed.deviceId, 'removed').expect(409);
+    // A removed device does not keep its group from being deleted: the root keeps it.
+    const prisma = app.get(PrismaService);
+    const group = await prisma.group.create({
+      data: { name: 'Magazzino', parentId: ROOT_GROUP_ID },
+    });
+    await prisma.device.update({
+      where: { id: managed.deviceId },
+      data: { groupId: group.id },
+    });
+    await request(app.getHttpServer())
+      .delete(`/api/groups/${group.id}`)
+      .set('Cookie', admin)
+      .set(sameOrigin(app))
+      .expect(204);
+    await expect(
+      prisma.device.findUniqueOrThrow({ where: { id: managed.deviceId } }),
+    ).resolves.toMatchObject({ groupId: ROOT_GROUP_ID });
+    // The installation cannot come back by itself: a new enrollment needs a new identity.
+    await request(app.getHttpServer())
+      .post('/api/enrollments')
+      .send({
+        token,
+        deviceId: managed.deviceId,
+        hostname: 'tc',
+        osName: 'Ubuntu 26.04 LTS',
+        addresses: [],
+        agentVersion: '0.1.0',
+      })
+      .expect(409);
+    const audit = await app.get(PrismaService).auditEvent.findMany({
+      where: { targetId: managed.deviceId, action: 'device.removed' },
+    });
+    expect(audit).toHaveLength(1);
+  });
+
+  it('reassociates a reinstalled device only when the admin confirms it', async () => {
+    const prisma = app.get(PrismaService);
+    const hardware: Hardware = {
+      uuid: '420eb8f2-3ffb-5103-37a3-67be0bdcb9a9',
+      vendor: 'VMware, Inc.',
+      serial: 'VMware-42 0e b8 f2',
+    };
+    const token = await enrollmentToken(app, admin);
+    const old = await enrolled(token, undefined, hardware);
+    await setEnrollment(app, admin, old.deviceId, 'registered').expect(200);
+    const group = await prisma.group.create({
+      data: { name: 'Cassa', parentId: ROOT_GROUP_ID },
+    });
+    await prisma.device.update({
+      where: { id: old.deviceId },
+      data: {
+        name: 'Cassa 1',
+        groupId: group.id,
+        overrides: { 'assist.mode': 'control' },
+      },
+    });
+
+    // The same machine reinstalled: a new identity, the request shown in the old device's row.
+    const reinstalled = await enrolled(token, undefined, hardware);
+    const row = (await devices()).find((d) => d.id === old.deviceId);
+    expect(row?.replacement).toMatchObject({
+      id: reinstalled.deviceId,
+      enrollment: 'pending',
+    });
+    expect((await devices()).map((d) => d.id)).not.toContain(
+      reinstalled.deviceId,
+    );
+    // Not authorized before the admin decides: still only its presence on the broker.
+    const pending = await connect(reinstalled);
+    await expect(
+      pending.publishAsync(topic(reinstalled.deviceId, 'events'), '{}', {
+        qos: 1,
+      }),
+    ).rejects.toThrow();
+
+    // A second request with the same hardware: both stay separate, nothing is proposed.
+    const other = await enrolled(token, undefined, hardware);
+    const ambiguous = await devices();
+    expect(ambiguous.find((d) => d.id === old.deviceId)?.replacement).toBe(
+      null,
+    );
+    expect(ambiguous.map((d) => d.id)).toEqual(
+      expect.arrayContaining([reinstalled.deviceId, other.deviceId]),
+    );
+    await setEnrollment(app, admin, other.deviceId, 'rejected').expect(200);
+
+    // The old installation is back online: no replacement, not even on request.
+    const back = await connect(old);
+    const sessionId = crypto.randomUUID();
+    const status = (type: string, payload: object) =>
+      back.publishAsync(
+        topic(old.deviceId, 'status'),
+        JSON.stringify({
+          schemaVersion: 1,
+          messageId: crypto.randomUUID(),
+          type,
+          timestamp: new Date().toISOString(),
+          payload,
+        }),
+        { qos: 1 },
+      );
+    await status('status.hello', {
+      agentVersion: '0.9.0',
+      bootId: crypto.randomUUID(),
+      sessionId,
+      hostname: 'tc',
+      osName: 'Ubuntu 26.04 LTS',
+      addresses: [],
+      capabilities: [],
+      hardware,
+    });
+    await vi.waitFor(async () =>
+      expect(
+        (await devices()).find((d) => d.id === old.deviceId),
+      ).toMatchObject({ presence: 'online', replacement: null }),
+    );
+    await setEnrollment(
+      app,
+      admin,
+      reinstalled.deviceId,
+      'registered',
+      old.deviceId,
+    ).expect(409);
+    await status('status.offline', { sessionId });
+    await back.endAsync(true);
+    await vi.waitFor(async () =>
+      expect(
+        (await devices()).find((d) => d.id === old.deviceId)?.replacement?.id,
+      ).toBe(reinstalled.deviceId),
+    );
+
+    await setEnrollment(
+      app,
+      technician,
+      reinstalled.deviceId,
+      'registered',
+      old.deviceId,
+    ).expect(403);
+    await setEnrollment(
+      app,
+      admin,
+      reinstalled.deviceId,
+      'rejected',
+      old.deviceId,
+    ).expect(400);
+    const response = await setEnrollment(
+      app,
+      admin,
+      reinstalled.deviceId,
+      'registered',
+      old.deviceId,
+    ).expect(200);
+    expect(response.body).toMatchObject({
+      enrollment: 'registered',
+      name: 'Cassa 1',
+      groupId: group.id,
+      replacesId: old.deviceId,
+    });
+    await expect(
+      prisma.device.findUniqueOrThrow({ where: { id: reinstalled.deviceId } }),
+    ).resolves.toMatchObject({ overrides: { 'assist.mode': 'control' } });
+    await expect(
+      prisma.device.findUniqueOrThrow({ where: { id: old.deviceId } }),
+    ).resolves.toMatchObject({ enrollment: 'removed', presence: 'offline' });
+    // The old credentials no longer work, the new installation now has the device role.
+    await expect(connect(old)).rejects.toThrow();
+    const approved = await connect(reinstalled);
+    await approved.publishAsync(topic(reinstalled.deviceId, 'events'), '{}', {
+      qos: 1,
+    });
+    const listed = (await devices()).filter((d) =>
+      [old.deviceId, reinstalled.deviceId].includes(d.id),
+    );
+    expect(listed.map((d) => d.id)).toEqual([reinstalled.deviceId]);
+    // Done once: repeating it changes nothing.
+    await setEnrollment(
+      app,
+      admin,
+      reinstalled.deviceId,
+      'registered',
+      old.deviceId,
+    ).expect(409);
+    const audit = await prisma.auditEvent.findMany({
+      where: { targetId: { in: [old.deviceId, reinstalled.deviceId] } },
+    });
+    expect(audit.map((event) => event.action).sort()).toEqual([
+      'device.reassociated',
+      'device.registered',
+      'device.removed',
     ]);
   });
 });

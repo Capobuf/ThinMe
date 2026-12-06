@@ -27,6 +27,7 @@ import {
   ACTIVITY_TYPE,
   CONFIG_STATE,
   type ConfigState,
+  MANAGED,
   PRESENCE,
   TARGET_STATE,
   TONE_DOT,
@@ -41,15 +42,12 @@ import { cn } from '@/lib/utils';
 import type { ActivitySummary } from '../../../server/src/activities/activities.types';
 import type {
   DeviceSummary,
-  Enrollment,
   Presence,
 } from '../../../server/src/devices/devices.types';
 import { useLiveDevices } from '../hooks/use-live-devices';
 import { ActivitySheet } from './activities';
 import { DateTime, StaleNotice } from './devices';
 
-/** Devices the console manages: approved, not revoked; pending requests are counted apart. */
-const MANAGED: Enrollment[] = ['registered', 'adopting', 'adopted', 'failed'];
 const NEEDS_ACTION: ConfigState[] = ['error', 'reboot', 'logout', 'outdated'];
 const PRESENCE_BAR: Record<Presence, string> = {
   online: 'bg-success',
@@ -88,6 +86,15 @@ function issues(devices: DeviceSummary[]): Issue[] {
           to: `/devices/${device.id}?tab=configuration`,
         });
       }
+    }
+    if (device.replacement) {
+      found.push({
+        device,
+        reason: 'Nuova installazione da riassociare',
+        detail: <DateTime value={device.replacement.createdAt} />,
+        tone: 'primary',
+        to: '/devices?enrollment=pending',
+      });
     } else if (device.enrollment === 'pending') {
       found.push({
         device,
@@ -115,7 +122,10 @@ export function Overview() {
   const managed = data.filter((d) => MANAGED.includes(d.enrollment));
   const count = (test: (device: DeviceSummary) => boolean) =>
     managed.filter(test).length;
-  const pending = data.filter((d) => d.enrollment === 'pending').length;
+  // A new installation shown in its device's row is a request too.
+  const pending = data.filter(
+    (d) => d.enrollment === 'pending' || d.replacement,
+  ).length;
   const failed = count((d) => d.enrollment === 'failed');
   // As the list's Configurazione filter counts them: a device without a profile is "Senza profilo".
   const toPrepare = count((d) =>

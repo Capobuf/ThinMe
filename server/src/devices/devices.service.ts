@@ -19,6 +19,7 @@ import type {
   AssistSummary,
   DeviceLogsSummary,
   DeviceSummary,
+  Hardware,
   Inventory,
   LogEntry,
   RdpStatus,
@@ -27,14 +28,15 @@ import type {
 import { DEVICE_ROLE, ensureRoles, PENDING_ROLE } from './provisioning.js';
 
 const DEVICE_TOPIC = /^thinme\/v1\/devices\/([0-9a-f-]{36})\/(status|result)$/;
-/** Lifecycle states with a broker identity: their messages count. */
-const CONNECTED: Device['enrollment'][] = [
-  'pending',
+/** Approved devices: they have the device role on the broker. */
+export const MANAGED: Device['enrollment'][] = [
   'registered',
   'adopting',
   'adopted',
   'failed',
 ];
+/** Lifecycle states with a broker identity: their messages count. */
+const CONNECTED: Device['enrollment'][] = ['pending', ...MANAGED];
 // An inventory with many interfaces is the largest status message.
 const MAX_STATUS_BYTES = 64 * 1024;
 const RESYNC_DELAY_MS = 5_000;
@@ -109,14 +111,17 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     return this.queue;
   }
 
-  /** Pending requests and devices; rejected requests are kept only for the record. */
+  /**
+   * Pending requests and devices; rejected requests and removed devices are kept only for the record. A request
+   * recognised as a reinstallation of an offline device is shown in that device's row (withReplacements).
+   */
   async list(): Promise<DeviceSummary[]> {
     const devices = await this.prisma.device.findMany({
-      where: { enrollment: { not: 'rejected' } },
+      where: { enrollment: { notIn: ['rejected', 'removed'] } },
       orderBy: { name: 'asc' },
       include: WITH_SESSION,
     });
-    return this.summaries(devices);
+    return withReplacements(await this.summaries(devices));
   }
 
   async get(id: string): Promise<DeviceSummary> {
@@ -284,6 +289,8 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
             osName: hello.osName,
             addresses: hello.addresses,
             capabilities: hello.capabilities,
+            // Agents before 0.9 do not send it: the backfilled value stays.
+            ...(hello.hardware && { hardware: hello.hardware }),
           }
         : presence,
     });
@@ -506,7 +513,50 @@ const summary = (
   rdp: device.rdp as DeviceSummary['rdp'],
   inventory: device.inventory as DeviceSummary['inventory'],
   assist: assistSummary(device, operators),
+  hardware: device.hardware as Hardware | null,
+  replacesId: device.replacesId,
+  replacement: null,
 });
+
+/**
+ * Same machine for a reassociation proposal: one firmware identifier (SMBIOS UUID, vendor and serial) is equal
+ * and none differs. Hostname, IP and MAC addresses never count: they change or repeat too easily.
+ */
+export function sameHardware(a: Hardware | null, b: Hardware | null): boolean {
+  if (!a || !b) return false;
+  const serial = (h: Hardware) => h.serial && `${h.vendor}\n${h.serial}`;
+  const checks = [
+    [a.uuid, b.uuid],
+    [serial(a), serial(b)],
+  ].filter(([x, y]) => x && y);
+  return checks.length > 0 && checks.every(([x, y]) => x === y);
+}
+
+/**
+ * A request moves into a device's row only when the match is unique both ways: exactly one managed device has
+ * its hardware, that device is offline and no other request matches it. Anything else (clones, a device still
+ * online or unknown, several candidates, no usable hardware) stays a separate request for the admin to resolve.
+ */
+export function withReplacements(devices: DeviceSummary[]): DeviceSummary[] {
+  const managed = devices.filter((d) => MANAGED.includes(d.enrollment));
+  const requests = new Map<DeviceSummary, DeviceSummary[]>();
+  for (const request of devices) {
+    if (request.enrollment !== 'pending') continue;
+    const same = managed.filter((d) =>
+      sameHardware(d.hardware, request.hardware),
+    );
+    if (same.length === 1 && same[0]!.presence === 'offline') {
+      requests.set(same[0]!, [...(requests.get(same[0]!) ?? []), request]);
+    }
+  }
+  const moved = new Set<string>();
+  for (const [device, [request, ...others]] of requests) {
+    if (others.length > 0) continue;
+    device.replacement = request!;
+    moved.add(request!.id);
+  }
+  return devices.filter((d) => !moved.has(d.id));
+}
 
 const profileRef = (profile?: { id: string; name: string }) =>
   profile ? { id: profile.id, name: profile.name } : null;

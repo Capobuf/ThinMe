@@ -58,6 +58,7 @@ import {
   ADOPTABLE,
   ADOPTION,
   adoption,
+  MANAGED,
   RDP_STATE,
   configState,
   configStateKey,
@@ -78,7 +79,14 @@ import { useLiveDevices } from '../hooks/use-live-devices';
 import type { Identity } from '../providers';
 import { ActivityTable, TargetStatus } from './activities';
 import { DeviceLogs } from './device-logs';
-import { DateTime, LastSeen, PresenceLabel, StaleNotice } from './devices';
+import {
+  type Confirmation,
+  ConfirmDialog,
+  DateTime,
+  LastSeen,
+  PresenceLabel,
+  StaleNotice,
+} from './devices';
 
 const CAPABILITIES: Record<string, string> = {
   adoption: 'Adozione',
@@ -193,6 +201,12 @@ export function DeviceShow() {
   }).result.data;
   const [moving, setMoving] = useState(false);
   const [adopting, setAdopting] = useState(false);
+  const [confirming, setConfirming] = useState<Confirmation>();
+  // Rimuovi: any device with a broker identity, and revoked ones still in the list.
+  const removable =
+    !!access?.can &&
+    !!device &&
+    [...MANAGED, 'revoked'].includes(device.enrollment);
   const [power, setPower] = useState<Power | null>(null);
   const canPower = !!powerAccess?.can && device?.enrollment === 'adopted';
   const sync = useCustomMutation<ActivityRef>();
@@ -245,7 +259,7 @@ export function DeviceShow() {
                     Sincronizza
                   </Button>
                 )}
-                {(access?.can || canPower) && (
+                {(removable || canPower) && (
                   <DropdownMenu>
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -262,7 +276,7 @@ export function DeviceShow() {
                       <TooltipContent>Altre azioni</TooltipContent>
                     </Tooltip>
                     <DropdownMenuContent align="end">
-                      {access?.can && (
+                      {removable && (
                         <DropdownMenuItem onSelect={() => setMoving(true)}>
                           Sposta in…
                         </DropdownMenuItem>
@@ -276,6 +290,16 @@ export function DeviceShow() {
                             {POWER[type].menu}
                           </DropdownMenuItem>
                         ))}
+                      {removable && (
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onSelect={() =>
+                            setConfirming({ device, enrollment: 'removed' })
+                          }
+                        >
+                          Rimuovi dispositivo
+                        </DropdownMenuItem>
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
@@ -410,6 +434,10 @@ export function DeviceShow() {
               onClose={() => setMoving(false)}
             />
           )}
+          <ConfirmDialog
+            confirmation={confirming}
+            onClose={() => setConfirming(undefined)}
+          />
         </>
       )}
     </ListView>
@@ -599,6 +627,16 @@ function Summary({ device }: { device: DeviceSummary }) {
             <Item label="Richiesta">
               <DateTime value={device.createdAt} />
             </Item>
+            {device.replacesId && (
+              <Item label="Sostituisce">
+                <Link
+                  to={`/devices/${device.replacesId}`}
+                  className="underline-offset-4 hover:underline"
+                >
+                  Installazione precedente
+                </Link>
+              </Item>
+            )}
           </dl>
         </CardContent>
       </Card>

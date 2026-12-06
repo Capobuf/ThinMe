@@ -90,6 +90,29 @@
         "pendingLogout": {
           "description": "A session of the operativo account started before an applied setting that it reads only at login. Sent again when it ends. Absent from agents before slice 06.",
           "type": "boolean"
+        },
+        "hardware": {
+          "description": "Firmware identity, stable across reinstallations: it only proposes a reassociation to an admin, never authenticates. null = missing or a known placeholder. Absent from agents before 0.9.",
+          "type": "object",
+          "required": ["uuid", "vendor", "serial"],
+          "additionalProperties": false,
+          "properties": {
+            "uuid": {
+              "description": "SMBIOS system UUID, lower case.",
+              "type": ["string", "null"],
+              "pattern": "^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$"
+            },
+            "vendor": {
+              "type": ["string", "null"],
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "serial": {
+              "type": ["string", "null"],
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
         }
       }
     },

@@ -25,12 +25,14 @@ import { AdoptDialog } from '@/components/adopt-dialog';
 import {
   ConfigureGroupDialog,
   DeleteGroupDialog,
+  FormDialog,
   GroupNameDialog,
   MoveDialog,
 } from '@/components/group-dialogs';
 import { type GroupAction, GroupTree } from '@/components/groups';
 import { groupPath, subtree } from '@/lib/groups';
 import { DataTable } from '@/components/refine-ui/data-table/data-table';
+import { FormField } from '@/components/form-field';
 import {
   DataTableFilters,
   DataTableReset,
@@ -53,8 +55,16 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -67,6 +77,7 @@ import { useConfigSave } from '@/hooks/use-config';
 import {
   ADOPTABLE,
   ADOPTION,
+  MANAGED,
   type Adoption,
   adoption,
   CONFIG_STATE,
@@ -251,6 +262,7 @@ const LIFECYCLE: DeviceSummary['enrollment'][] = [
   'adopted',
   'rejected',
   'revoked',
+  'removed',
 ];
 
 /** Filters of the list, as URL parameters (comma-separated values); `enrollment` holds the adoption state. */
@@ -262,7 +274,8 @@ function facetValue(device: DeviceSummary, facet: Facet): string | undefined {
     case 'presence':
       return device.presence;
     case 'enrollment':
-      return adoption(device.enrollment);
+      // A new installation waiting in this row is a request to handle, like a pending one.
+      return device.replacement ? 'pending' : adoption(device.enrollment);
     case 'config':
       return configStateKey(device);
     case 'profile':
@@ -277,9 +290,9 @@ type Scope = {
 };
 const inGroupAndSearch = (device: DeviceSummary, { groups, q }: Scope) =>
   (!groups || groups.has(device.groupId)) &&
-  [device.name, device.hostname ?? '', ...device.addresses].some((text) =>
-    text.toLowerCase().includes(q),
-  );
+  [device, ...(device.replacement ? [device.replacement] : [])]
+    .flatMap((d) => [d.name, d.hostname ?? '', ...d.addresses])
+    .some((text) => text.toLowerCase().includes(q));
 // The tree selection, the search box and the filters, applied to the rows.
 const inScope: FilterFn<DeviceSummary> = (row, _, scope: Scope) =>
   inGroupAndSearch(row.original, scope) &&
@@ -319,6 +332,7 @@ export function Devices() {
   }>();
   const [moving, setMoving] = useState<DeviceSummary>();
   const [preparing, setPreparing] = useState<DeviceSummary>();
+  const [reassociating, setReassociating] = useState<Reassociation>();
   const [dragged, setDragged] = useState<DeviceSummary>();
   // The same move as Sposta in…: preview, impact confirmation when needed, save at the previewed revision.
   const dropMove = useConfigSave('devices');
@@ -373,6 +387,7 @@ export function Devices() {
       setDragged(device);
     },
     confirm: setConfirming,
+    reassociate: setReassociating,
   };
 
   const columns = useMemo<ColumnDef<DeviceSummary>[]>(
@@ -388,7 +403,7 @@ export function Devices() {
         cell: ({ row, table }) => (
           <AdoptionCell
             device={row.original}
-            canEdit={(table.options.meta as RowActions).canEdit}
+            actions={table.options.meta as RowActions}
           />
         ),
       },
@@ -706,14 +721,26 @@ export function Devices() {
           onClose={() => setPreparing(undefined)}
         />
       )}
+      {reassociating && (
+        <ReassociateDialog
+          {...reassociating}
+          candidates={fleet.filter(
+            (d) => MANAGED.includes(d.enrollment) && d.presence === 'offline',
+          )}
+          groupName={actions.groupName}
+          onClose={() => setReassociating(undefined)}
+        />
+      )}
     </ListView>
   );
 }
 
-type Confirmation = {
+export type Confirmation = {
   device: DeviceSummary;
-  enrollment: 'rejected' | 'revoked';
+  enrollment: 'rejected' | 'removed';
 };
+/** The new installation and, when recognised by its hardware, the device it replaces. */
+type Reassociation = { request: DeviceSummary; device?: DeviceSummary };
 type RowActions = {
   canEdit: boolean;
   groupName: (id: string) => string;
@@ -721,6 +748,7 @@ type RowActions = {
   prepare: (device: DeviceSummary) => void;
   drag: (device?: DeviceSummary) => void;
   confirm: (confirmation: Confirmation) => void;
+  reassociate: (reassociation: Reassociation) => void;
 };
 
 /**
@@ -730,11 +758,13 @@ type RowActions = {
  */
 function AdoptionCell({
   device,
-  canEdit,
+  actions,
 }: {
   device: DeviceSummary;
-  canEdit: boolean;
+  actions: RowActions;
 }) {
+  const { canEdit } = actions;
+  const { replacement } = device;
   const { mutate, mutation } = useUpdate<DeviceSummary, HttpError>();
   // Sent, or answered and not yet back in the list: no second request.
   const sending =
@@ -762,6 +792,12 @@ function AdoptionCell({
                 <span role="alert" className="text-destructive">
                   {mutation.error.message}
                 </span>
+              ) : replacement ? (
+                // The row's presence is the old installation's; this one is the new one's.
+                <span className="text-primary">
+                  Nuova installazione in attesa ·{' '}
+                  {PRESENCE[replacement.presence].label.toLowerCase()}
+                </span>
               ) : (
                 config && (
                   <span className={TONE_TEXT[CONFIG_STATE[config].tone]}>
@@ -776,6 +812,15 @@ function AdoptionCell({
           </Status>
         )}
       </span>
+      {canEdit && replacement && (
+        <Button
+          size="xs"
+          aria-label={`Riassocia la nuova installazione di ${device.name}`}
+          onClick={() => actions.reassociate({ request: replacement, device })}
+        >
+          Riassocia
+        </Button>
+      )}
       {canEdit && device.enrollment === 'pending' && !sending && (
         <Button
           size="xs"
@@ -804,7 +849,9 @@ function DeviceActions({
   device: DeviceSummary;
   actions: RowActions;
 }) {
+  const { mutate } = useUpdate<DeviceSummary, HttpError>();
   if (!actions.canEdit) return null;
+  const { replacement } = device;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -818,14 +865,68 @@ function DeviceActions({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {device.enrollment === 'pending' ? (
-          <DropdownMenuItem
-            variant="destructive"
-            onSelect={() => actions.confirm({ device, enrollment: 'rejected' })}
-          >
-            Rifiuta
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuItem
+              onSelect={() => actions.reassociate({ request: device })}
+            >
+              Riassocia a un dispositivo…
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={() =>
+                actions.confirm({ device, enrollment: 'rejected' })
+              }
+            >
+              Rifiuta
+            </DropdownMenuItem>
+          </>
         ) : (
           <>
+            {replacement && (
+              <>
+                <DropdownMenuItem
+                  onSelect={() =>
+                    actions.reassociate({ request: replacement, device })
+                  }
+                >
+                  Riassocia nuova installazione…
+                </DropdownMenuItem>
+                {/* Two different computers with the same firmware identity: the request is its own device. */}
+                <DropdownMenuItem
+                  onSelect={() =>
+                    mutate({
+                      resource: 'devices',
+                      id: replacement.id,
+                      values: { enrollment: 'registered' },
+                      successNotification: {
+                        type: 'success',
+                        message: 'Adottato come nuovo dispositivo',
+                        description: replacement.name,
+                      },
+                      errorNotification: (error) => ({
+                        type: 'error',
+                        message: 'Adozione non riuscita',
+                        description: error?.message,
+                      }),
+                    })
+                  }
+                >
+                  Adotta come nuovo dispositivo
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() =>
+                    actions.confirm({
+                      device: replacement,
+                      enrollment: 'rejected',
+                    })
+                  }
+                >
+                  Rifiuta nuova installazione
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
             {/* Only with an effective profile; the dialog shows what else is missing. */}
             {ADOPTABLE.includes(device.enrollment) && device.profile && (
               <DropdownMenuItem onSelect={() => actions.prepare(device)}>
@@ -835,16 +936,14 @@ function DeviceActions({
             <DropdownMenuItem onSelect={() => actions.move(device)}>
               Sposta in…
             </DropdownMenuItem>
-            {device.enrollment !== 'revoked' && (
-              <DropdownMenuItem
-                variant="destructive"
-                onSelect={() =>
-                  actions.confirm({ device, enrollment: 'revoked' })
-                }
-              >
-                Revoca
-              </DropdownMenuItem>
-            )}
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={() =>
+                actions.confirm({ device, enrollment: 'removed' })
+              }
+            >
+              Rimuovi dispositivo
+            </DropdownMenuItem>
           </>
         )}
       </DropdownMenuContent>
@@ -860,16 +959,16 @@ const CONFIRMATIONS = {
     action: 'Rifiuta',
     done: 'Richiesta rifiutata',
   },
-  revoked: {
-    title: (name: string) => `Revocare ${name}?`,
+  removed: {
+    title: (name: string) => `Rimuovere ${name}?`,
     description:
-      'Il dispositivo viene disconnesso e non potrà più collegarsi. Sul dispositivo non viene cancellato nulla, né account né configurazione: per gestirlo di nuovo elimina /var/lib/thinme/credentials.json, esegui di nuovo il comando di installazione e approva la nuova richiesta.',
-    action: 'Revoca',
-    done: 'Dispositivo revocato',
+      'Non sarà più gestito da ThinMe: viene disconnesso, le sue credenziali smettono di funzionare e sparisce dalla lista; lo storico resta. Configurazioni e dati sul PC non vengono cancellati. Per gestirlo di nuovo elimina /var/lib/thinme/credentials.json sul PC, esegui un nuovo comando di installazione e adotta la richiesta.',
+    action: 'Rimuovi',
+    done: 'Dispositivo rimosso',
   },
 };
 
-function ConfirmDialog({
+export function ConfirmDialog({
   confirmation,
   onClose,
 }: {
@@ -1028,3 +1127,139 @@ function AddDevice() {
     </>
   );
 }
+
+/**
+ * Riassocia (#97): a new installation takes the place of an offline device. Proposed in the old device's row when
+ * the hardware matches; from a separate request the admin picks the device. The server checks everything again.
+ */
+export function ReassociateDialog({
+  request,
+  device,
+  candidates,
+  groupName,
+  onClose,
+}: {
+  request: DeviceSummary;
+  /** The recognised device; none = the admin chooses among `candidates`. */
+  device?: DeviceSummary;
+  candidates: DeviceSummary[];
+  groupName: (id: string) => string;
+  onClose: () => void;
+}) {
+  const [targetId, setTargetId] = useState(device?.id);
+  const target = device ?? candidates.find((d) => d.id === targetId);
+  const { mutate, mutation } = useUpdate<DeviceSummary, HttpError>();
+  return (
+    <FormDialog
+      title={
+        target
+          ? `Riassociare la nuova installazione a ${target.name}?`
+          : 'Riassocia la nuova installazione'
+      }
+      description="Sul PC non viene eseguito nulla: la nuova installazione resta da configurare."
+      action="Riassocia"
+      pending={mutation.isPending}
+      disabled={!target}
+      error={mutation.error}
+      onSubmit={() =>
+        mutate(
+          {
+            resource: 'devices',
+            id: request.id,
+            values: { enrollment: 'registered', replaces: target!.id },
+            successNotification: {
+              type: 'success',
+              message: 'Installazione riassociata',
+              description: target!.name,
+            },
+            errorNotification: false,
+          },
+          { onSuccess: onClose },
+        )
+      }
+      onClose={onClose}
+    >
+      <div className="flex flex-col gap-4 text-sm">
+        {!device && (
+          <FormField
+            id="reassociate-target"
+            label="Dispositivo da sostituire"
+            description="Solo dispositivi offline. Se è un computer diverso, adotta la richiesta come nuovo dispositivo."
+          >
+            <Select value={targetId} onValueChange={setTargetId}>
+              <SelectTrigger id="reassociate-target" className="w-full">
+                <SelectValue placeholder="Scegli un dispositivo" />
+              </SelectTrigger>
+              <SelectContent>
+                {candidates.map((d) => (
+                  <SelectItem key={d.id} value={d.id}>
+                    {d.name} · {groupName(d.groupId)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormField>
+        )}
+        <dl className="grid grid-cols-[8rem_1fr_1fr] gap-x-4 gap-y-1.5">
+          <span />
+          <dt className="font-medium">Vecchia installazione</dt>
+          <dt className="font-medium">Nuova installazione</dt>
+          <Row label="Stato" old={target && <Seen device={target} />}>
+            {PRESENCE[request.presence].label} · {`richiesta il `}
+            <DateTime value={request.createdAt} />
+          </Row>
+          <Row label="Hostname" old={target?.hostname}>
+            {request.hostname}
+          </Row>
+          <Row label="IP" old={target?.addresses[0]}>
+            {request.addresses[0]}
+          </Row>
+          <Row label="Seriale" old={target?.hardware?.serial}>
+            {request.hardware?.serial}
+          </Row>
+          <Row label="Agent" old={target?.agentVersion}>
+            {request.agentVersion}
+          </Row>
+          <Row label="Identificativo" old={target?.id.slice(0, 8)}>
+            {request.id.slice(0, 8)}
+          </Row>
+        </dl>
+        {target && (
+          <p className="text-muted-foreground">
+            La nuova installazione prende nome ({target.name}), gruppo (
+            {groupName(target.groupId)}), profilo e personalizzazioni. La
+            vecchia viene rimossa: le sue credenziali non funzionano più e il
+            suo storico resta consultabile dalla nuova.
+          </p>
+        )}
+      </div>
+    </FormDialog>
+  );
+}
+
+function Row({
+  label,
+  old,
+  children,
+}: {
+  label: string;
+  old?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 truncate">{old || '—'}</dd>
+      <dd className="min-w-0 truncate">{children || '—'}</dd>
+    </>
+  );
+}
+
+const Seen = ({ device }: { device: DeviceSummary }) =>
+  device.lastSeenAt ? (
+    <>
+      Offline · ultimo contatto <DateTime value={device.lastSeenAt} />
+    </>
+  ) : (
+    'Offline'
+  );

@@ -73,7 +73,8 @@ func TestStatusMessagesMatchSchema(t *testing.T) {
 		"status.hello": helloPayload{
 			AgentVersion: version, BootID: newUUID(), SessionID: newUUID(), Capabilities: []string{"adoption"},
 			Adopted: true, AppliedRevision: 3, PendingReboot: true,
-			facts: facts{Hostname: "tc-01", OSName: "Ubuntu 26.04 LTS", Addresses: []string{"192.0.2.10"}},
+			facts: facts{Hostname: "tc-01", OSName: "Ubuntu 26.04 LTS", Addresses: []string{"192.0.2.10"},
+				Hardware: hardware{UUID: smbiosUUID("420EB8F2-3FFB-5103-37A3-67BE0BDCB9A9", true)}},
 		},
 		"status.offline": offlinePayload{SessionID: newUUID()},
 	} {

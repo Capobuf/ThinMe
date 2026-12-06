@@ -21,6 +21,24 @@ func TestDMIValue(t *testing.T) {
 	}
 }
 
+func TestSMBIOSUUID(t *testing.T) {
+	for in, want := range map[string]string{
+		"420EB8F2-3FFB-5103-37A3-67BE0BDCB9A9\n": "420eb8f2-3ffb-5103-37a3-67be0bdcb9a9",
+		"00000000-0000-0000-0000-000000000000":   "",
+		"FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF":   "",
+		"03000200-0400-0500-0006-000700080009":   "",
+		"Not Settable":                           "",
+	} {
+		got := smbiosUUID(in, true)
+		if (got == nil) != (want == "") || (got != nil && *got != want) {
+			t.Errorf("smbiosUUID(%q) = %v, want %q", in, got, want)
+		}
+	}
+	if smbiosUUID("", false) != nil {
+		t.Error("an unreadable UUID must be nil")
+	}
+}
+
 func TestParseCPUInfo(t *testing.T) {
 	info := "processor\t: 0\nmodel name\t: Intel(R) Core(TM) i3\nphysical id\t: 0\ncore id\t\t: 0\n\n" +
 		"processor\t: 1\nmodel name\t: Intel(R) Core(TM) i3\nphysical id\t: 0\ncore id\t\t: 0\n\n" +
