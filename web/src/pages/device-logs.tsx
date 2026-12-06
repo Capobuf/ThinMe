@@ -123,11 +123,12 @@ export function DeviceLogs({ device }: { device: DeviceSummary }) {
     return () => clearTimeout(timer);
   }, [live, logs, pending, mutation.isPending, mutation.isError, renewAt]);
 
+  // The newest event is at the bottom: show it whenever the list changes, unless the view is paused.
   useLayoutEffect(() => {
-    if (live && listRef.current) {
+    if (!frozen && listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [live, snapshot]);
+  }, [frozen, snapshot]);
 
   const toggle = (on: boolean) => {
     setFollowing(on);
