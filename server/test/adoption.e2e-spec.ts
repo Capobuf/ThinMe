@@ -1011,6 +1011,10 @@ describe('adoption, commands and configuration push', () => {
       ],
       gateway: '192.0.2.1',
       dns: null,
+      software: [
+        { name: 'remmina', version: '1.4.43+dfsg-0ubuntu0.26.04.2' },
+        { name: 'zoom', version: null },
+      ],
     };
     const report = (payload: object) =>
       agent.client.publishAsync(

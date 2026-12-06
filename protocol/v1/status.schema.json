@@ -301,6 +301,24 @@
           "type": ["string", "null"],
           "format": "ipv4"
         },
+        "software": {
+          "description": "Managed Debian packages, from dpkg-query; version null = not installed. The whole list null = not detected. Absent from agents before 0.7.",
+          "type": ["array", "null"],
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": ["name", "version"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "version": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "additionalProperties": false
+          }
+        },
         "dns": {
           "description": "DNS servers in use; null = not detected.",
           "type": ["array", "null"],

@@ -36,6 +36,20 @@ type inventory struct {
 	Interfaces     []netInterface `json:"interfaces"`
 	Gateway        *string        `json:"gateway"`
 	DNS            []string       `json:"dns"`
+	Software       []software     `json:"software"`
+}
+
+// software is one managed component: a nil version means the package is not installed.
+type software struct {
+	Name    string  `json:"name"`
+	Version *string `json:"version"`
+}
+
+// managedPackages are the Debian packages of what ThinMe runs or configures on the device: the RDP client and its
+// FreeRDP library, the assistance backend, the desktop, the browser and the meeting app. The agent's own version
+// is in the hello.
+var managedPackages = []string{
+	"remmina", "remmina-plugin-rdp", "libfreerdp3-3", "gnome-remote-desktop", "gnome-shell", "google-chrome-stable", "zoom",
 }
 
 type filesystem struct {
@@ -120,7 +134,38 @@ func collectInventory() (inventory, []error) {
 	} else if s, ok := read("/etc/resolv.conf"); ok {
 		inv.DNS = parseNameservers(s)
 	}
+	// Exit status 1 only says that some package is unknown to dpkg, i.e. not installed.
+	out, err = exec.Command("dpkg-query", append([]string{"--show", "--showformat", "${Package}\t${db:Status-Abbrev}\t${Version}\n"}, managedPackages...)...).Output()
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
+		err = nil
+	}
+	if err != nil {
+		errs = append(errs, fmt.Errorf("dpkg-query: %w", err))
+	} else {
+		inv.Software = parseDpkgQuery(string(out), managedPackages)
+	}
 	return inv, errs
+}
+
+// parseDpkgQuery returns every package of names, in order, with its version when dpkg reports it installed.
+func parseDpkgQuery(out string, names []string) []software {
+	installed := map[string]string{}
+	for line := range strings.Lines(out) {
+		f := strings.Split(strings.TrimRight(line, "\n"), "\t")
+		// db:Status-Abbrev is desired action, status, error flag: "ii " is installed, "rc " removed with its config.
+		if len(f) == 3 && len(f[1]) >= 2 && f[1][1] == 'i' && f[2] != "" {
+			installed[f[0]] = f[2]
+		}
+	}
+	list := make([]software, 0, len(names))
+	for _, name := range names {
+		s := software{Name: name}
+		if v, ok := installed[name]; ok {
+			s.Version = &v
+		}
+		list = append(list, s)
+	}
+	return list
 }
 
 // publishInventory collects and sends a snapshot, not retained: the retained message of the topic stays the hello.

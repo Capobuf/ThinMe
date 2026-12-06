@@ -111,3 +111,17 @@ func TestInventoryRefreshWithoutBroker(t *testing.T) {
 		t.Errorf("unexpected state %+v", s)
 	}
 }
+
+func TestParseDpkgQuery(t *testing.T) {
+	out := "remmina\tii \t1.4.43+dfsg-0ubuntu0.26.04.2\nzoom\trc \t6.4.0\ngnome-shell\tiU \t50.1\n"
+	got := parseDpkgQuery(out, []string{"remmina", "gnome-shell", "zoom", "google-chrome-stable"})
+	if len(got) != 4 || got[0].Version == nil || *got[0].Version != "1.4.43+dfsg-0ubuntu0.26.04.2" {
+		t.Fatalf("got %+v", got)
+	}
+	// Unpacked but not configured, removed, never installed: all absent.
+	for _, s := range got[1:] {
+		if s.Version != nil {
+			t.Errorf("%s: version %q, want absent", s.Name, *s.Version)
+		}
+	}
+}

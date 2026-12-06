@@ -49,6 +49,8 @@ export type Inventory = {
     | null;
   gateway: string | null;
   dns: string[] | null;
+  /** Managed packages, version null = not installed; absent from agents before 0.7. */
+  software?: { name: string; version: string | null }[] | null;
 };
 
 export type Enrollment =
