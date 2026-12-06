@@ -18,7 +18,8 @@ export type TargetState =
   | 'running'
   | 'succeeded'
   | 'failed'
-  | 'expired';
+  | 'expired'
+  | 'unconfirmed';
 
 // Response shapes, shared with the web app; `!` because the web build checks property initialization.
 export class TargetSummary {

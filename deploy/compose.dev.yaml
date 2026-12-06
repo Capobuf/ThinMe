@@ -48,6 +48,7 @@ services:
       MQTT_URL: mqtt://mosquitto:1883
       MQTT_USERNAME: admin
       MQTT_PASSWORD: thinme-dev-broker
+      MQTT_CLIENT_ID: thinme-manager-dev
       AGENT_DIST_DIR: /app/agent/dist
       BETTER_AUTH_SECRET: thinme-dev-session-secret-not-for-production
       # The dev console is plain HTTP: cookies marked Secure would never be sent back.

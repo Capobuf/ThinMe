@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -282,5 +283,109 @@ func TestPower(t *testing.T) {
 				t.Errorf("unexpected state %+v", s)
 			}
 		})
+	}
+}
+
+func unconfirmed(s state) int {
+	n := 0
+	for _, r := range s.Done {
+		if !r.Acked {
+			n++
+		}
+	}
+	return n
+}
+
+func TestResultsWaitForTheManager(t *testing.T) {
+	ctx := t.Context()
+	const legacy = "9a4f2c7e-6b1d-4e3a-8c5f-0b2d4e6f8a13"
+	t.Run("results confirmed only by the broker before 0.11 are sent again", func(t *testing.T) {
+		d := testDevice(t, state{})
+		data := []byte(`{"deviceId":"` + d.id + `","done":[{"commandId":"` + legacy + `","result":{"state":"succeeded"},"sent":true}]}`)
+		if err := os.WriteFile(d.path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s := saved(t, d)
+		if len(s.Done) != 1 || s.Done[0].Acked || unconfirmed(s) != 1 {
+			t.Errorf("a legacy result counts as confirmed: %+v", s.Done)
+		}
+	})
+	t.Run("an ack keeps the latest confirmed results and every unconfirmed one", func(t *testing.T) {
+		var s state
+		for range keepAcked + 10 {
+			s.Done = append(s.Done, done{CommandID: newUUID(), Result: result{State: "succeeded"}, Acked: true})
+		}
+		s.Done = append(s.Done, done{CommandID: legacy, Result: result{State: "succeeded"}})
+		s.Done = append(s.Done, done{CommandID: newUUID(), Result: result{State: "failed", Error: &resultError{Code: "apply", Message: "x"}}})
+		d := testDevice(t, s)
+		d.acked(legacy)
+		got := saved(t, d)
+		if len(got.Done) != keepAcked+1 || unconfirmed(got) != 1 {
+			t.Fatalf("kept %d results, %d unconfirmed", len(got.Done), unconfirmed(got))
+		}
+		if last := got.Done[len(got.Done)-2]; last.CommandID != legacy || !last.Acked {
+			t.Errorf("the confirmed result is not the newest kept: %+v", last)
+		}
+	})
+	t.Run("nothing new starts while too many results wait", func(t *testing.T) {
+		var s state
+		s.Adopted = true
+		for range maxUnacked {
+			s.Done = append(s.Done, done{CommandID: newUUID(), Result: result{State: "succeeded"}})
+		}
+		d := testDevice(t, s)
+		d.handle(ctx, command(t, "config.apply", time.Now().Add(time.Minute)))
+		if got := saved(t, d); len(got.Done) != maxUnacked || got.Running != "" || got.AppliedRevision != 0 {
+			t.Errorf("a command ran or was recorded: %d results, running %q", len(got.Done), got.Running)
+		}
+	})
+	t.Run("a command refused because another runs is busy, not run", func(t *testing.T) {
+		d := testDevice(t, state{Running: legacy})
+		d.handle(ctx, command(t, "config.apply", time.Now().Add(time.Minute)))
+		if s := saved(t, d); s.Running != legacy || len(s.Done) != 1 || s.Done[0].Result.Error.Code != "busy" {
+			t.Errorf("unexpected state %+v", s)
+		}
+	})
+}
+
+func TestQueryAnswer(t *testing.T) {
+	running, kept, unknown := newUUID(), newUUID(), newUUID()
+	d := testDevice(t, state{
+		Running: running, RebootFrom: "boot-1", Power: "device.reboot",
+		Done: []done{{CommandID: kept, Result: result{State: "failed", Error: &resultError{Code: "apply", Message: "dconf"}}}},
+	})
+	got := d.known([]string{running, kept, unknown})
+	want := []string{"running/reboot", "failed/", "unknown/"}
+	for i, k := range got.Commands {
+		if k.State+"/"+k.Phase != want[i] {
+			t.Errorf("%s: got %s/%s, want %s", k.CommandID, k.State, k.Phase, want[i])
+		}
+	}
+	data, err := json.Marshal(resultMessage{
+		envelope:  envelope{SchemaVersion: 1, MessageID: newUUID(), Type: "command.status", Timestamp: time.Now().UTC().Format(time.RFC3339), Payload: d.known([]string{running, kept, unknown})},
+		CommandID: newUUID(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A real boot id: testDevice uses a placeholder.
+	data = []byte(strings.Replace(string(data), `"boot-2"`, `"`+newUUID()+`"`, 1))
+	if err := validate(compileSchema(t, "result"), data); err != nil {
+		t.Errorf("%v\n%s", err, data)
+	}
+}
+
+func TestControlMessagesSkipTheCommandQueue(t *testing.T) {
+	d := testDevice(t, state{})
+	for range cap(d.queue) {
+		d.receive(command(t, "config.apply", time.Now().Add(time.Minute)))
+	}
+	query, _ := json.Marshal(map[string]any{
+		"schemaVersion": 1, "messageId": newUUID(), "type": "command.query", "commandId": newUUID(),
+		"timestamp": time.Now().UTC(), "expiresAt": time.Now().Add(time.Minute).UTC(), "payload": map[string]any{"commandIds": []string{newUUID()}},
+	})
+	d.receive(query)
+	if len(d.control) != 1 || len(d.queue) != cap(d.queue) {
+		t.Errorf("query not on the control queue: control %d, commands %d", len(d.control), len(d.queue))
 	}
 }

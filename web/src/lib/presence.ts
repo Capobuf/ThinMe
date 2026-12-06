@@ -206,6 +206,7 @@ export const TARGET_STATE: Record<TargetState, string> = {
   succeeded: 'Completata',
   failed: 'Fallita',
   expired: 'Scaduta',
+  unconfirmed: 'Esito non confermabile',
 };
 
 /** Phases the agent reports (protocol/v1/result.schema.json). */
@@ -232,7 +233,9 @@ export const targetTone = (target: TargetSummary): Tone =>
     ? 'destructive'
     : target.state === 'succeeded'
       ? 'success'
-      : 'primary';
+      : target.state === 'unconfirmed'
+        ? 'warning'
+        : 'primary';
 
 /** Outcome of an activity over its devices (UI.md §5.12): counts, "con errori" when outcomes are mixed. */
 export function activityOutcome(targets: TargetSummary[]): {

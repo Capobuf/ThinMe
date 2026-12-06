@@ -31,8 +31,18 @@ type commandMessage struct {
 		Config      map[string]any `json:"config"`
 		Credentials *passwords     `json:"credentials"`
 		assistRequest
+		// command.query: the commands asked about.
+		CommandIDs []string `json:"commandIds"`
 	} `json:"payload"`
 }
+
+// Control messages answer at once, outside the command queue (SPEC 12.6).
+const (
+	ackType   = "result.ack"
+	queryType = "command.query"
+	// The most commands a query may list (protocol/v1/command.schema.json).
+	maxQueried = 50
+)
 
 // passwords are crypt(3) SHA-512 hashes: the server never sends a password in plain text.
 type passwords struct {
@@ -89,14 +99,27 @@ func decodeCommand(data []byte) (commandMessage, error) {
 		if c.Type == "device.adopt" && c.Payload.Credentials == nil {
 			return c, fmt.Errorf("password mancanti")
 		}
-	case "device.reboot", "device.shutdown", "agent.restart", "assist.close", "inventory.refresh", "logs.read", "logs.follow":
+	case "device.reboot", "device.shutdown", "agent.restart", "assist.close", "inventory.refresh", "logs.read", "logs.follow", ackType:
 		// A power command never carries configuration.
-		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil || c.Payload.assistRequest != (assistRequest{}) {
+		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil || c.Payload.assistRequest != (assistRequest{}) || c.Payload.CommandIDs != nil {
 			return c, fmt.Errorf("il comando %s non ha revisione né configurazione", c.Type)
+		}
+	case queryType:
+		ids := c.Payload.CommandIDs
+		seen := map[string]bool{}
+		for _, id := range ids {
+			if !uuidPattern.MatchString(id) || seen[id] {
+				return c, errors.New("richiesta di stato non valida")
+			}
+			seen[id] = true
+		}
+		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil || c.Payload.assistRequest != (assistRequest{}) ||
+			len(ids) == 0 || len(ids) > maxQueried {
+			return c, errors.New("richiesta di stato non valida")
 		}
 	case "assist.open":
 		a := c.Payload.assistRequest
-		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil || a.ViewOnly == nil ||
+		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil || c.Payload.CommandIDs != nil || a.ViewOnly == nil ||
 			!assistUserPattern.MatchString(a.Username) || !assistPasswordPattern.MatchString(a.Password) {
 			return c, errors.New("richiesta di assistenza non valida")
 		}
@@ -148,18 +171,26 @@ type state struct {
 	RebootFrom string    `json:"rebootFrom,omitempty"`
 	Power      string    `json:"power,omitempty"`
 	Adoption   *adoption `json:"adoption,omitempty"`
-	// Final results of the latest commands: a duplicate gets the same answer, an unsent one goes at the
-	// next connection.
+	// Final results: each one is sent again at every connection until the manager confirms it saved it (result.ack);
+	// confirmed ones stay a while, so a duplicate command gets the same answer instead of running again.
 	Done []done `json:"done,omitempty"`
 }
 
+// done is a final result. Agents before 0.11 kept "sent" (the broker's PUBACK, not the manager's): those results
+// load as not confirmed and are sent again once.
 type done struct {
 	CommandID string `json:"commandId"`
 	Result    result `json:"result"`
-	Sent      bool   `json:"sent"`
+	Acked     bool   `json:"acked,omitempty"`
 }
 
-const keepResults = 20
+const (
+	// Confirmed results kept for duplicates, the oldest leave first.
+	keepAcked = 50
+	// Unconfirmed results are never dropped: past this many the agent starts nothing new (busy) until the manager
+	// confirms some, so the state file stays bounded.
+	maxUnacked = 100
+)
 
 // device runs the commands of one identity, one at a time, in arrival order.
 type device struct {
@@ -170,6 +201,8 @@ type device struct {
 	bootID   string
 	logger   *log.Logger
 	queue    chan []byte
+	// Control messages (result.ack, command.query): never behind a running command.
+	control chan []byte
 
 	mu    sync.Mutex // guards state, cm, rdp and followCancel
 	state state
@@ -183,7 +216,7 @@ type device struct {
 
 func loadDevice(c credentials, path, bootID string, manager *url.URL) (*device, error) {
 	logger := log.New(os.Stderr, c.DeviceID+" ", log.LstdFlags)
-	d := &device{id: c.DeviceID, password: c.Password, manager: manager, path: path, bootID: bootID, logger: logger, queue: make(chan []byte, 8)}
+	d := &device{id: c.DeviceID, password: c.Password, manager: manager, path: path, bootID: bootID, logger: logger, queue: make(chan []byte, 8), control: make(chan []byte, 32)}
 	d.state.DeviceID = c.DeviceID
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -280,12 +313,20 @@ func (d *device) resume() {
 	d.finish(id, failed("interrupted", phase, fmt.Errorf("comando interrotto (riavvio o arresto dell'agent): riprova dalla console; le fasi già completate non si ripetono")))
 }
 
-// receive is called by the MQTT client: it must not block.
+// receive is called by the MQTT client: it must not block. A command dropped here is never accepted: the manager
+// expires it; a dropped query or ack is asked or sent again by the manager.
 func (d *device) receive(payload []byte) {
+	var head struct {
+		Type string `json:"type"`
+	}
+	queue := d.queue
+	if json.Unmarshal(payload, &head) == nil && (head.Type == ackType || head.Type == queryType) {
+		queue = d.control
+	}
 	select {
-	case d.queue <- payload:
+	case queue <- payload:
 	default:
-		d.logger.Print("command dropped: queue full")
+		d.logger.Printf("%s dropped: queue full", head.Type)
 	}
 }
 
@@ -300,6 +341,103 @@ func (d *device) work(ctx context.Context) {
 	}
 }
 
+// answer handles control messages: they only read or mark the agent's records, so a running command never delays them.
+func (d *device) answer(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case payload := <-d.control:
+			c, err := decodeCommand(payload)
+			if err != nil {
+				d.logger.Printf("refused %s %s: %v", c.Type, c.CommandID, err)
+				continue
+			}
+			if c.Type == ackType {
+				d.acked(c.CommandID)
+				continue
+			}
+			if time.Now().After(c.ExpiresAt) {
+				continue // the manager stopped waiting: it asks again if it still needs to
+			}
+			if err := d.publishStatus(ctx, c.CommandID, d.known(c.Payload.CommandIDs)); err != nil {
+				d.logger.Printf("answer query %s: %v", c.CommandID, err)
+			}
+		}
+	}
+}
+
+// acked marks a final result as saved by the manager; only the latest confirmed ones are kept.
+func (d *device) acked(commandID string) {
+	err := d.update(func(s *state) {
+		confirmed := 0
+		for i := len(s.Done) - 1; i >= 0; i-- {
+			if s.Done[i].CommandID == commandID {
+				s.Done[i].Acked = true
+			}
+			if s.Done[i].Acked {
+				if confirmed++; confirmed > keepAcked {
+					s.Done = append(s.Done[:i], s.Done[i+1:]...)
+				}
+			}
+		}
+	})
+	if err != nil {
+		d.logger.Printf("save ack of %s: %v", commandID, err)
+	}
+}
+
+// knownCommand is what the agent knows of one queried command (protocol/v1/result.schema.json, known).
+type knownCommand struct {
+	CommandID string `json:"commandId"`
+	result
+}
+
+type statusPayload struct {
+	BootID   string         `json:"bootId"`
+	Commands []knownCommand `json:"commands"`
+}
+
+// known reads the records: the running command, a kept final result, or unknown (never "not run").
+func (d *device) known(ids []string) statusPayload {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s := statusPayload{BootID: d.bootID, Commands: make([]knownCommand, 0, len(ids))}
+	for _, id := range ids {
+		k := knownCommand{CommandID: id, result: result{State: "unknown"}}
+		if id == d.state.Running {
+			k.State = "running"
+			if a := d.state.Adoption; a != nil && a.CommandID == id {
+				k.Phase = a.Phase
+			} else if d.state.RebootFrom != "" {
+				k.Phase = powerCommands[d.state.Power].phase
+				if d.state.Power == "" {
+					k.Phase = "reboot"
+				}
+			}
+		}
+		for _, r := range d.state.Done {
+			if r.CommandID == id {
+				k.result = r.Result
+			}
+		}
+		s.Commands = append(s.Commands, k)
+	}
+	return s
+}
+
+func (d *device) unacked() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := 0
+	for _, r := range d.state.Done {
+		if !r.Acked {
+			n++
+		}
+	}
+	return n
+}
+
 func (d *device) handle(ctx context.Context, payload []byte) {
 	c, err := decodeCommand(payload)
 	if err != nil {
@@ -310,11 +448,10 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 		return
 	}
 	d.mu.Lock()
-	for i, r := range d.state.Done {
+	for _, r := range d.state.Done {
 		if r.CommandID == c.CommandID {
-			d.state.Done[i].Sent = false // a duplicate: the same answer again
 			d.mu.Unlock()
-			d.flush(ctx)
+			d.progress(ctx, c.CommandID, r.Result) // a duplicate: the same answer again
 			return
 		}
 	}
@@ -323,9 +460,13 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 	if running == c.CommandID {
 		return // a copy of the command itself: its result comes after the reboot
 	}
-	busy := running != ""
-	if busy {
-		d.finish(c.CommandID, failed("apply", "", errors.New("riavvio o spegnimento in corso")))
+	if running != "" {
+		d.finish(c.CommandID, failed("busy", "", errors.New("riavvio o spegnimento in corso: comando non avviato")))
+		return
+	}
+	if n := d.unacked(); n >= maxUnacked {
+		// Not recorded: there is no room. The manager expires the command if this answer is lost.
+		d.progress(ctx, c.CommandID, failed("busy", "", fmt.Errorf("%d esiti in attesa di conferma dal manager: comando non avviato", n)))
 		return
 	}
 	if time.Now().After(c.ExpiresAt) {
@@ -412,23 +553,20 @@ func (d *device) power(ctx context.Context, c commandMessage) (result, bool) {
 	return result{}, false
 }
 
-// progress sends an intermediate state; it is not kept if the connection is down.
+// progress sends a state that is not recorded again: intermediate, or an answer already kept in Done.
 func (d *device) progress(ctx context.Context, commandID string, r result) {
 	if err := d.publish(ctx, commandID, r); err != nil {
 		d.logger.Printf("publish %s %s: %v", r.State, commandID, err)
 	}
 }
 
-// finish records the final result before sending it, so it survives until the broker has it.
+// finish records the final result before sending it: it is kept until the manager confirms it saved it.
 func (d *device) finish(commandID string, r result) {
 	err := d.update(func(s *state) {
 		if s.Running == commandID {
 			s.Running, s.RebootFrom, s.Power = "", "", ""
 		}
 		s.Done = append(s.Done, done{CommandID: commandID, Result: r})
-		if len(s.Done) > keepResults {
-			s.Done = s.Done[len(s.Done)-keepResults:]
-		}
 	})
 	if err != nil {
 		d.logger.Printf("save result of %s: %v", commandID, err)
@@ -437,32 +575,35 @@ func (d *device) finish(commandID string, r result) {
 	d.flush(context.Background())
 }
 
-// flush sends the final results the broker has not acknowledged yet.
+// flush sends the final results the manager has not confirmed yet. The broker's PUBACK proves nothing here: the
+// manager may restart before saving, so only its result.ack ends the resending.
 func (d *device) flush(ctx context.Context) {
 	d.mu.Lock()
-	var unsent []done
+	var unacked []done
 	for _, r := range d.state.Done {
-		if !r.Sent {
-			unsent = append(unsent, r)
+		if !r.Acked {
+			unacked = append(unacked, r)
 		}
 	}
 	d.mu.Unlock()
-	for _, r := range unsent {
+	for _, r := range unacked {
 		if err := d.publish(ctx, r.CommandID, r.Result); err != nil {
 			d.logger.Printf("result of %s not sent yet: %v", r.CommandID, err)
 			return
 		}
-		_ = d.update(func(s *state) {
-			for i := range s.Done {
-				if s.Done[i].CommandID == r.CommandID {
-					s.Done[i].Sent = true
-				}
-			}
-		})
 	}
 }
 
 func (d *device) publish(ctx context.Context, commandID string, r result) error {
+	return d.publishResult(ctx, commandID, "command.result", r)
+}
+
+// publishStatus answers a command.query, with the query's id.
+func (d *device) publishStatus(ctx context.Context, queryID string, s statusPayload) error {
+	return d.publishResult(ctx, queryID, "command.status", s)
+}
+
+func (d *device) publishResult(ctx context.Context, commandID, kind string, payload any) error {
 	d.mu.Lock()
 	cm := d.cm
 	d.mu.Unlock()
@@ -470,7 +611,7 @@ func (d *device) publish(ctx context.Context, commandID string, r result) error 
 		return autopaho.ConnectionDownError
 	}
 	data, err := json.Marshal(resultMessage{
-		envelope:  envelope{SchemaVersion: 1, MessageID: newUUID(), Type: "command.result", Timestamp: time.Now().UTC().Format(time.RFC3339), Payload: r},
+		envelope:  envelope{SchemaVersion: 1, MessageID: newUUID(), Type: kind, Timestamp: time.Now().UTC().Format(time.RFC3339), Payload: payload},
 		CommandID: commandID,
 	})
 	if err != nil {

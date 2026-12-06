@@ -16,6 +16,8 @@ export default defineConfig({
     env: {
       DATABASE_URL: testDatabaseUrl.toString(),
       TRUST_PROXY: '',
+      // Not the dev server's session on the shared broker.
+      MQTT_CLIENT_ID: 'thinme-manager-test',
       // test/global-setup.ts writes a stand-in installer there.
       AGENT_DIST_DIR: join(tmpdir(), 'thinme-test-agent'),
       // test/assist.e2e-spec.ts plays guacd there.

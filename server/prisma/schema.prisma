@@ -266,6 +266,9 @@ enum TargetState {
   failed
   /// Not started in time: never accepted by the agent, or refused by it as expired.
   expired
+  /// Esito non confermabile: accepted, then the agent answered a query with no record of it (state lost). It no
+  /// longer blocks commands; a late result from the agent still replaces it.
+  unconfirmed
 }
 
 /// An action requested by a user (actorId) or by the server itself (null), e.g. a configuration push.
