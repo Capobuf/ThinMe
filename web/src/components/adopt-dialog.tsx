@@ -1,6 +1,5 @@
 import { type HttpError, useCustomMutation, useOne } from '@refinedev/core';
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
 import { ConfigFields } from '@/components/config-editor';
 import { FormField } from '@/components/form-field';
 import { FormDialog } from '@/components/group-dialogs';
@@ -18,8 +17,9 @@ import type {
 import type { DeviceSummary } from '../../../server/src/devices/devices.types';
 
 /**
- * Adotta (UI.md §5.4, SPEC §02): name, destination, preview of the effective configuration and the one
- * destructive confirmation. The server checks the same conditions again; the dialog only shows them first.
+ * Configura postazione (UI.md §5.4, SPEC §02): the one-time destructive preparation of an adopted device, with
+ * name, destination, preview of the effective configuration and the explicit confirmation. The server checks the
+ * same conditions again; the dialog only shows them first.
  */
 export function AdoptDialog({
   device,
@@ -30,7 +30,6 @@ export function AdoptDialog({
   groups: GroupSummary[];
   onClose: () => void;
 }) {
-  const navigate = useNavigate();
   const [name, setName] = useState(device.name);
   const [groupId, setGroupId] = useState(device.groupId);
   const [confirmed, setConfirmed] = useState(false);
@@ -59,9 +58,9 @@ export function AdoptDialog({
 
   const blockers = [
     device.presence !== 'online' &&
-      'Il dispositivo è offline: l’adozione parte solo con il dispositivo collegato.',
+      'Il dispositivo è offline: la configurazione parte solo con il dispositivo collegato.',
     !device.capabilities.includes('adoption') &&
-      'L’agent di questo dispositivo non può eseguire l’adozione: serve l’agent installato come servizio su Ubuntu Desktop con GDM.',
+      'L’agent di questo dispositivo non può configurare la postazione: serve l’agent installato come servizio su Ubuntu Desktop con GDM.',
     preview &&
       !preview.profile &&
       'La destinazione non ha un profilo: scegli un gruppo che ne riceve uno.',
@@ -77,9 +76,9 @@ export function AdoptDialog({
 
   return (
     <FormDialog
-      title={`Adotta ${device.name}`}
+      title={`Configura postazione ${device.name}`}
       description="Il dispositivo diventa a uso esclusivo ThinMe: riceve gli account e la configurazione del profilo, poi si riavvia."
-      action="Adotta"
+      action="Configura postazione"
       destructive
       // Fixed height: switching the editor's sections must not resize the dialog.
       className="h-[min(85vh,56rem)] sm:max-w-3xl"
@@ -94,18 +93,13 @@ export function AdoptDialog({
             values: { name: name.trim(), groupId },
             successNotification: {
               type: 'success',
-              message: 'Adozione richiesta',
+              message: 'Configurazione della postazione richiesta',
               description:
-                'L’avanzamento reale compare nel dettaglio del dispositivo.',
+                'L’avanzamento reale compare nello stato del dispositivo e nelle sue attività.',
             },
             errorNotification: false,
           },
-          {
-            onSuccess: () => {
-              onClose();
-              void navigate(`/devices/${device.id}`);
-            },
-          },
+          { onSuccess: onClose },
         )
       }
       onClose={onClose}

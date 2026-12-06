@@ -38,31 +38,32 @@ export const PRESENCE: Record<Presence, { label: string; tone: Tone }> = {
   unknown: { label: 'Sconosciuto', tone: 'unknown' },
 };
 
-/** Lifecycle labels (UI.md §6.2): approved but not converted is still waiting for adoption. */
-export const ENROLLMENT: Record<Enrollment, string> = {
-  pending: 'In attesa di approvazione',
-  registered: 'In attesa di adozione',
-  adopting: 'Adozione in corso',
-  adopted: 'Adottato',
-  failed: 'Adozione non riuscita',
-  rejected: 'Rifiutato',
-  revoked: 'Revocato',
-};
+/**
+ * Adoption (UI.md §6.2, #96): taking the device in charge, approved from its row. The one-time destructive
+ * preparation (registered → adopting → adopted) is part of the configuration state, not of the adoption.
+ */
+export const ADOPTION = {
+  pending: { label: 'In attesa di adozione', tone: 'primary' },
+  adopted: { label: 'Adottato', tone: 'success' },
+  rejected: { label: 'Rifiutato', tone: 'unknown' },
+  revoked: { label: 'Revocato', tone: 'unknown' },
+} satisfies Record<string, { label: string; tone: Tone }>;
+export type Adoption = keyof typeof ADOPTION;
 
-export const ENROLLMENT_TONE: Record<Enrollment, Tone> = {
-  pending: 'neutral',
-  registered: 'neutral',
-  adopting: 'primary',
-  adopted: 'success',
-  failed: 'destructive',
-  rejected: 'unknown',
-  revoked: 'unknown',
-};
+export const adoption = (enrollment: Enrollment): Adoption =>
+  enrollment === 'pending' ||
+  enrollment === 'rejected' ||
+  enrollment === 'revoked'
+    ? enrollment
+    : 'adopted';
 
-/** Devices that can be adopted: approved and not converted yet, or a failed adoption to retry. */
+/** Adopted devices whose workstation can be prepared: not converted yet, or a failed preparation to retry. */
 export const ADOPTABLE: Enrollment[] = ['registered', 'failed'];
 
 export type ConfigState =
+  | 'unprepared'
+  | 'preparing'
+  | 'prepare_failed'
   | 'none'
   | 'error'
   | 'reboot'
@@ -74,6 +75,12 @@ export type ConfigState =
 
 export const CONFIG_STATE: Record<ConfigState, { label: string; tone: Tone }> =
   {
+    unprepared: { label: 'Da configurare', tone: 'neutral' },
+    preparing: { label: 'Configurazione postazione in corso', tone: 'primary' },
+    prepare_failed: {
+      label: 'Configurazione postazione non riuscita',
+      tone: 'destructive',
+    },
     none: { label: 'Senza profilo', tone: 'neutral' },
     error: { label: 'Errore', tone: 'destructive' },
     reboot: { label: 'Riavvio richiesto', tone: 'warning' },
@@ -85,10 +92,24 @@ export const CONFIG_STATE: Record<ConfigState, { label: string; tone: Tone }> =
   };
 
 /**
- * Configuration state of an adopted device (UI.md §6.2): desired, received and applied revisions are
- * separate facts; "Applicata" only when the agent verified the desired revision.
+ * Configuration state of an adopted device (UI.md §6.2): first the one-time preparation, then desired, received
+ * and applied revisions as separate facts; "Applicata" only when the agent verified the desired revision.
+ * None while the device waits for adoption or after a rejection or revocation.
  */
-export function configStateKey(device: DeviceSummary): ConfigState {
+export function configStateKey(device: DeviceSummary): ConfigState | undefined {
+  switch (device.enrollment) {
+    case 'registered':
+      // The effective profile is only desired here: nothing is applied before the preparation.
+      return device.profile ? 'unprepared' : 'none';
+    case 'adopting':
+      return 'preparing';
+    case 'failed':
+      return 'prepare_failed';
+    case 'adopted':
+      break;
+    default:
+      return undefined;
+  }
   if (!device.profile) return 'none';
   // Also a failed Sincronizza of the revision already applied: the agent could not verify it.
   if (device.configError) return 'error';
@@ -102,8 +123,10 @@ export function configStateKey(device: DeviceSummary): ConfigState {
   return device.presence === 'online' ? 'applying' : 'waiting';
 }
 
-export const configState = (device: DeviceSummary) =>
-  CONFIG_STATE[configStateKey(device)].label;
+export const configState = (device: DeviceSummary) => {
+  const key = configStateKey(device);
+  return key ? CONFIG_STATE[key].label : '—';
+};
 
 /** RDP session states (protocol/v1/status.schema.json, status.rdp), from the agent's evidence. */
 export const RDP_STATE: Record<RdpStatus['state'], string> = {
@@ -153,7 +176,7 @@ const RDP_ERROR: Record<string, string> = {
 export const rdpError = (code: string) => RDP_ERROR[code] ?? code;
 
 export const ACTIVITY_TYPE: Record<ActivityType, string> = {
-  adopt: 'Adozione',
+  adopt: 'Configurazione postazione',
   config_apply: 'Applicazione configurazione',
   reboot: 'Riavvio',
   shutdown: 'Spegnimento',

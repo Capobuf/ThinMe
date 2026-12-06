@@ -56,9 +56,11 @@ import {
 import {
   ACTIVITY_TYPE,
   ADOPTABLE,
-  ENROLLMENT,
+  ADOPTION,
+  adoption,
   RDP_STATE,
   configState,
+  configStateKey,
   rdpError,
 } from '@/lib/presence';
 import { cn } from '@/lib/utils';
@@ -262,7 +264,7 @@ export function DeviceShow() {
                     <DropdownMenuContent align="end">
                       {access?.can && (
                         <DropdownMenuItem onSelect={() => setMoving(true)}>
-                          Sposta
+                          Sposta in…
                         </DropdownMenuItem>
                       )}
                       {canPower &&
@@ -278,7 +280,9 @@ export function DeviceShow() {
                   </DropdownMenu>
                 )}
                 {access?.can && ADOPTABLE.includes(device.enrollment) && (
-                  <Button onClick={() => setAdopting(true)}>Adotta</Button>
+                  <Button onClick={() => setAdopting(true)}>
+                    Configura postazione
+                  </Button>
                 )}
                 <AssistAction device={device} />
               </>
@@ -566,7 +570,11 @@ function Summary({ device }: { device: DeviceSummary }) {
                   device.enrollment === 'failed' && 'text-destructive',
                 )}
               >
-                {ENROLLMENT[device.enrollment]}
+                {ADOPTION[adoption(device.enrollment)].label}
+                {/* The preparation, until it is done; then "Sul dispositivo" below. */}
+                {!adopted &&
+                  configStateKey(device) &&
+                  ` · ${configState(device)}`}
               </span>
             </Item>
             {adopted && (

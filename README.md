@@ -41,13 +41,13 @@ Gli altri account li crea un amministratore da Impostazioni › Utenti. Se nessu
 docker compose -f deploy/compose.dev.yaml exec server npm run -s cli -w server -- admin <email>
 ```
 
-I dispositivi si aggiungono dalla console, Dispositivi › Aggiungi dispositivo (solo amministratori): il comando mostrato si esegue su Ubuntu Desktop 26.04 LTS e installa l'agent, che compare in Richieste finché non viene approvato. Il pacchetto che il server offre (`agent/dist/`, `AGENT_DIST_DIR`) lo costruisce il servizio `agent-package` a ogni `up`; per ricostruirlo a mano:
+I dispositivi si aggiungono dalla console, Dispositivi › Aggiungi dispositivo (solo amministratori): il comando mostrato si esegue su Ubuntu Desktop 26.04 LTS e installa l'agent, che compare nella lista come In attesa di adozione finché non viene adottato. Il pacchetto che il server offre (`agent/dist/`, `AGENT_DIST_DIR`) lo costruisce il servizio `agent-package` a ogni `up`; per ricostruirlo a mano:
 
 ```bash
 docker compose -f deploy/compose.dev.yaml run --rm agent-package
 ```
 
-Il simulatore avvia un agent per ogni file di credenziali in `deploy/dev-agents/` (esclusa da git). Un dispositivo simulato si registra con il token del comando di Aggiungi dispositivo (la parte tra apici dopo il secondo `echo`), passato su stdin; poi si approva dalla console:
+Il simulatore avvia un agent per ogni file di credenziali in `deploy/dev-agents/` (esclusa da git). Un dispositivo simulato si registra con il token del comando di Aggiungi dispositivo (la parte tra apici dopo il secondo `echo`), passato su stdin; poi si adotta dalla lista della console:
 
 ```bash
 mkdir -p deploy/dev-agents
@@ -57,7 +57,7 @@ mkdir -p deploy/dev-agents
 docker compose -f deploy/compose.dev.yaml --profile sim run --rm -T agent-sim sh -c 'go run ./cmd/thinme-agent -manager http://web:5173 -enroll /src/deploy/dev-agents/<nome>.json' < <file-con-il-token>
 ```
 
-Dopo una nuova registrazione il simulatore va riavviato (`restart` al posto di `up -d`). Accanto a ogni file di credenziali l'agent salva il proprio stato (`<nome>.state`). Il simulatore non gira come root su Ubuntu con GDM, quindi non annuncia la funzione di adozione: si approva e si configura, ma non si adotta (l'adozione si prova su una VM, vedi SPEC §02).
+Dopo una nuova registrazione il simulatore va riavviato (`restart` al posto di `up -d`). Accanto a ogni file di credenziali l'agent salva il proprio stato (`<nome>.state`). Il simulatore non gira come root su Ubuntu con GDM, quindi non annuncia la funzione di adozione: si adotta e si sposta, ma non si configura la postazione (la preparazione distruttiva si prova su una VM, vedi SPEC §02).
 
 ```bash
 docker compose -f deploy/compose.dev.yaml --profile sim up -d agent-sim

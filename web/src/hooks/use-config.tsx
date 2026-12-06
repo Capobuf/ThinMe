@@ -30,7 +30,8 @@ export function useConfiguration(path: string, params?: object) {
 /**
  * Saves a change to a group, profile or device configuration the way the server wants it (SPEC 12.2):
  * preview first, confirmation when devices are affected, then the save at the previewed revision.
- * If someone else changed the tree meanwhile (409), the preview is made again.
+ * If someone else changed the tree meanwhile (409), the preview is made again. `save` can take another
+ * path, e.g. the device dropped on a group.
  */
 export function useConfigSave(path: string, onSaved?: () => void) {
   const invalidate = useInvalidate();
@@ -39,6 +40,7 @@ export function useConfigSave(path: string, onSaved?: () => void) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<HttpError>();
   const [confirming, setConfirming] = useState<{
+    at: string;
     values: object;
     preview: Preview;
     again: boolean;
@@ -56,8 +58,8 @@ export function useConfigSave(path: string, onSaved?: () => void) {
       setPending(false);
     }
   };
-  const commit = async (values: object, revision: number) => {
-    await http.patch(`/api/${path}`, { ...values, revision });
+  const commit = async (at: string, values: object, revision: number) => {
+    await http.patch(`/api/${at}`, { ...values, revision });
     setConfirming(undefined);
     for (const resource of ['groups', 'profiles', 'devices']) {
       void invalidate({ resource, invalidates: ['all'] });
@@ -66,19 +68,20 @@ export function useConfigSave(path: string, onSaved?: () => void) {
     open?.({ type: 'success', message: 'Modifiche salvate' });
     onSaved?.();
   };
-  const verify = async (values: object, again: boolean) => {
+  const verify = async (at: string, values: object, again: boolean) => {
     const { data: preview } = await http.post<Preview>(
-      `/api/${path}/preview`,
+      `/api/${at}/preview`,
       values,
     );
-    if (preview.devices.length > 0) setConfirming({ values, preview, again });
-    else await commit(values, preview.revision);
+    if (preview.devices.length > 0)
+      setConfirming({ at, values, preview, again });
+    else await commit(at, values, preview.revision);
   };
 
   return {
     pending,
     error,
-    save: (values: object) => run(() => verify(values, false)),
+    save: (values: object, at = path) => run(() => verify(at, values, false)),
     reset: () => setError(undefined),
     dialog: confirming && (
       <ImpactDialog
@@ -88,12 +91,12 @@ export function useConfigSave(path: string, onSaved?: () => void) {
         onCancel={() => setConfirming(undefined)}
         onConfirm={() =>
           run(async () => {
-            const { values, preview } = confirming;
+            const { at, values, preview } = confirming;
             try {
-              await commit(values, preview.revision);
+              await commit(at, values, preview.revision);
             } catch (failure) {
               if ((failure as HttpError).statusCode !== 409) throw failure;
-              await verify(values, true);
+              await verify(at, values, true);
             }
           })
         }
