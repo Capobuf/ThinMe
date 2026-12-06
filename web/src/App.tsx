@@ -1,4 +1,9 @@
-import { Authenticated, ErrorComponent, Refine } from '@refinedev/core';
+import {
+  Authenticated,
+  ErrorComponent,
+  type IResourceItem,
+  Refine,
+} from '@refinedev/core';
 import routerProvider, {
   DocumentTitleHandler,
   NavigateToResource,
@@ -33,6 +38,41 @@ import {
   dataProvider,
   i18nProvider,
 } from './providers';
+
+const ACTION_TITLE: Record<string, string> = {
+  show: 'Dettaglio',
+  edit: 'Modifica',
+  create: 'Nuovo',
+};
+
+/** Browser tab title: the page, then ThinMe; pages outside the resources are named by their path. */
+function documentTitle({
+  resource,
+  action,
+  pathname,
+}: {
+  resource?: IResourceItem;
+  action?: string;
+  pathname?: string;
+}): string {
+  const page = resource?.name
+    ? [
+        // "Generali" alone says little: settings pages carry their section.
+        resource.meta?.parent === 'settings-menu' && 'Impostazioni',
+        resource.meta?.label,
+        action && ACTION_TITLE[action],
+      ]
+        .filter(Boolean)
+        .join(' › ')
+    : pathname === '/login'
+      ? 'Accedi'
+      : pathname === '/setup'
+        ? 'Configurazione iniziale'
+        : pathname?.endsWith('/assist')
+          ? 'Assistenza remota'
+          : 'Pagina non trovata';
+  return `${page} · ThinMe`;
+}
 
 export default function App() {
   return (
@@ -169,11 +209,7 @@ export default function App() {
             </Route>
           </Routes>
           <UnsavedChangesNotifier />
-          <DocumentTitleHandler
-            handler={({ resource }) =>
-              `${resource?.meta?.label ? `${resource.meta.label} · ` : ''}ThinMe`
-            }
-          />
+          <DocumentTitleHandler handler={documentTitle} />
         </Refine>
         <Toaster />
       </TooltipProvider>

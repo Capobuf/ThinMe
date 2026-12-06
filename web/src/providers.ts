@@ -173,7 +173,9 @@ const TRANSLATIONS: Record<string, string> = {
 
 export const i18nProvider: I18nProvider = {
   translate: (key, options, defaultMessage) => {
-    const text = TRANSLATIONS[key] ?? defaultMessage ?? key;
+    // Refine also calls translate(key, defaultMessage), e.g. for the document title.
+    const fallback = typeof options === 'string' ? options : defaultMessage;
+    const text = TRANSLATIONS[key] ?? fallback ?? key;
     return text.replace(/\{\{(\w+)\}\}/g, (_, name: string) =>
       String((options as Record<string, unknown> | undefined)?.[name] ?? ''),
     );
