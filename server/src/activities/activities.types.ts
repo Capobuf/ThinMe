@@ -9,7 +9,8 @@ export type ActivityType =
   | 'assist_open'
   | 'assist_close'
   | 'inventory_refresh'
-  | 'logs_read';
+  | 'logs_read'
+  | 'logs_follow';
 export type TargetState =
   | 'queued'
   | 'dispatched'

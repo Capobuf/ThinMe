@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -19,8 +20,13 @@ import (
 )
 
 // logs.read (issue #41): a bounded window of the agent service's journal, only known technical events, redacted
-// on the device. Fixed limits: 100 events, 32 KiB of entries, 5 s.
+// on the device. Fixed limits: 100 events, 32 KiB of entries, 5 s. logs.follow sends the same window, then the new
+// events of the next 5 minutes in batches; the console renews it while its Log tab is open.
 const (
+	followLease = 5 * time.Minute
+	followFlush = 2 * time.Second
+	// A journal line longer than this ends the follow: journald's own limit is 48 KiB.
+	followLineMax = 1 << 20
 	logWindow     = 100
 	logBudget     = 32 * 1024
 	logTimeout    = 5 * time.Second
@@ -41,6 +47,8 @@ type logsPayload struct {
 	Entries   []logEntry `json:"entries"`
 	Truncated bool       `json:"truncated"`
 	Omitted   int        `json:"omitted"`
+	// New events of a logs.follow, after the window already sent.
+	Follow bool `json:"follow,omitempty"`
 }
 
 // readJournal is replaced in the tests.
@@ -82,6 +90,7 @@ type journalEntry struct {
 	PID        string          `json:"_PID"`
 	Identifier string          `json:"SYSLOG_IDENTIFIER"`
 	Message    json.RawMessage `json:"MESSAGE"`
+	Cursor     string          `json:"__CURSOR"`
 }
 
 var (
@@ -97,7 +106,18 @@ var (
 	// Words that name a secret, and crypt(3) hashes.
 	secretText = regexp.MustCompile(`(?i)passw|secret|token|bearer|authoriz|credential|private.?key|api.?key|cookie|\$[0-9a-z]{1,2}\$`)
 	longWord   = regexp.MustCompile(`[A-Za-z0-9_+/=-]{20,}`)
+	cursorText = regexp.MustCompile(`^[0-9a-z=;]+$`)
 )
+
+// lastCursor returns the journal cursor of the last event of journalctl --output=json, where a follow resumes.
+func lastCursor(out []byte) string {
+	lines := bytes.Split(bytes.TrimSpace(out), []byte("\n"))
+	var j journalEntry
+	if json.Unmarshal(lines[len(lines)-1], &j) != nil || !cursorText.MatchString(j.Cursor) {
+		return ""
+	}
+	return j.Cursor
+}
 
 // tokenLike reports a long word mixing upper case, lower case and digits, as random passwords and keys do; names
 // such as gnome-remote-desktop-daemon and UUIDs do not.
@@ -182,14 +202,19 @@ func parseJournal(out []byte) (entries []logEntry, truncated bool, omitted int) 
 	return entries, truncated, omitted
 }
 
-// publishLogs reads the journal and sends the snapshot for this command, not retained.
-func (d *device) publishLogs(ctx context.Context, commandID string) error {
+// publishLogs reads the journal and sends the snapshot for this command, not retained. It returns the cursor of
+// the last event read, where a follow starts.
+func (d *device) publishLogs(ctx context.Context, commandID string) (string, error) {
 	out, err := readJournal(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	p := logsPayload{CommandID: commandID}
 	p.Entries, p.Truncated, p.Omitted = parseJournal(out)
+	return lastCursor(out), d.sendLogs(ctx, p)
+}
+
+func (d *device) sendLogs(ctx context.Context, p logsPayload) error {
 	d.mu.Lock()
 	cm := d.cm
 	d.mu.Unlock()
@@ -204,4 +229,115 @@ func (d *device) publishLogs(ctx context.Context, commandID string) error {
 	defer cancel()
 	_, err = cm.Publish(ctx, &paho.Publish{Topic: "thinme/v1/devices/" + d.id + "/status", QoS: 1, Payload: data})
 	return err
+}
+
+// startFollow replaces the device's follow, if any, with one for this command; stopFollow only ends it.
+func (d *device) startFollow(ctx context.Context, commandID, cursor string) {
+	ctx, cancel := context.WithTimeout(ctx, followLease)
+	d.stopFollow()
+	d.mu.Lock()
+	d.followCancel = cancel
+	d.mu.Unlock()
+	go func() {
+		defer cancel()
+		err := followJournal(ctx, cursor, func(p logsPayload) error {
+			p.CommandID = commandID
+			return d.sendLogs(ctx, p)
+		})
+		if err != nil && ctx.Err() == nil {
+			d.logger.Printf("logs: follow stopped: %v", err)
+		}
+	}()
+}
+
+func (d *device) stopFollow() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.followCancel != nil {
+		d.followCancel()
+		d.followCancel = nil
+	}
+}
+
+// followJournal sends the events after cursor (or new ones, without a cursor) every followFlush, filtered as a
+// snapshot, until ctx ends, journalctl stops or a send fails. Errors of sends are not logged on each batch: the
+// log line would itself be a new event.
+func followJournal(ctx context.Context, cursor string, send func(logsPayload) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	args := []string{"--unit=thinme-agent.service", "--no-pager", "--output=json", "--follow"}
+	if cursor != "" {
+		args = append(args, "--after-cursor="+cursor)
+	} else {
+		args = append(args, "--lines=0")
+	}
+	cmd := exec.CommandContext(ctx, "journalctl", args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("journalctl: %w", err)
+	}
+	defer func() {
+		cancel() // stops journalctl before waiting for it
+		_ = cmd.Wait()
+	}()
+	lines := make(chan []byte)
+	scanErr := make(chan error, 1)
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 64*1024), followLineMax)
+		for scanner.Scan() {
+			select {
+			case lines <- bytes.Clone(scanner.Bytes()):
+			case <-ctx.Done():
+				return
+			}
+		}
+		scanErr <- scanner.Err()
+		close(lines)
+	}()
+	ticker := time.NewTicker(followFlush)
+	defer ticker.Stop()
+	var batch bytes.Buffer
+	count, dropped := 0, false
+	flush := func() error {
+		if count == 0 && !dropped {
+			return nil
+		}
+		p := logsPayload{Follow: true}
+		p.Entries, p.Truncated, p.Omitted = parseJournal(batch.Bytes())
+		p.Truncated = p.Truncated || dropped || count > logWindow
+		batch.Reset()
+		count, dropped = 0, false
+		return send(p)
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case line, ok := <-lines:
+			if !ok {
+				if err := flush(); err != nil {
+					return err
+				}
+				if err := <-scanErr; err != nil {
+					return fmt.Errorf("journalctl: %w", err)
+				}
+				return errors.New("journalctl terminato")
+			}
+			if batch.Len()+len(line) > journalReadMax {
+				dropped = true
+				continue
+			}
+			batch.Write(line)
+			batch.WriteByte('\n')
+			count++
+		case <-ticker.C:
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+	}
 }

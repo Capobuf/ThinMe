@@ -89,7 +89,7 @@ func decodeCommand(data []byte) (commandMessage, error) {
 		if c.Type == "device.adopt" && c.Payload.Credentials == nil {
 			return c, fmt.Errorf("password mancanti")
 		}
-	case "device.reboot", "device.shutdown", "agent.restart", "assist.close", "inventory.refresh", "logs.read":
+	case "device.reboot", "device.shutdown", "agent.restart", "assist.close", "inventory.refresh", "logs.read", "logs.follow":
 		// A power command never carries configuration.
 		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil || c.Payload.assistRequest != (assistRequest{}) {
 			return c, fmt.Errorf("il comando %s non ha revisione né configurazione", c.Type)
@@ -171,12 +171,14 @@ type device struct {
 	logger   *log.Logger
 	queue    chan []byte
 
-	mu    sync.Mutex // guards state, cm and rdp
+	mu    sync.Mutex // guards state, cm, rdp and followCancel
 	state state
 	cm    *autopaho.ConnectionManager
 	rdp   *rdpStatus // last observed RDP session state
 	// The hello of the current connection, sent again when pendingLogout changes.
 	announced *helloPayload
+	// Ends the running logs.follow.
+	followCancel context.CancelFunc
 }
 
 func loadDevice(c credentials, path, bootID string, manager *url.URL) (*device, error) {
@@ -357,12 +359,17 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 		} else {
 			d.finish(c.CommandID, result{State: "succeeded"})
 		}
-	case "logs.read":
-		if err := d.publishLogs(ctx, c.CommandID); err != nil {
+	case "logs.read", "logs.follow":
+		d.stopFollow() // a newer request replaces the snapshot the follow extends
+		cursor, err := d.publishLogs(ctx, c.CommandID)
+		if err != nil {
 			d.finish(c.CommandID, failed("apply", "", err))
-		} else {
-			d.finish(c.CommandID, result{State: "succeeded"})
+			return
 		}
+		if c.Type == "logs.follow" {
+			d.startFollow(ctx, c.CommandID, cursor)
+		}
+		d.finish(c.CommandID, result{State: "succeeded"})
 	}
 }
 

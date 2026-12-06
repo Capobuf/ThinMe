@@ -125,6 +125,10 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100
+        },
+        "follow": {
+          "description": "New events of a logs.follow, after those already sent for the same commandId.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false

@@ -34,6 +34,8 @@ export type StatusLogs = {
   entries: LogEntry[];
   truncated: boolean;
   omitted: number;
+  /** New events of a logs.follow, added to its snapshot. */
+  follow?: boolean;
 };
 
 /** Scheda Log: the latest snapshot and the latest request, whose state says whether the snapshot is current. */
@@ -48,9 +50,13 @@ export class DeviceLogsSummary {
   } | null;
   /** null = never requested. */
   request!: {
+    activityId: string;
     state: TargetState;
     error: string | null;
     createdAt: string;
+    /** A logs.follow: until when the agent sends new events (null once it failed). */
+    followUntil: string | null;
+    follow: boolean;
   } | null;
 }
 

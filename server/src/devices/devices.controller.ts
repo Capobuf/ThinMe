@@ -164,6 +164,20 @@ export class DevicesController {
     return this.activities.power(request.session!.user.id, id, 'logs_read');
   }
 
+  /**
+   * Segui: the same snapshot, then the device sends its new events for 5 minutes; the console renews it while its
+   * Log tab is open.
+   */
+  @Roles('admin', 'technician')
+  @Post('devices/:id/logs-follow')
+  @HttpCode(202)
+  logsFollow(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ActivityRef> {
+    return this.activities.power(request.session!.user.id, id, 'logs_follow');
+  }
+
   /** Log: diagnostic content, for admins and technicians only (viewers never read it). */
   @Roles('admin', 'technician')
   @Get('devices/:id/logs')

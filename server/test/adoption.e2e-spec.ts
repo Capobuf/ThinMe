@@ -10,7 +10,10 @@ import type {
 import { DEFAULT_CONFIG } from '../src/config/config-schema.js';
 import type { Preview, ProfileSummary } from '../src/config/config.types.js';
 import { ROOT_GROUP_ID } from '../src/config/tree.js';
-import type { DeviceSummary } from '../src/devices/devices.types.js';
+import type {
+  DeviceLogsSummary,
+  DeviceSummary,
+} from '../src/devices/devices.types.js';
 import { dynsec } from '../src/dynsec.js';
 import { ConsoleEvents } from '../src/events.js';
 import { ActivitiesService } from '../src/activities/activities.service.js';
@@ -1208,5 +1211,100 @@ describe('adoption, commands and configuration push', () => {
     await disconnect(agent, second.deviceId);
     expect((await read().expect(409)).body.message).toMatch(/online/);
     expect((await logs(admin).expect(200)).body).toEqual(current);
+  });
+
+  it('extends the snapshot of a follow with its new events only, within the limits', async () => {
+    const { desiredRevision } = await device(second.deviceId);
+    const agent = await connectAgent(second, {
+      capabilities: ['logs_read', 'logs_follow'],
+      adopted: true,
+      appliedRevision: desiredRevision,
+    });
+    const post = (path: string, cookie = technician) =>
+      http()
+        .post(`/api/devices/${second.deviceId}/${path}`)
+        .set('Cookie', cookie);
+    const logs = async () =>
+      (
+        await http()
+          .get(`/api/devices/${second.deviceId}/logs`)
+          .set('Cookie', technician)
+          .expect(200)
+      ).body as DeviceLogsSummary;
+    const entry = (message: string) => ({
+      time: '2026-12-06T10:00:01Z',
+      source: 'thinme-agent',
+      message,
+    });
+    const report = (commandId: string, entries: object[], follow = true) =>
+      agent.client.publishAsync(
+        topic(second.deviceId, 'status'),
+        envelope('status.logs', {
+          payload: { commandId, entries, truncated: false, omitted: 1, follow },
+        }),
+        { qos: 1 },
+      );
+    const run = async (path: string) => {
+      const { activityId } = (await post(path).expect(202)).body as ActivityRef;
+      await vi.waitFor(() => expect(agent.commands).toHaveLength(1));
+      const command = agent.commands.pop()!;
+      expect(validateCommandMessage(command), 'schema').toBe(true);
+      await report(command.commandId, [entry('connected')], false);
+      await agent.answer(command.commandId, { state: 'succeeded' });
+      await vi.waitFor(async () =>
+        expect(await target(activityId)).toMatchObject({ state: 'succeeded' }),
+      );
+      return command;
+    };
+
+    const viewer = await login(app, 'viewer@example.test', password);
+    await post('logs-follow', viewer).expect(403);
+    const read = await run('logs-read');
+    const follow = await run('logs-follow');
+    expect(follow.type).toBe('logs.follow');
+    const started = await logs();
+    expect(started.request).toMatchObject({
+      follow: true,
+      followUntil: expect.any(String),
+    });
+    expect(
+      Date.parse(started.request!.followUntil!) -
+        Date.parse(started.request!.createdAt),
+    ).toBe(5 * 60_000);
+
+    // New events go on top; a follow batch for another request changes nothing.
+    await report(read.commandId, [entry('stale')]);
+    await report(follow.commandId, [entry('rdp: connected')]);
+    await vi.waitFor(async () =>
+      expect((await logs()).snapshot?.entries).toEqual([
+        entry('rdp: connected'),
+        entry('connected'),
+      ]),
+    );
+    expect((await logs()).snapshot).toMatchObject({
+      omitted: 2,
+      truncated: false,
+    });
+    // Over 100 events, the oldest leave.
+    await report(
+      follow.commandId,
+      Array.from({ length: 100 }, (_, i) => entry(`desktop: updated ${i}`)),
+    );
+    await vi.waitFor(async () =>
+      expect((await logs()).snapshot?.truncated).toBe(true),
+    );
+    const trimmed = (await logs()).snapshot!.entries;
+    expect(trimmed).toHaveLength(100);
+    expect(trimmed[0]).toEqual(entry('desktop: updated 0'));
+
+    // A newer request replaces the follow's snapshot: its late events are dropped.
+    await run('logs-read');
+    await report(follow.commandId, [entry('late')]);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await logs()).snapshot?.entries).toEqual([entry('connected')]);
+    expect((await logs()).request).toMatchObject({
+      follow: false,
+      followUntil: null,
+    });
   });
 });
