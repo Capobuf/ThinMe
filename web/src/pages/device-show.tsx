@@ -59,10 +59,14 @@ import {
   ADOPTABLE,
   ADOPTION,
   adoption,
+  agentStatus,
+  MANUAL_UPDATE,
   RDP_STATE,
   configState,
   configStateKey,
   rdpError,
+  TONE_TEXT,
+  updateExclusion,
 } from '@/lib/presence';
 import { cn } from '@/lib/utils';
 import type {
@@ -77,6 +81,7 @@ import {
   type Enrollment,
   REMOVABLE,
 } from '../../../server/src/devices/devices.types';
+import { useAgentPackage } from '../hooks/use-agent-package';
 import { useLiveDevices } from '../hooks/use-live-devices';
 import type { Identity } from '../providers';
 import { ActivityTable, TargetStatus } from './activities';
@@ -97,14 +102,18 @@ const CAPABILITIES: Record<string, string> = {
   reboot: 'Riavvio',
   shutdown: 'Spegnimento',
   agent_restart: 'Riavvio dell’agent',
+  agent_update: 'Aggiornamento remoto dell’agent',
   assist: 'Assistenza remota',
   inventory_refresh: 'Inventario',
   logs_read: 'Log',
 };
 
-type Power = 'reboot' | 'shutdown' | 'agent_restart';
+type Power = 'reboot' | 'shutdown' | 'agent_restart' | 'agent_update';
 
-/** The power commands of the "Altre azioni" menu: endpoint, capability and the copy of their confirmation. */
+/**
+ * The commands of the "Altre azioni" menu: endpoint, capability and the copy of their confirmation. Aggiorna agent
+ * (#50) is for admins only.
+ */
 const POWER: Record<
   Power,
   {
@@ -153,6 +162,18 @@ const POWER: Record<
     requested: 'Riavvio dell’agent richiesto',
     outcome:
       'L’esito compare nelle attività quando l’agent si ricollega con una nuova sessione.',
+  },
+  agent_update: {
+    path: 'agent-update',
+    menu: 'Aggiorna agent',
+    title: 'Aggiorna l’agent di',
+    name: 'l’aggiornamento dell’agent',
+    description:
+      'L’agent scarica dal server la versione disponibile, ne verifica l’integrità, la installa con APT e si riavvia. La sessione dell’account operativo e la connessione RDP continuano; identità e configurazione restano.',
+    destructive: false,
+    requested: 'Aggiornamento dell’agent richiesto',
+    outcome:
+      'L’esito compare nelle attività quando il nuovo agent si ricollega con la versione richiesta.',
   },
 };
 
@@ -212,6 +233,8 @@ export function DeviceShow() {
   const removable =
     !!access?.can && !!device && REMOVABLE.includes(device.enrollment);
   const [power, setPower] = useState<Power | null>(null);
+  const available = useAgentPackage();
+  const agent = device && agentStatus(device, available);
   const canPower = !!powerAccess?.can && device?.enrollment === 'adopted';
   const sync = useCustomMutation<ActivityRef>();
   const configured = !!device && CONFIGURED.includes(device.enrollment);
@@ -291,14 +314,18 @@ export function DeviceShow() {
                         </>
                       )}
                       {canPower &&
-                        (Object.keys(POWER) as Power[]).map((type) => (
-                          <DropdownMenuItem
-                            key={type}
-                            onSelect={() => setPower(type)}
-                          >
-                            {POWER[type].menu}
-                          </DropdownMenuItem>
-                        ))}
+                        (Object.keys(POWER) as Power[])
+                          .filter(
+                            (type) => type !== 'agent_update' || access?.can,
+                          )
+                          .map((type) => (
+                            <DropdownMenuItem
+                              key={type}
+                              onSelect={() => setPower(type)}
+                            >
+                              {POWER[type].menu}
+                            </DropdownMenuItem>
+                          ))}
                       {removable && (editable || canPower) && (
                         <DropdownMenuSeparator />
                       )}
@@ -354,6 +381,11 @@ export function DeviceShow() {
               <>
                 <span aria-hidden>·</span>
                 <span>Agent {device.agentVersion}</span>
+                {agent && (
+                  <span className={TONE_TEXT[agent.tone]}>
+                    ({agent.label.toLowerCase()})
+                  </span>
+                )}
               </>
             )}
           </div>
@@ -433,6 +465,7 @@ export function DeviceShow() {
             <PowerDialog
               type={power}
               device={device}
+              available={available}
               onClose={() => setPower(null)}
             />
           )}
@@ -548,19 +581,25 @@ function AssistAction({ device }: { device: DeviceSummary }) {
 function PowerDialog({
   type,
   device,
+  available,
   onClose,
 }: {
   type: Power;
   device: DeviceSummary;
+  /** The agent version the server offers (Aggiorna agent). */
+  available?: string;
   onClose: () => void;
 }) {
   const copy = POWER[type];
   const { mutate, mutation } = useCustomMutation<ActivityRef>();
+  const update = type === 'agent_update' && updateExclusion(device, available);
   const blocker =
     device.presence !== 'online'
       ? `Il dispositivo è offline: ${copy.name} parte solo con il dispositivo collegato.`
-      : !device.capabilities.includes(type) &&
-        `L’agent di questo dispositivo non supporta ${copy.name}: va aggiornato.`;
+      : type === 'agent_update'
+        ? update && `Aggiornamento non disponibile: ${update}.`
+        : !device.capabilities.includes(type) &&
+          `L’agent di questo dispositivo non supporta ${copy.name}: va aggiornato.`;
   return (
     <FormDialog
       title={`${copy.title} ${device.name}`}
@@ -588,7 +627,16 @@ function PowerDialog({
       }
       onClose={onClose}
     >
+      {type === 'agent_update' && !blocker && (
+        <p className="text-sm">
+          Agent {device.agentVersion} → {available}
+        </p>
+      )}
       {blocker && <p className="text-sm text-destructive">{blocker}</p>}
+      {type === 'agent_update' &&
+        !device.capabilities.includes('agent_update') && (
+          <p className="text-sm text-muted-foreground">{MANUAL_UPDATE}</p>
+        )}
     </FormDialog>
   );
 }

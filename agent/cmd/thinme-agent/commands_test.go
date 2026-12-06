@@ -37,6 +37,8 @@ func TestResultsMatchSchema(t *testing.T) {
 		{State: "succeeded", PendingReboot: &pending},
 		failed("preflight", "preflight", errors.New(strings.Repeat("è", 600))),
 		failed("interrupted", "", errors.New("interrotto")),
+		{State: "running", Phase: "download"},
+		failed("install", "install", errors.New("apt-get: exit status 100")),
 	} {
 		data, err := json.Marshal(resultMessage{
 			envelope:  envelope{SchemaVersion: 1, MessageID: newUUID(), Type: "command.result", Timestamp: time.Now().UTC().Format(time.RFC3339), Payload: r},

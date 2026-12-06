@@ -1,4 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import mqtt, { type MqttClient } from 'mqtt';
 import request from 'supertest';
@@ -10,7 +12,11 @@ import type {
 import { dynsec } from '../src/dynsec.js';
 import { MqttService } from '../src/mqtt.service.js';
 import { PrismaService } from '../src/prisma.service.js';
-import type { CommandMessage, KnownCommand } from '../src/protocol.js';
+import {
+  type CommandMessage,
+  type KnownCommand,
+  validateCommandMessage,
+} from '../src/protocol.js';
 import {
   createUser,
   type DeviceCredentials,
@@ -60,6 +66,7 @@ describe('command results across restarts', () => {
   /** An adopted device whose agent is connected: with `capabilities` of an agent of this version or an older one. */
   const connectAgent = async (
     capabilities = ['inventory_refresh', 'command_query'],
+    agentVersion = '0.11.0',
   ): Promise<{ agent: Agent; deviceId: string }> => {
     const { deviceId, password }: DeviceCredentials = await enroll(app, token);
     devices.push(deviceId);
@@ -110,7 +117,7 @@ describe('command results across restarts', () => {
       topic(deviceId, 'status'),
       envelope('status.hello', {
         payload: {
-          agentVersion: '0.11.0',
+          agentVersion,
           bootId: randomUUID(),
           sessionId: randomUUID(),
           hostname: 'tc',
@@ -468,6 +475,190 @@ describe('command results across restarts', () => {
           },
         }),
       ).toBe(0);
+    });
+  });
+  /** Aggiorna agent (#50): the package the manager serves, the checks before sending and the verified outcome. */
+  describe('agent update', () => {
+    const CAPABLE = ['command_query', 'inventory_refresh', 'agent_update'];
+    const dir = process.env.AGENT_DIST_DIR!;
+    const deb = randomBytes(1024);
+    const sha256 = createHash('sha256').update(deb).digest('hex');
+    const serve = async (version: string, sum = sha256) => {
+      await writeFile(join(dir, 'thinme-agent.deb'), deb);
+      await writeFile(
+        join(dir, 'thinme-agent.json'),
+        JSON.stringify({ version, sha256: sum }),
+      );
+    };
+    const post = (path: string, cookie = admin) =>
+      request(app.getHttpServer()).post(`/api/${path}`).set('Cookie', cookie);
+    /** A new hello of the device, as a restarted agent of `version` sends it. */
+    const hello = (agent: Agent, deviceId: string, agentVersion: string) =>
+      agent.client.publishAsync(
+        topic(deviceId, 'status'),
+        envelope('status.hello', {
+          payload: {
+            agentVersion,
+            bootId: randomUUID(),
+            sessionId: randomUUID(),
+            hostname: 'tc',
+            osName: 'Ubuntu 26.04 LTS',
+            addresses: [],
+            capabilities: CAPABLE,
+          },
+        }),
+        { qos: 1, retain: true },
+      );
+    /** Sends Aggiorna agent to one device and returns the command the agent received. */
+    const update = async (agent: Agent, deviceId: string) => {
+      const { activityId } = (
+        await post(`devices/${deviceId}/agent-update`).expect(202)
+      ).body as ActivityRef;
+      const { id } = await prisma.activityTarget.findFirstOrThrow({
+        where: { activityId },
+      });
+      await vi.waitFor(() =>
+        expect(agent.commands.some((c) => c.commandId === id)).toBe(true),
+      );
+      return agent.commands.find((c) => c.commandId === id)!;
+    };
+
+    afterAll(() => rm(join(dir, 'thinme-agent.json'), { force: true }));
+
+    it('offers only a package whose file matches its metadata', async () => {
+      await rm(join(dir, 'thinme-agent.json'), { force: true });
+      await request(app.getHttpServer())
+        .get('/api/agent-package')
+        .set('Cookie', admin)
+        .expect(404);
+      await serve('0.13.0', '0'.repeat(64));
+      await request(app.getHttpServer())
+        .get('/api/agent-package')
+        .set('Cookie', admin)
+        .expect(404);
+      await serve('0.13.0');
+      const res = await request(app.getHttpServer())
+        .get('/api/agent-package')
+        .set('Cookie', admin)
+        .expect(200);
+      expect(res.body).toEqual({ version: '0.13.0', sha256 });
+    });
+
+    it('sends the package served now and succeeds only from the new version in a new session', async () => {
+      await serve('0.13.0');
+      const { agent, deviceId } = await connectAgent(CAPABLE, '0.12.0');
+      const command = await update(agent, deviceId);
+      expect(validateCommandMessage(command)).toBe(true);
+      expect(command).toMatchObject({
+        type: 'agent.update',
+        payload: { version: '0.13.0', sha256 },
+      });
+      // Exclusive: nothing else starts on the device meanwhile.
+      await agent.answer(command.commandId, {
+        state: 'running',
+        phase: 'install',
+      });
+      await vi.waitFor(async () =>
+        expect(await state(command.commandId)).toBe('running'),
+      );
+      await post(`devices/${deviceId}/inventory-refresh`).expect(409);
+      // A rebuilt package does not change the rollout already sent.
+      await serve('0.13.1');
+      await hello(agent, deviceId, '0.13.0');
+      await vi.waitFor(async () =>
+        expect(
+          (await prisma.device.findUniqueOrThrow({ where: { id: deviceId } }))
+            .agentVersion,
+        ).toBe('0.13.0'),
+      );
+      await agent.answer(command.commandId, { state: 'succeeded' });
+      await vi.waitFor(async () =>
+        expect(await state(command.commandId)).toBe('succeeded'),
+      );
+      const device = await request(app.getHttpServer())
+        .get(`/api/devices/${deviceId}`)
+        .set('Cookie', admin)
+        .expect(200);
+      expect(device.body.agentUpdate).toEqual({
+        state: 'succeeded',
+        version: '0.13.0',
+        error: null,
+      });
+    });
+
+    it('fails a success reported by an agent that did not come back with the new version', async () => {
+      await serve('0.13.0');
+      const { agent, deviceId } = await connectAgent(CAPABLE, '0.12.0');
+      const command = await update(agent, deviceId);
+      await hello(agent, deviceId, '0.12.0');
+      await agent.answer(command.commandId, { state: 'succeeded' });
+      await vi.waitFor(async () =>
+        expect(
+          await prisma.activityTarget.findUniqueOrThrow({
+            where: { id: command.commandId },
+          }),
+        ).toMatchObject({
+          state: 'failed',
+          error: expect.stringMatching(/dichiara la versione 0\.12\.0/),
+        }),
+      );
+    });
+
+    it('leaves out devices already updated, newer, unable to update or in assistance, and is for admins only', async () => {
+      await serve('0.13.0');
+      const old = await connectAgent(CAPABLE, '0.12.0');
+      const current = await connectAgent(CAPABLE, '0.13.0');
+      const newer = await connectAgent(CAPABLE, '0.14.0');
+      const manual = await connectAgent(undefined, '0.12.0');
+      const assisted = await connectAgent(CAPABLE, '0.12.0');
+      const { id: operatorId } = await prisma.user.findFirstOrThrow({
+        where: { email: 'admin@example.test' },
+      });
+      const opened = await prisma.activity.create({
+        data: {
+          type: 'assist_open',
+          targets: {
+            create: {
+              deviceId: assisted.deviceId,
+              expiresAt: new Date(),
+              state: 'succeeded',
+            },
+          },
+        },
+        include: { targets: true },
+      });
+      await prisma.remoteSession.create({
+        data: {
+          deviceId: assisted.deviceId,
+          operatorId,
+          viewOnly: false,
+          targetId: opened.targets[0]!.id,
+        },
+      });
+      const deviceIds = [old, current, newer, manual, assisted].map(
+        (d) => d.deviceId,
+      );
+      await createUser(app, 'tech@example.test', password, 'technician');
+      const tech = await login(app, 'tech@example.test', password);
+      await post('activities', tech)
+        .send({ type: 'agent_update', deviceIds })
+        .expect(403);
+      await post(`devices/${old.deviceId}/agent-update`, tech).expect(403);
+      const res = await post('activities')
+        .send({ type: 'agent_update', deviceIds })
+        .expect(202);
+      const reason = (id: string) =>
+        (res.body as BulkActivityRef).skipped.find((s) => s.deviceId === id)
+          ?.reason;
+      expect(reason(old.deviceId)).toBeUndefined();
+      expect(reason(current.deviceId)).toMatch(/già alla versione 0\.13\.0/);
+      expect(reason(newer.deviceId)).toMatch(/downgrade/);
+      expect(reason(manual.deviceId)).toMatch(/comando di installazione/);
+      expect(reason(assisted.deviceId)).toMatch(/Assistenza remota in corso/);
+      await rm(join(dir, 'thinme-agent.json'));
+      await post('activities')
+        .send({ type: 'agent_update', deviceIds: [old.deviceId] })
+        .expect(409);
     });
   });
 });

@@ -1,4 +1,6 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   ConflictException,
   ForbiddenException,
@@ -11,6 +13,8 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import type { ConfigValues } from '../config/config-schema.js';
+import { compareVersions } from '../devices/devices.types.js';
+import { requiredEnv } from '../env.js';
 import { ConsoleEvents } from '../events.js';
 import type {
   Activity,
@@ -36,6 +40,7 @@ import type {
 import type {
   ActivityRef,
   ActivitySummary,
+  AgentPackage,
   ActivityType,
   BulkActivityRef,
   TargetState,
@@ -115,7 +120,15 @@ const COMMANDS: Record<
     message: 'assist.close',
     name: 'la chiusura dell’assistenza',
   },
+  agent_update: {
+    message: 'agent.update',
+    name: 'l’aggiornamento dell’agent',
+  },
 };
+/** Devices one Aggiorna agent sends to at once: each downloads the package from the manager. */
+const AGENT_UPDATE_BATCH = 50;
+/** Debian version the agent accepts (protocol/v1/command.schema.json). */
+const PACKAGE_VERSION = /^[0-9][A-Za-z0-9.+~]{0,63}$/;
 /**
  * The open commands a new one of `type` must wait for on its device (protocol/v1/lanes.json): same lane, or either
  * exclusive. The others run together, e.g. log reading during a configuration or an assistance.
@@ -229,20 +242,25 @@ export class ActivitiesService
       bootId?: string | null;
       sessionId?: string | null;
     }[],
+    pkg?: AgentPackage,
   ): Promise<{ activityId: string; targetIds: string[] }> {
     const expiresAt = new Date(Date.now() + COMMAND_TTL_S * 1000);
     const power = isPower(type);
+    // An agent update succeeds, like a restart, only from another agent process.
+    const restarts = power || type === 'agent_update';
     const activity = await tx.activity.create({
       data: {
         type,
         actorId,
+        packageVersion: pkg?.version,
+        packageSha256: pkg?.sha256,
         targets: {
           create: devices.map((device) => ({
             deviceId: device.id,
             revision: carriesConfig(type) ? device.desiredRevision : null,
             // What the device runs now: a reboot or agent restart succeeds only from another one.
             bootId: power ? device.bootId : null,
-            sessionId: power ? device.sessionId : null,
+            sessionId: restarts ? device.sessionId : null,
             expiresAt,
           })),
         },
@@ -326,23 +344,40 @@ export class ActivitiesService
 
   /**
    * Azioni massive (#64): one activity for the selected devices that can run the command now, with the checks of a
-   * single device; the others are left out with the reason. The list is the one the console confirmed.
+   * single device; the others are left out with the reason. The list is the one the console confirmed. Aggiorna
+   * agent (#50, also for one device) sends every device the package served now, fixed in the activity.
    */
   bulk(
     actorId: string,
     { type, deviceIds }: CreateActivityDto,
   ): Promise<BulkActivityRef> {
     return this.inSerial(async () => {
+      let pkg: AgentPackage | undefined;
+      if (type === 'agent_update') {
+        pkg = (await this.agentPackage()) ?? undefined;
+        if (!pkg) {
+          throw new ConflictException(
+            'Il pacchetto dell’agent non è disponibile sul server o non corrisponde ai suoi metadati: ricostruiscilo con agent/package.sh.',
+          );
+        }
+      }
       const { activityId, targetIds, skipped } = await this.prisma.$transaction(
         async (tx) => {
           const ready = [];
           const skipped: BulkActivityRef['skipped'] = [];
           for (const deviceId of deviceIds) {
             try {
+              if (pkg && ready.length === AGENT_UPDATE_BATCH) {
+                throw new ConflictException(
+                  `Al massimo ${AGENT_UPDATE_BATCH} aggiornamenti per richiesta: ripeti per i restanti.`,
+                );
+              }
               ready.push(
                 type === 'config_apply'
                   ? await this.syncable(tx, deviceId)
-                  : await this.ready(tx, deviceId, type),
+                  : pkg
+                    ? await this.updatable(tx, deviceId, pkg)
+                    : await this.ready(tx, deviceId, type),
               );
             } catch (error) {
               if (!(error instanceof HttpException)) throw error;
@@ -360,12 +395,14 @@ export class ActivitiesService
             data: ready.map((device) => ({
               actorId,
               action:
-                type === 'config_apply' ? 'device.sync' : POWER[type].message,
+                type === 'config_apply'
+                  ? 'device.sync'
+                  : COMMANDS[type].message,
               targetId: device.id,
             })),
           });
           return {
-            ...(await this.create(tx, type, actorId, ready)),
+            ...(await this.create(tx, type, actorId, ready, pkg)),
             skipped,
           };
         },
@@ -665,11 +702,82 @@ export class ActivitiesService
     }
     if (!device.capabilities.includes(capability)) {
       throw new ConflictException(
-        `L’agent di questo dispositivo non supporta ${name}: va aggiornato.`,
+        type === 'agent_update'
+          ? 'Questo agent non si aggiorna da remoto: aggiornalo una volta con il comando di installazione di Aggiungi dispositivo, che conserva identità e configurazione.'
+          : `L’agent di questo dispositivo non supporta ${name}: va aggiornato.`,
       );
     }
     this.assertFree(device.targets);
     return device;
+  }
+
+  /** Aggiorna agent (#50): a device ready for the command, older than the package, with no assistance open. */
+  private async updatable(
+    tx: Prisma.TransactionClient,
+    deviceId: string,
+    pkg: AgentPackage,
+  ) {
+    const device = await this.ready(tx, deviceId, 'agent_update');
+    const order = compareVersions(device.agentVersion, pkg.version);
+    if (order === 0) {
+      throw new ConflictException(
+        `L’agent è già alla versione ${pkg.version}.`,
+      );
+    }
+    if (order === null || order > 0) {
+      throw new ConflictException(
+        `L’agent ${device.agentVersion ?? 'senza versione'} non è più vecchio del pacchetto ${pkg.version}: nessun aggiornamento (un downgrade si fa solo con l’installer).`,
+      );
+    }
+    if (await tx.remoteSession.count({ where: { deviceId, endedAt: null } })) {
+      throw new ConflictException(
+        'Assistenza remota in corso: aggiorna l’agent al suo termine.',
+      );
+    }
+    return device;
+  }
+
+  /** Last package read, by file state: hashing it again only when it changed. */
+  private offered?: { key: string; pkg: AgentPackage | null };
+
+  /**
+   * The agent package the manager serves now (agent/package.sh): its version from thinme-agent.json, offered only
+   * while the .deb really has the SHA-256 written there. null when missing or inconsistent.
+   */
+  async agentPackage(): Promise<AgentPackage | null> {
+    const dir = requiredEnv('AGENT_DIST_DIR');
+    const deb = join(dir, 'thinme-agent.deb');
+    let key: string;
+    try {
+      const [file, meta] = await Promise.all([
+        stat(deb),
+        readFile(join(dir, 'thinme-agent.json'), 'utf8'),
+      ]);
+      key = `${file.mtimeMs}:${file.size}:${meta}`;
+      if (this.offered?.key === key) return this.offered.pkg;
+      const { version, sha256 } = JSON.parse(meta) as Partial<AgentPackage>;
+      const actual = createHash('sha256')
+        .update(await readFile(deb))
+        .digest('hex');
+      const pkg =
+        typeof version === 'string' &&
+        PACKAGE_VERSION.test(version) &&
+        sha256 === actual
+          ? { version, sha256 }
+          : null;
+      if (!pkg) {
+        this.logger.warn(
+          'Agent package not offered: thinme-agent.json does not match thinme-agent.deb',
+        );
+      }
+      this.offered = { key, pkg };
+      return pkg;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.logger.warn(`Agent package not offered: ${String(error)}`);
+      }
+      return null;
+    }
   }
 
   /** The device's oldest open command that conflicts with one of `type`. */
@@ -765,7 +873,9 @@ export class ActivitiesService
       where: { id: commandId, deviceId },
       include: {
         activity: true,
-        device: { select: { bootId: true, sessionId: true } },
+        device: {
+          select: { bootId: true, sessionId: true, agentVersion: true },
+        },
       },
     });
     const final = FINAL.includes(result.state);
@@ -782,19 +892,23 @@ export class ActivitiesService
       }
       return;
     }
-    // The agent reports a reboot from the next boot and an agent restart from the new process, after the hello
-    // of that connection (same queue).
+    // The agent reports a reboot from the next boot and an agent restart or update from the new process, after the
+    // hello of that connection (same queue).
+    const { type, packageVersion } = target.activity;
     const unverified =
       result.state !== 'succeeded'
         ? null
-        : target.activity.type === 'reboot' &&
+        : type === 'reboot' &&
             (!target.device.bootId || target.device.bootId === target.bootId)
           ? 'Il dispositivo non ha annunciato un nuovo avvio.'
-          : target.activity.type === 'agent_restart' &&
+          : (type === 'agent_restart' || type === 'agent_update') &&
               (!target.device.sessionId ||
                 target.device.sessionId === target.sessionId)
             ? 'L’agent non si è ricollegato con una nuova sessione.'
-            : null;
+            : type === 'agent_update' &&
+                target.device.agentVersion !== packageVersion
+              ? `L’agent ricollegato dichiara la versione ${target.device.agentVersion ?? '—'}, non ${packageVersion}.`
+              : null;
     if (unverified) {
       result = {
         state: 'failed',
@@ -1079,18 +1193,27 @@ export class ActivitiesService
         ? { ...envelope, type: 'assist.open', payload: await this.assist(id) }
         : type === 'assist_close'
           ? { ...envelope, type: 'assist.close', payload: {} }
-          : {
-              ...envelope,
-              type: MESSAGE_TYPE[type],
-              revision: device.desiredRevision,
-              payload: {
-                config: device.desiredConfig as ConfigValues,
-                ...(device.desiredCredentials !== null && {
-                  credentials:
-                    device.desiredCredentials as unknown as Credentials,
-                }),
-              },
-            };
+          : type === 'agent_update'
+            ? {
+                ...envelope,
+                type: 'agent.update',
+                payload: {
+                  version: target.activity.packageVersion!,
+                  sha256: target.activity.packageSha256!,
+                },
+              }
+            : {
+                ...envelope,
+                type: MESSAGE_TYPE[type],
+                revision: device.desiredRevision,
+                payload: {
+                  config: device.desiredConfig as ConfigValues,
+                  ...(device.desiredCredentials !== null && {
+                    credentials:
+                      device.desiredCredentials as unknown as Credentials,
+                  }),
+                },
+              };
     const ttl = Math.ceil((target.expiresAt.getTime() - Date.now()) / 1000);
     if (ttl <= 0) throw new Error('already expired');
     await this.mqtt.client.publishAsync(

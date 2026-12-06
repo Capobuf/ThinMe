@@ -31,6 +31,7 @@ type commandMessage struct {
 		Config      map[string]any `json:"config"`
 		Credentials *passwords     `json:"credentials"`
 		assistRequest
+		updateRequest
 		// command.query: the commands asked about.
 		CommandIDs []string `json:"commandIds"`
 	} `json:"payload"`
@@ -57,6 +58,7 @@ var lanes = map[string]string{
 	"device.reboot":     "exclusive",
 	"device.shutdown":   "exclusive",
 	"agent.restart":     "exclusive",
+	"agent.update":      "exclusive",
 }
 
 // passwords are crypt(3) SHA-512 hashes: the server never sends a password in plain text.
@@ -132,6 +134,12 @@ func decodeCommand(data []byte) (commandMessage, error) {
 			len(ids) == 0 || len(ids) > maxQueried {
 			return c, errors.New("richiesta di stato non valida")
 		}
+	case "agent.update":
+		u := c.Payload.updateRequest
+		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil || c.Payload.CommandIDs != nil || c.Payload.assistRequest != (assistRequest{}) ||
+			!debVersionPattern.MatchString(u.Version) || !sha256Pattern.MatchString(u.SHA256) {
+			return c, errors.New("richiesta di aggiornamento non valida")
+		}
 	case "assist.open":
 		a := c.Payload.assistRequest
 		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil || c.Payload.CommandIDs != nil || a.ViewOnly == nil ||
@@ -140,6 +148,9 @@ func decodeCommand(data []byte) (commandMessage, error) {
 		}
 	default:
 		return c, fmt.Errorf("tipo di comando %q non supportato", c.Type)
+	}
+	if c.Type != "agent.update" && c.Payload.updateRequest != (updateRequest{}) {
+		return c, fmt.Errorf("il comando %s non porta un aggiornamento", c.Type)
 	}
 	if p := c.Payload.Credentials; p != nil {
 		if !hashPattern.MatchString(p.Admin) || (p.User != "" && !hashPattern.MatchString(p.User)) {
@@ -187,9 +198,11 @@ type state struct {
 	Diagnostic  string `json:"diagnostic,omitempty"`
 	// Boot in which the running power command called systemctl, and its type (empty = device.reboot, saved by
 	// agents before 0.4.2): resume reports its result.
-	RebootFrom string    `json:"rebootFrom,omitempty"`
-	Power      string    `json:"power,omitempty"`
-	Adoption   *adoption `json:"adoption,omitempty"`
+	RebootFrom string `json:"rebootFrom,omitempty"`
+	Power      string `json:"power,omitempty"`
+	// agent.update: the version the helper installs; the agent that starts next reports the update.
+	UpdateTo string    `json:"updateTo,omitempty"`
+	Adoption *adoption `json:"adoption,omitempty"`
 	// Final results: each one is sent again at every connection until the manager confirms it saved it (result.ack);
 	// confirmed ones stay a while, so a duplicate command gets the same answer instead of running again.
 	Done []done `json:"done,omitempty"`
@@ -321,6 +334,8 @@ func (d *device) resume() {
 	}
 	if rebootFrom != "" {
 		switch {
+		case power == "agent.update":
+			d.resumeUpdate(id)
 		case power == "agent.restart" || rebootFrom != d.bootID:
 			d.finish(id, result{State: "succeeded"})
 		case power == "device.shutdown":
@@ -446,6 +461,9 @@ func (d *device) known(ids []string) statusPayload {
 				if d.state.Power == "" {
 					k.Phase = "reboot"
 				}
+				if d.state.Power == "agent.update" {
+					k.Phase = "install"
+				}
 			}
 		}
 		for _, r := range d.state.Done {
@@ -516,6 +534,10 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 		d.finish(c.CommandID, d.apply(ctx, c))
 	case "device.reboot", "device.shutdown", "agent.restart":
 		if r, final := d.power(ctx, c); final {
+			d.finish(c.CommandID, r)
+		}
+	case "agent.update":
+		if r, final := d.upgrade(ctx, c); final {
 			d.finish(c.CommandID, r)
 		}
 	case "assist.open":
@@ -621,7 +643,7 @@ func (d *device) progress(ctx context.Context, commandID string, r result) {
 func (d *device) finish(commandID string, r result) {
 	err := d.update(func(s *state) {
 		if s.Running == commandID {
-			s.Running, s.RunningType, s.RebootFrom, s.Power = "", "", "", ""
+			s.Running, s.RunningType, s.RebootFrom, s.Power, s.UpdateTo = "", "", "", "", ""
 		}
 		if s.Diagnostic == commandID {
 			s.Diagnostic = ""

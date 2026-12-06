@@ -124,6 +124,23 @@ export type Hardware = {
   serial: string | null;
 };
 
+/**
+ * Orders two agent versions (agent/VERSION: numbers separated by dots): negative when `a` is older. null when either
+ * is not such a version. The agent checks again with dpkg before installing.
+ */
+export function compareVersions(a: string | null, b: string): number | null {
+  const parse = (v: string | null) =>
+    v && /^\d+(\.\d+)*$/.test(v) ? v.split('.').map(Number) : null;
+  const x = parse(a);
+  const y = parse(b);
+  if (!x || !y) return null;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const order = (x[i] ?? 0) - (y[i] ?? 0);
+    if (order !== 0) return Math.sign(order);
+  }
+  return 0;
+}
+
 // Response shapes, shared with the web app; `!` because the web build checks property initialization.
 export class DeviceSummary {
   id!: string;
@@ -165,6 +182,12 @@ export class DeviceSummary {
   hardware!: Hardware | null;
   /** The installation this one replaced (Riassocia): removed, with its history. */
   replacesId!: string | null;
+  /** The latest Aggiorna agent of this device (#50): its outcome and the version it installs; null = none. */
+  agentUpdate!: {
+    state: TargetState;
+    version: string;
+    error: string | null;
+  } | null;
   /**
    * List only: a new installation waiting for approval, recognised as this offline device by its hardware. It is
    * shown in this device's row instead of a row of its own; null elsewhere.

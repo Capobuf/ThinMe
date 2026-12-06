@@ -21,7 +21,14 @@ import {
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useConfigSave } from '@/hooks/use-config';
 import { cn } from '@/lib/utils';
-import { ADOPTION, MANAGED, PRESENCE, adoption } from '@/lib/presence';
+import {
+  ADOPTION,
+  MANAGED,
+  MANUAL_UPDATE,
+  PRESENCE,
+  adoption,
+  updateExclusion,
+} from '@/lib/presence';
 import type {
   BulkActivityRef,
   BulkType,
@@ -70,6 +77,12 @@ const ACTIONS: Record<
     verb: 'Riavvia l’agent di',
     requested: 'Riavvio dell’agent richiesto',
   },
+  agent_update: {
+    title: 'Aggiorna agent',
+    description: 'Alla versione del server.',
+    verb: 'Aggiorna l’agent di',
+    requested: 'Aggiornamento dell’agent richiesto',
+  },
   reboot: {
     title: 'Riavvia',
     description: 'Interrompe sessione e RDP.',
@@ -107,6 +120,7 @@ function exclusion(
   device: DeviceSummary,
   action: Action,
   target?: string,
+  available?: string,
 ): string | undefined {
   if (action === 'move') {
     if (!EDITABLE.includes(device.enrollment)) return lifecycle(device);
@@ -124,6 +138,7 @@ function exclusion(
       : ADOPTION[adoption(device.enrollment)].label.toLowerCase();
   }
   if (device.presence !== 'online') return 'offline';
+  if (action === 'agent_update') return updateExclusion(device, available);
   if (action !== 'config_apply' && !device.capabilities.includes(action)) {
     return 'agent da aggiornare';
   }
@@ -138,15 +153,18 @@ export function BulkActionsDialog({
   groups,
   canEdit,
   canCommand,
+  available,
   onDone,
   onClose,
 }: {
   devices: DeviceSummary[];
   groups: GroupSummary[];
-  /** Admins: Sposta and Rimuovi. */
+  /** Admins: Sposta, Rimuovi and Aggiorna agent. */
   canEdit: boolean;
   /** Admins and technicians: the commands. */
   canCommand: boolean;
+  /** The agent version the server offers (Aggiorna agent). */
+  available?: string;
   /** After a request the server accepted: the selection is cleared. */
   onDone: () => void;
   onClose: () => void;
@@ -162,8 +180,11 @@ export function BulkActionsDialog({
   // partial removal Rimuovi stays, to show each outcome.
   const actions = (Object.keys(ACTIONS) as Action[]).filter(
     (a) =>
-      (a === 'move' || a === 'remove' ? canEdit : canCommand) &&
-      (devices.some((d) => !exclusion(d, a)) || (a === 'remove' && failed)),
+      (a === 'move' || a === 'remove' || a === 'agent_update'
+        ? canEdit
+        : canCommand) &&
+      (devices.some((d) => !exclusion(d, a, undefined, available)) ||
+        (a === 'remove' && failed)),
   );
   const [chosen, setAction] = useState<Action>();
   const action = chosen && actions.includes(chosen) ? chosen : actions[0];
@@ -190,7 +211,7 @@ export function BulkActionsDialog({
   const reason = (device: DeviceSummary) =>
     action === 'remove' && removed[device.id] === null
       ? 'rimosso'
-      : exclusion(device, action, target);
+      : exclusion(device, action, target, available);
   const ready = devices.filter((d) => !reason(d));
   const groupName = (id: string) => groups.find((g) => g.id === id)?.name;
 
@@ -320,7 +341,9 @@ export function BulkActionsDialog({
                           ? `Escluso: ${excluded}`
                           : action === 'move'
                             ? groupName(device.groupId)
-                            : PRESENCE[device.presence].label}
+                            : action === 'agent_update'
+                              ? `${device.agentVersion} → ${available}`
+                              : PRESENCE[device.presence].label}
                   </span>
                 </li>
               );
@@ -359,6 +382,10 @@ export function BulkActionsDialog({
             />
           </FormField>
         )}
+        {action === 'agent_update' &&
+          devices.some((d) => !d.capabilities.includes('agent_update')) && (
+            <p className="text-sm text-muted-foreground">{MANUAL_UPDATE}</p>
+          )}
         {copy.warning && (
           <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
             {copy.warning}

@@ -50,11 +50,21 @@ const LOG_TYPES = ['logs_read', 'logs_follow'] as const;
 const FOLLOW_MS = 5 * 60_000;
 const entryBytes = (entry: LogEntry) =>
   Buffer.byteLength(JSON.stringify(entry)) + 1;
-// The device's assistance session not ended yet, for its summary.
+// The device's assistance session not ended yet and its latest agent update, for its summary.
 const WITH_SESSION = {
   remoteSessions: {
     where: { endedAt: null },
     include: { target: { select: { state: true } } },
+  },
+  targets: {
+    where: { activity: { type: 'agent_update' } },
+    orderBy: { activity: { createdAt: 'desc' } },
+    take: 1,
+    select: {
+      state: true,
+      error: true,
+      activity: { select: { packageVersion: true } },
+    },
   },
 } satisfies Prisma.DeviceInclude;
 type DeviceWithSession = Prisma.DeviceGetPayload<{
@@ -613,6 +623,13 @@ const summary = (
   assist: assistSummary(device, operators),
   hardware: device.hardware as Hardware | null,
   replacesId: device.replacesId,
+  agentUpdate: device.targets[0]
+    ? {
+        state: device.targets[0].state,
+        version: device.targets[0].activity.packageVersion!,
+        error: device.targets[0].error,
+      }
+    : null,
   replacement: null,
 });
 

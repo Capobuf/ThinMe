@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   Post,
@@ -33,7 +34,10 @@ export class ActivitiesController {
     return rows;
   }
 
-  /** Azioni massive (#64): Sincronizza, Aggiorna inventario, Riavvia agent, Riavvia, Spegni on the selected devices. */
+  /**
+   * Azioni massive (#64): Sincronizza, Aggiorna inventario, Riavvia agent, Riavvia, Spegni on the selected devices;
+   * Aggiorna agent (#50) for admins only.
+   */
   @Roles('admin', 'technician')
   @Post()
   @HttpCode(202)
@@ -41,6 +45,12 @@ export class ActivitiesController {
     @Req() request: Request,
     @Body() dto: CreateActivityDto,
   ): Promise<BulkActivityRef> {
-    return this.activities.bulk(request.session!.user.id, dto);
+    const { user } = request.session!;
+    if (dto.type === 'agent_update' && user.role !== 'admin') {
+      throw new ForbiddenException(
+        'Solo un amministratore aggiorna l’agent dei dispositivi.',
+      );
+    }
+    return this.activities.bulk(user.id, dto);
   }
 }

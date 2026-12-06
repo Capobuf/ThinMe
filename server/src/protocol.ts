@@ -74,6 +74,9 @@ export type CommandMessage =
       'assist.open',
       { viewOnly: boolean; username: string; password: string }
     > & { revision?: never })
+  | (Command<'agent.update', { version: string; sha256: string }> & {
+      revision?: never;
+    })
   // Control messages (capability command_query): commandId is the acknowledged command, or the query's own id.
   | (Command<'result.ack', Record<string, never>> & { revision?: never })
   | (Command<'command.query', { commandIds: string[] }> & {

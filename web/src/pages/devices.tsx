@@ -77,11 +77,13 @@ import {
 } from '@/components/ui/tooltip';
 import { Status } from '@/components/status';
 import { useConfigSave } from '@/hooks/use-config';
+import { cn } from '@/lib/utils';
 import {
   ADOPTABLE,
   ADOPTION,
   type Adoption,
   adoption,
+  agentStatus,
   CONFIG_STATE,
   PRESENCE,
   configStateKey,
@@ -95,6 +97,7 @@ import {
   type Presence,
   REMOVABLE,
 } from '../../../server/src/devices/devices.types';
+import { useAgentPackage } from '../hooks/use-agent-package';
 import { useLiveDevices } from '../hooks/use-live-devices';
 
 const dateTime = new Intl.DateTimeFormat('it-IT', {
@@ -368,6 +371,7 @@ export function Devices() {
   const { data: canEdit } = useCan({ resource: 'devices', action: 'edit' });
   const { data: canPower } = useCan({ resource: 'devices', action: 'power' });
   const canSelect = !!canEdit?.can || !!canPower?.can;
+  const available = useAgentPackage();
   const [bulk, setBulk] = useState(false);
   const [confirming, setConfirming] = useState<Confirmation>();
   const [groupDialog, setGroupDialog] = useState<{
@@ -480,12 +484,31 @@ export function Devices() {
         sortingFn: byText,
         header: 'Sistema · agent',
         size: 220,
-        cell: ({ row }) =>
-          `${row.original.osName ?? '—'} · ${row.original.agentVersion ?? '—'}`,
+        cell: ({ row }) => {
+          // Only what needs attention: an updated agent shows just its version.
+          const agent = agentStatus(row.original, available);
+          return (
+            <div className="flex min-w-0 flex-col">
+              <span className="truncate">
+                {`${row.original.osName ?? '—'} · ${row.original.agentVersion ?? '—'}`}
+              </span>
+              {agent && agent.tone !== 'success' && (
+                <span
+                  className={cn(
+                    'truncate text-xs text-muted-foreground',
+                    TONE_TEXT[agent.tone],
+                  )}
+                >
+                  {agent.label}
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       actionsColumn,
     ],
-    [groups, canSelect],
+    [groups, canSelect, available],
   );
   // The whole fleet in one response, as the server sends it.
   const devices = useTable<DeviceSummary>({
@@ -801,6 +824,7 @@ export function Devices() {
           groups={groups}
           canEdit={!!canEdit?.can}
           canCommand={!!canPower?.can}
+          available={available}
           onDone={() => {
             devices.reactTable.resetRowSelection();
             setBulk(false);
@@ -1181,7 +1205,9 @@ function AddDevice() {
               può usare sudo ed esegui il comando. Il dispositivo compare nella
               lista come In attesa di adozione: nulla viene cancellato finché
               non configuri la postazione. Per un PC rimosso dalla console
-              aggiungi --nuova-registrazione in fondo al comando.
+              aggiungi --nuova-registrazione in fondo al comando. Su un PC già
+              registrato aggiorna l’agent e ne conserva identità e
+              configurazione.
             </DialogDescription>
           </DialogHeader>
           {error ? (
