@@ -2,7 +2,7 @@
 
 Regole UI/UX della console web: dettaglio della sezione 11 della specifica (UI/UX, navigazione, schermate) e di 09.3 (frontend), con rimandi a 02, 03, 06, 07, 08, 10, 12 e alla roadmap 13. `AGENTS.md` §6 resta vincolante ed è richiamato, non sostituito. Fonte unica delle regole UI: un pattern comune si cambia qui una volta, senza copie discordanti.
 
-Legenda: **Decisione** = approvata (stack 09, `AGENTS.md`). **Vincolante (11.2)** = regole che 11.2 dichiara vincolanti per gli agent. **Proposta** = baseline da confermare (della sezione 11 è approvato solo lo stack shadcn/ui; alberatura, layout, token, schermate e interazioni sono proposta; nessun mockup né collaudo eseguito). **Aperto** = §8.
+Legenda: **Decisione** = regola vigente. Le sezioni 1–4, 6–7 e i target di §5 costituiscono la direzione UI premium concordata il 06/12/2026, da implementare per #80–#83. Le voci «Stato (slice ...)» in §5 descrivono implementazioni storiche, non un vincolo estetico né prova che siano ancora identiche. Le regole nuove prevalgono su quelle proposte in precedenza. Non cambiano i requisiti funzionali, i ruoli e i contratti di SPEC.md.
 
 Ruoli fissi (10, confermati in TM-06): **A** Amministratore, **T** Tecnico, **L** Sola lettura. La UI adatta menu e azioni al ruolo; l'autorizzazione è sempre verificata dal server, mai solo dalla visibilità dei menu.
 
@@ -17,10 +17,20 @@ Ruoli fissi (10, confermati in TM-06): **A** Amministratore, **T** Tecnico, **L*
 - **Fissato in TM-01** (`web/package.json`, `web/components.json`): Tailwind 4 CSS-first (`@theme`), shadcn/ui con primitive **Radix** e preset **Nova** (`style: radix-nova`, `baseColor: neutral`, icone Lucide), font Geist Variable da `@fontsource-variable/geist` incluso nel bundle. Componenti aggiunti con `npx shadcn add <componente>` e poi `npm run format`.
 - Il browser non si collega a MQTT: REST per azioni e query, SSE per il live (09.2, 12.4).
 
-### 1.2 Riferimenti visivi (Proposta, 11.1)
+### 1.2 Riferimenti visivi — qualità premium
 
-- Ispirazione, non import: shadcn/ui Blocks (dashboard-01 come struttura, sidebar collapsible, login, Data Table) e blocchi gratuiti Shadcn Studio (Application Shell, Dashboard Shell, form layout, empty state, datatable). Esclusi grafici e contenuti demo, team switcher, funzioni SaaS, menu non pertinenti, blocchi Pro, template commerciali e dipendenze a pagamento senza approvazione; licenza sempre verificata.
-- [shadcn/ui Blocks](https://ui.shadcn.com/blocks) · [Sidebar](https://ui.shadcn.com/blocks?category=sidebar) · [Data Table](https://ui.shadcn.com/docs/components/data-table) · [Shadcn Studio Blocks](https://shadcnstudio.com/blocks).
+Prendere riferimento soprattutto dalle composizioni complete premium, non da demo di primitive. Prima di progettare una schermata, guardare il blocco pertinente e adattare la gerarchia, la densità, le superfici, gli stati e le interazioni al caso d'uso reale. Non importare template completi.
+
+| Riferimento | Applicazione |
+|---|---|
+| [Shadcn Studio Dashboard Shell Pro](https://shadcnstudio.com/blocks/dashboard-and-application/dashboard-shell) (catalogo: Shell 5/08/4, anche 10/12) e [Application Shell Pro](https://shadcnstudio.com/blocks/dashboard-and-application/application-shell) (5/4) | Shell, navigazione, pannelli e metriche. |
+| [Shadcnblocks Admin Kit](https://www.shadcnblocks.com/admin-dashboard) | Composizione liste, toolbar, dettagli amministrativi. |
+| [Shadcn Studio Datatable](https://shadcnstudio.com/blocks/datatable/datatable-component) e [ReUI Data Grid](https://reui.io/components/data-grid) | Tabelle e filtri avanzati; conservare Refine/TanStack Table già presenti. |
+| [Shadcn Studio Account Settings Pro](https://shadcnstudio.com/blocks/dashboard-and-application/account-settings) (12/13/08) | Form, categorie, impostazioni, editor profili. |
+| [Shadcn Studio catalogo](https://shadcnstudio.com/blocks) (Dashboard Dialog, Empty State, Widgets, Login) e [ReUI](https://reui.io/) (Frame, Tree, Filters, Timeline) | Dialog, pannelli composti, albero, stati vuoti e attività. |
+| [Shadcn Studio Animated Tabs](https://shadcnstudio.com/docs/components/tabs) | Microinterazioni, indicatore selezione e feedback. |
+
+I cataloghi cambiano; gli ID sono riferimenti da verificare nelle preview pubbliche, non dipendenze vincolanti. Blocchi premium come ispirazione; codice solo con licenza che consenta il repo pubblico, verificata per l'elemento e l'accesso effettivo. [Shadcn Studio license](https://shadcnstudio.com/license) contempla prodotti open source con Pro; [Shadcnblocks license](https://www.shadcnblocks.com/license) limita la pubblicazione di componenti/derivati. Nessun acquisto o accesso premium presupposto. Preferire primitive shadcn e componenti/esempi open source compatibili Radix/Tailwind 4; implementare markup originale se non autorizzato al riuso.
 
 ### 1.3 Principi (Decisione, `AGENTS.md` §6)
 
@@ -33,8 +43,8 @@ Ruoli fissi (10, confermati in TM-06): **A** Amministratore, **T** Tecnico, **L*
 
 ### 1.4 Viewport e responsive
 
-- Desktop-first. Verifica obbligatoria a 1280×720 e 1440×900 (`AGENTS.md` §6, TM-06); **Proposta** (11.1): anche 1920×1080.
-- **Proposta** (11.1), schermi stretti: sidebar e pannello gruppi in `Sheet` o collapsible; tabelle con scroll interno e priorità delle colonne, mai scroll orizzontale globale; nessun layout fisso che tagli i dialog; viewer ed editing completi non richiesti su smartphone.
+- Desktop-first, layout fluido: liste e dettagli sfruttano lo spazio disponibile. Solo form semplici/letture beneficiano di larghezza contenuta. Sotto larghezza utile, pannello gruppi in Sheet/collapsible e tabelle con scroll interno, mai overflow orizzontale globale.
+- 1280×720, 1440×900 e 1920×1080 come riferimenti di progetto, non matrice obbligatoria di test. Verifica UI proporzionata secondo AGENTS.md; viewer ed editing completo da smartphone non sono requisito.
 
 ## 2 — Design tokens
 
@@ -44,7 +54,7 @@ Ruoli fissi (10, confermati in TM-06): **A** Amministratore, **T** Tecnico, **L*
 
 | Token | Uso | Valore |
 |---|---|---|
-| `background`, `foreground` | superfici chiare, testo | default shadcn `neutral` |
+| `background`, `foreground` | superfici chiare, testo | workspace neutro leggermente grigio, pannelli bianchi, testo scuro |
 | `muted`, `muted-foreground` | superfici secondarie, metadata | default shadcn `neutral` |
 | `border`, `input` | bordi sottili, campi | default shadcn `neutral` |
 | `ring` | focus visibile | default shadcn `neutral` |
@@ -66,11 +76,12 @@ Ruoli fissi (10, confermati in TM-06): **A** Amministratore, **T** Tecnico, **L*
 
 Geist Variable incluso nel bundle (`--font-sans`, preset Nova), mai da CDN: **confermato in TM-06**. Metadata a 12 px (`text-xs`). Monospace solo per log e codici.
 
-### 2.3 Spaziature, dimensioni, raggi (Proposta, 11.1)
+### 2.3 Spaziature, dimensioni, raggi
 
-- Spaziature 4/8/12/16/24 px (step Tailwind `1/2/3/4/6`); padding contenuto 20–24 px (`p-5`/`p-6`); header contenuto ~48–56 px (`h-12`–`h-14`); righe tabella 40–44 px (`h-10`–`h-11`).
-- Sidebar aperta **256 px** (default shadcn, fissato in TM-06), richiudibile a icone (48 px); stato ricordato dal componente shadcn. Pannello albero dispositivi ~240–280 px, indipendente dalla sidebar.
-- Un solo `--radius`: **0.625rem** (default shadcn, fissato in TM-06). Bordi sottili (`border`), nessuna ombra pesante. Contenuto con padding 16/24 px (`p-4`, `lg:p-6`) e larghezza massima `max-w-7xl`.
+- Scala 4/8/12/16/24 px; margine main 16–24 px, gap 12–16 px fra pannelli, titolo pagina 24 px, sezione 16 px, testo 14 px, metadata 12 px. Riga tabella ~40–44 px, maggiore solo per celle su due righe. Font Geist già incluso.
+- Sidebar aperta ~224–240 px, collassata a icone; pannello gruppi indipendente 240–280 px. Header 48–56 px. Un solo radius di base, 0.625rem, varianti semantiche esistenti.
+- Target palette chiara: workspace #F4F5F7, superfici #FFFFFF, bordi #E2E5E9, testo #18181B, indaco esistente (circa #4F46E5); tradurre in token CSS, non hardcode nelle pagine. Colori semantici success/warning/error/neutral con contrasto adeguato. Selezione sidebar/albero con tint indaco e testo accent, non pulsante pieno. Riservare il pieno all'azione primaria.
+- Pannelli leggibili per raggruppare informazioni, non card per ogni dato; un livello di bordo, ombre leggere solo per overlay o separazione reale. Nessun gradiente decorativo, glow, glassmorphism o colori arbitrari. Non imporre una larghezza massima globale al main.
 
 ### 2.4 Tema
 
@@ -105,13 +116,11 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 
 ## 3 — Layout applicativo
 
-### 3.1 AppShell (Proposta, 11.1, 11.3)
+### 3.1 AppShell — target #80
 
-- Un solo AppShell: sidebar globale richiudibile a icone; header del contenuto con percorso corrente (breadcrumb) e azioni di contesto; main fluido. Menu utente in fondo alla sidebar: Profilo personale, Logout.
-- **Implementato (TM-06)**: `Layout` e `Sidebar` del registry Refine (`refine-ui/layout/`). In alto nome e icona ThinMe con il comando per chiudere la sidebar (da chiusa il comando prende il posto del nome); voci da `resources` di Refine, filtrate per ruolo con `CanAccess`; in fondo `UserMenu` (nome, email, ruolo, Cambia password, Esci). Nessun header sul desktop: titolo e azioni stanno nel PageHeader. Sotto 768 px un header di 48 px apre la sidebar come `Sheet`. Breadcrumb non usato finché non ci sono pagine annidate.
-- Esclusi: ricerca globale, command palette e notifiche complesse (MVP, salvo necessità); switcher azienda (una sola azienda) e team switcher. Il nome azienda compare solo nella radice dell'albero e in Impostazioni.
-- Landing proposta Panoramica; Dispositivi sempre a un click.
-- Deep link e back del browser funzionanti; filtri, gruppo e pagina preferibilmente nei query params; nessuna navigazione che perda i filtri o cambi scope senza avviso.
+- Evolvere Layout, Sidebar, Header e ListView del registry Refine già adattati. Sidebar richiudibile, brand ThinMe in alto, gruppi Operatività (Panoramica, Dispositivi, Attività), Configurazione (Profili), Amministrazione (Impostazioni), account in fondo. Solo route realmente disponibili e autorizzate.
+- Header desktop e mobile con breadcrumb contestuale e toggle se utile; niente seconda navigazione, ricerca globale o notifiche complesse non implementate. Titolo e azioni nel PageHeader senza duplicazione. Sfondo workspace distinto da pannelli, contenitore main w-full/min-w-0, senza max-w-7xl globale. Form semplici con limite locale.
+- Dispositivi a un click; back, deep link, filtri, gruppo e pagina conservati. Viewer su pagina dedicata.
 
 ### 3.2 Voci della sidebar (Proposta, 11.3)
 
@@ -159,17 +168,13 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 
 ## 4 — Componenti condivisi e pattern
 
-### 4.1 Componenti (Proposta 11.1; 09.3)
+### 4.1 Componenti e riuso
 
-- Primitive shadcn: `Sidebar`, `Breadcrumb`, `Button`, `Table`, `Checkbox`, `DropdownMenu`, `Dialog`, `AlertDialog`, `Sheet`, `Tabs`, `Select`, `Switch`, `Input`, `Tooltip`, `Skeleton`, `sonner`.
-- Componenti ThinMe, creati solo con riuso effettivo: `AppShell`, `PageHeader`, `DataTable`, `Status`, `EmptyState`, campo form con errore, `ConfirmDialog`, `FilterBar`, `ActivityResult`, componenti di stato.
-- **Effettivi (TM-06)**:
-  - primitive shadcn in `components/ui/`: avatar, badge, button, card, collapsible, dialog, dropdown-menu, field, input, label, select, separator, sheet, sidebar, skeleton, table, tabs (slice 02), tooltip;
-  - blocchi Refine adattati in `components/refine-ui/`: `Layout`, `Sidebar`, `Header` (solo mobile), `UserMenu`, `UserAvatar`, `ListView`/`ListViewHeader` (PageHeader), `DataTable` con `DataTablePagination` e `DataTableSorter`, `SignInForm`, `InputPassword`, notification provider con `Toaster` (sonner);
-  - ThinMe: `FormField` (label, controllo, aiuto, errore inline sul componente shadcn `field`), regole di validazione client in `lib/form-rules.ts` con gli stessi limiti dei DTO server, etichette di presenza in `lib/presence.ts`, hook `useLiveDevices` per lo stream SSE.
-  - `ConfirmDialog`, `EmptyState` e `Status` non sono componenti separati: un solo uso ciascuno finora (conferma di disattivazione, stato vuoto e stato di errore dentro `DataTable`).
-- **Aggiunti (slice 03)**: primitiva shadcn `switch`; `GroupTree` e `GroupSelect` (`components/groups.tsx`), dialog dei gruppi e `FormDialog` (`components/group-dialogs.tsx`), `ConfigFields` e `ImpactDialog` (`components/config-editor.tsx`), hook `useConfiguration` e `useConfigSave` (`hooks/use-config.tsx`).
-- Albero gruppi: componente semplice e accessibile con annidamento; drag-and-drop e virtualizzazione solo su esigenza effettiva.
+- Primitive in components/ui: evolvere Button, Tabs, Badge, Field, Card, Dialog, Sheet, DropdownMenu, Skeleton, Tooltip e gli altri componenti già presenti; usare stati Radix, token semantici e class variants. Una modifica a un pattern comune deve propagarsi a tutti i suoi utilizzatori, non essere copiata in ogni pagina.
+- Blocchi condivisi già esistenti in components/refine-ui: Layout/Sidebar/Header, ListView/ListViewHeader, DataTable/Pagination/Sorter, UserMenu/Avatar, SignInForm/InputPassword, notification provider. Migliorarli in place, mantenendo API/behavior quando possibile. Non creare una seconda DataTable o AppShell.
+- Composizioni ThinMe: riusare GroupTree/GroupSelect, FormField, FormDialog, ConfigFields, ImpactDialog, hook useConfiguration/useConfigSave/useLiveDevices e lib/presence. Estrarre piccoli componenti con riuso reale o previsto in issue già definite: header/sezione di pannello, riga label/valore, metriche, stato con punto/icona+label, toolbar/filtri, EmptyState/ErrorState. Nomi indicativi: non un obbligo di creare un file per pattern.
+- Dati, autorizzazioni e semantica restano in hook/controller/colonne specifiche; il componente composto riceve contenuto, props e callback, non incorpora regole di dominio non condivise. Non introdurre DSL di colonne/form, wrapper per un solo utilizzo, design-system package, Storybook o framework interno.
+- Almeno due utilizzi effettivi per i pattern condivisi (o migrazione di un componente comune già riusato). Preferire pochi slot composabili a molte prop booleane. Design coerente anche nelle nuove pagine, senza necessità di un nuovo refactor globale.
 
 ### 4.2 DataTable (Vincolante 11.2; 09.3)
 
@@ -178,6 +183,8 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 - Mostra numero di risultati e selezionati; filtri, gruppo e pagina conservati al ritorno dal dettaglio (query params).
 - Selezione solo per azioni massive autorizzate, sempre esplicita: mai record nascosti da paginazione o filtri, mai selezione globale implicita. Azione su un intero gruppo: ambito, numero destinatari, sottogruppi inclusi/esclusi, conferma; destinatari congelati alla conferma (12.1).
 - Niente drag/drop, virtualizzazione, export o column builder generico se non necessari.
+
+**Target #81:** una sola superficie DataTable con toolbar componibile, ricerca, filtri contestuali, chip rimovibili se utili, reset, eventuale visibilità colonne, header neutro, righe con hover/focus discreto, footer allineato e conteggio/paginazione. Nome con link e metadata secondaria, date/numeri allineati, stato con icona/punto e testo; menu azioni stabile. Non obbligare tutti i controlli in ogni lista; niente selezione bulk senza azioni reali. Skeleton proporzionati al viewport solo sul primo caricamento, mantenere righe/scroll/filtri durante refetch SSE. Applicare lo stesso componente a dispositivi, profili, utenti e attività; colonne e filtri restano specifici. Nessun nuovo motore tabella.
 
 ### 4.3 Form e validazione (Vincolante 11.2)
 
@@ -230,9 +237,46 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 
 Focus visibile, tastiera per tabelle e form, label/aria, contrasto adeguato; focus di Dialog e Sheet gestito dalle primitive; mai solo toast per errori né solo colore per lo stato; niente controlli finti.
 
+### 4.10 Motion system — microinterazioni comuni (#80)
+
+Animare solo per dare continuità, feedback o chiarire un cambiamento di stato. Motion è parte del componente, non un effetto aggiunto nelle singole pagine.
+
+| Interazione | Durata target | Effetto |
+|---|---:|---|
+| Hover/focus/active | 120 ms | colore, bordo, ombra leggera; risposta immediata |
+| Switch/checkbox/chevron | 150 ms | movimento del controllo, rotazione chevron, colori |
+| Dropdown/popover | 150 ms | fade + spostamento 4–6 px, uscita breve |
+| Tabs/accordion | 180 ms | indicatore o variazione colore, apertura locale; contenuto senza animazioni pesanti |
+| Dialog | 200 ms | fade + scala 0.98→1, uscita 150 ms; overlay coerente |
+| Sheet/sidebar | 240 ms | slide locale, uscita 180 ms; no bounce |
+| Toast | 180 ms | fade/slide discreti, feedback reale |
+| Stato live | 120–180 ms | eventuale cambio colore/label, non animare layout o numeri a ogni SSE |
+
+- Durate target centralizzate in token CSS (fast/control/normal/panel) in index.css e applicate alle primitive; curva ingresso ease-out (es. cubic-bezier(0.2,0.8,0.2,1)), uscita ease-in breve, cambio di stato ease-in-out. Usare transition mirata, non transition-all indiscriminato. Riutilizzare tw-animate-css e Radix data-state/data-open/data-closed già presenti; CSS transform/opacity dove appropriato. Nessuna nuova libreria Motion per ora; proporla solo per un'interazione concreta non risolvibile in modo semplice.
+- Rispettare prefers-reduced-motion (motion-reduce): eliminare slide/scale/height animation e loop decorativi; stato finale immediato, focus e funzionalità invariati. Skeleton e spinner solo quando c'è attesa effettiva, con alternativa statica. Nessun pulsante ritardato da animazioni, nessuna perdita di focus/bozza o scroll.
+- Evitare animazioni al mount di ogni pagina, stagger di tutte le righe, rimbalzi, glow, confetti, parallax, animazione continua dello stato online, auto count-up, animazione o remount del viewer RDP. Non riavviare animazioni su refetch/SSE. Durate e easing non duplicati pagina per pagina.
+- Riferimenti: [Animated Tabs](https://shadcnstudio.com/docs/components/tabs), [reduced motion](https://motion.dev/docs/react-accessibility) (principio, non dipendenza).
+
 ## 5 — Schermate (Proposta, 11.4–11.13)
 
 Tutte usano AppShell, PageHeader e gli stati di §4.6; ruoli secondo la matrice proposta in 10.
+
+### Target di composizione (#81–#83)
+
+| Schermata | Target premium |
+|---|---|
+| Panoramica | Metriche cliccabili (gestiti, online/offline/sconosciuto, problemi), barra presenza segmentata, richieste/configurazioni fallite, attività recenti. Conteggi lifecycle corretti, non sommare stati sovrapposti; filtri reali. |
+| Dispositivi | Pannello gruppi autonomo con ricerca, cartelle, linee gerarchiche, conteggi e menu; scope/profilo in header, tab Dispositivi/Richieste, toolbar e tabella condivise. |
+| Dettaglio | Header nome/icona/presenza, gruppo e profilo, azioni reali; tab Riepilogo, Hardware e rete, Software, Configurazione, Attività, Log se implementate. RDP/config/agent in evidenza, identità e attività in pannelli; UUID/capability/revisioni in sezione tecnica espandibile. |
+| Profili/override | Stesso editor su profilo, gruppo e dispositivo: categorie con icone, sezioni, righe label/controllo, origine comune in header e eccezioni/override per campo; Personalizza/Ripristina riconoscibili, footer Salva/Annulla. Non duplicare descrizioni, non cambiare semantica, segreti o draft. |
+| Profili/Utenti | DataTable condivisa, nome+metadata (avatar iniziali e nome/email per utenti), gruppi/ruolo/stato, azioni reali. |
+| Impostazioni | Form raccolto con sezioni Azienda e Connettività, azione Salva chiara. |
+| Attività/Log | Filtri reali e Sheet con esito/destinatario/origine/fasi/timestamp realmente registrati, dettagli tecnici espandibili. Log distinto, monospace, refresh/copia solo se implementati. |
+| Aggiungi/Adotta | Dialog con istruzioni brevi, comando copiabile/scadenza, destinazione/profilo, conferma distruttiva esplicita. |
+| Viewer | Pagina dedicata, toolbar essenziale dispositivo/stato/modalità/Termina, nessuna animazione video. |
+| Login/setup | Form curato con brand e feedback, nessun marketing o nuovo metodo auth. |
+
+I requisiti delle schermate di seguito integrano questi target; le descrizioni storiche non impongono più layout o componenti grafici precedenti.
 
 ### 5.1 Login e setup (11.13, 10) — TM-06
 
@@ -423,23 +467,20 @@ Stati separati per dominio, nessun campo di stato universale; management distint
 
 ## 7 — Verifica UI
 
-- **Decisione** (`AGENTS.md` §6–7, TM-06, TM-16): non accettare un'interfaccia solo perché compila. Verifica in browser reale almeno della schermata modificata, stati normali e di errore (più loading/empty/offline/stale dove pertinenti), confronto con le altre pagine; viewport 1280×720 e 1440×900 per i layout principali (**Proposta**: anche 1920×1080). Vite HMR, nessun rebuild manuale.
-- Screenshot reali quando utili alla review, sempre redatti (repository pubblico: niente IP, hostname, nomi di azienda o persona, token, dati o screenshot di produzione). Se non verificabile, dichiararlo.
-- Esiti PASS/FAIL/PARTIAL/NOT RUN con motivo; nessun collaudo UI dichiarato senza esecuzione.
-- **Playwright** (Proposta, 11.14): setup/login e ruoli; adozione simulata e conferma distruttiva; selezione gruppo e scope bulk; ereditarietà e override `false`/`0`/vuoto; salvataggio/errore e dirty form; aggiornamento live senza perdita di filtri/scroll; assistenza, debug, log e retention secondo backend disponibile. Test reali su dispositivo (04/06/07) separati; test visivi e manuali sulle pagine rappresentative.
-- **Accettazione** (11.14, TM-16): sidebar, breadcrumb e filtri coerenti; layout leggibile a 1280×720; tabelle e form da tastiera; stati loading/empty/error/offline espliciti; nessuna azione finta o testo ridondante; nessuna duplicazione di menu, editor o log; nessun placeholder demo come produzione.
-- **Sequenza** (Proposta, 11.14): prima shell con componenti condivisi, lista/albero, dettaglio, editor profilo e override, log live; approvazione di screenshot reali; poi le altre pagine riusando i pattern.
+- Seguire AGENTS.md: CI e controlli pertinenti, smoke browser del percorso modificato se funzionale; nessuna matrice risoluzioni/screenshot/Playwright obbligatoria per un refactor grafico. Verificare pattern condivisi su un paio di contesti reali, focus, reduced motion e assenza di overflow, preservare ruolo, routing, query params, SSE, bozze e contratti. Screenshot redatti solo se utili.
+- Non simulare dati o esiti; test non eseguiti dichiarati. Dopo integrazione autorizzata, rendere la funzionalità disponibile sullo stack dev. Feedback utente determina rifiniture successive; nessuna review finale automatica.
+- Sequenza: #80 shell/token/motion, #81 panoramica/lista/DataTable, #82 dettaglio/editor, #83 attività/dialog/utenti/login. #80 prima delle altre; #81 base DataTable per #82/#83. Coordinare modifiche comuni, non toccare il dettaglio mentre #38/#39 sono in lavorazione. Non assegnare questa revisione insieme ad attività che editano gli stessi file.
 
 ## 8 — Punti aperti
 
-1. Conferma utente della proposta 11: alberatura, layout, token, schermate, interazioni.
+1. Direzione UI premium definita in §§1–7 e issue #80–#83; validazione estetica e UX del maintainer sullo stack dev dopo implementazione.
 2. Fissati in TM-06 (§2): accento indaco, `success`/`warning`, `--radius`, Geist, sidebar 256 px, metadata 12 px. Restano da fissare i colori degli stati diversi da Online/Offline/Sconosciuto (TM-07/08).
 3. Versioni di React Router, Refine, TanStack Table e React Hook Form fissate in TM-06 (lockfile).
 4. Il sistema UI è fissato in TM-06 (AppShell, token, componenti comuni); la lista dispositivi di TM-05 è stata portata su questi componenti.
 5. Ruoli fissi confermati (TM-06); non specificata la visibilità per T/L di Applicazioni e Stato del server, per L della lista Profili e della voce Log.
 6. Panoramica minima in TM-06 (§5.2), completata in TM-16; contatori da collegare alla lista filtrata quando la lista avrà i filtri. Paginazione 25/50/100 adottata.
 7. Etichette UI mancanti per stati di 12.3: adozione `failed`, attività `unknown/interrupted`, aggregato "completata con errori", conformità.
-8. Viewer di assistenza: backend da scegliere (TM-03, 07); controlli e limiti lock/pre-login ne dipendono. Evidenza laboratorio 13.0: voce "Assistenza stessa sessione/unattended, viewer web" NOT RUN (G-08: condivisione desktop GNOME funzionante solo con l'utente loggato graficamente; da decidere tra remote login e condivisione della sessione utente).
+8. Viewer di assistenza: GNOME Remote Desktop + guacd già integrati (#34–#37); limiti e prove residue in STATUS.md/#78. Nessuna riqualificazione del backend nella revisione UI.
 9. Enrollment (02, 12.4): deciso nella slice 02 (credenziale temporanea limitata, token riusabile 24 h); lo "stato di attesa" è la tab Richieste aggiornata via SSE.
 10. Bozze/pubblicazione e rollback di configurazione (03.4) non introdotti salvo esigenza; duplicazione profili solo se confermata utile.
 11. Proposte da confermare: azione "Pulisci dati locali" da console (06, solo A); UI e permessi del server RDS alternativo (04); cambio password iniziale degli utenti console su richiesta admin (10).
