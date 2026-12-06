@@ -122,3 +122,10 @@ export const validateResultMessage = ajv.compile<ResultMessage>(
 export const validateCommandMessage = ajv.compile<CommandMessage>(
   schema('command'),
 );
+
+/** Lane of each command type (protocol/v1/lanes.json): which commands may run together on one device. */
+export const LANES = (
+  require('@thinme/protocol/v1/lanes.json') as {
+    lanes: Record<string, 'diagnostic' | 'modification' | 'exclusive'>;
+  }
+).lanes;

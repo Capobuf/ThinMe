@@ -1,0 +1,15 @@
+{
+  "description": "Which commands may run at the same time on one device (SPEC 12.6). Two commands conflict when they are in the same lane or either is exclusive; the server creates a command only without an open conflicting one, the agent refuses it (busy) as the last protection. Control messages (result.ack, command.query) are in no lane: never blocked. The server reads this file; the agent's copy is checked against it by its tests.",
+  "lanes": {
+    "logs.read": "diagnostic",
+    "logs.follow": "diagnostic",
+    "inventory.refresh": "diagnostic",
+    "config.apply": "modification",
+    "assist.open": "modification",
+    "assist.close": "modification",
+    "device.adopt": "exclusive",
+    "device.reboot": "exclusive",
+    "device.shutdown": "exclusive",
+    "agent.restart": "exclusive"
+  }
+}

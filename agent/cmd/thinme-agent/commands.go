@@ -44,6 +44,21 @@ const (
 	maxQueried = 50
 )
 
+// lanes says which commands may run together (protocol/v1/lanes.json, checked by the tests): two conflict when they
+// are in the same lane or either is exclusive. Diagnostic commands have their own worker; the others share one.
+var lanes = map[string]string{
+	"logs.read":         "diagnostic",
+	"logs.follow":       "diagnostic",
+	"inventory.refresh": "diagnostic",
+	"config.apply":      "modification",
+	"assist.open":       "modification",
+	"assist.close":      "modification",
+	"device.adopt":      "exclusive",
+	"device.reboot":     "exclusive",
+	"device.shutdown":   "exclusive",
+	"agent.restart":     "exclusive",
+}
+
 // passwords are crypt(3) SHA-512 hashes: the server never sends a password in plain text.
 type passwords struct {
 	Admin string `json:"adminPasswordHash"`
@@ -165,7 +180,11 @@ type state struct {
 	LogoutBoot     string   `json:"logoutBoot,omitempty"`
 	LogoutSessions []string `json:"logoutSessions,omitempty"`
 	// Command started and not finished: after a crash it is reported as interrupted, never run again.
-	Running string `json:"running,omitempty"`
+	// Running is a modification or exclusive command (empty type: an agent before 0.12, taken as exclusive),
+	// Diagnostic one of the diagnostic worker.
+	Running     string `json:"running,omitempty"`
+	RunningType string `json:"runningType,omitempty"`
+	Diagnostic  string `json:"diagnostic,omitempty"`
 	// Boot in which the running power command called systemctl, and its type (empty = device.reboot, saved by
 	// agents before 0.4.2): resume reports its result.
 	RebootFrom string    `json:"rebootFrom,omitempty"`
@@ -192,7 +211,7 @@ const (
 	maxUnacked = 100
 )
 
-// device runs the commands of one identity, one at a time, in arrival order.
+// device runs the commands of one identity in arrival order: one at a time in each worker (see lanes).
 type device struct {
 	id       string
 	password string
@@ -201,6 +220,8 @@ type device struct {
 	bootID   string
 	logger   *log.Logger
 	queue    chan []byte
+	// Diagnostic commands: they run beside a modification, never beside an exclusive command.
+	diag chan []byte
 	// Control messages (result.ack, command.query): never behind a running command.
 	control chan []byte
 
@@ -216,7 +237,7 @@ type device struct {
 
 func loadDevice(c credentials, path, bootID string, manager *url.URL) (*device, error) {
 	logger := log.New(os.Stderr, c.DeviceID+" ", log.LstdFlags)
-	d := &device{id: c.DeviceID, password: c.Password, manager: manager, path: path, bootID: bootID, logger: logger, queue: make(chan []byte, 8), control: make(chan []byte, 32)}
+	d := &device{id: c.DeviceID, password: c.Password, manager: manager, path: path, bootID: bootID, logger: logger, queue: make(chan []byte, 8), diag: make(chan []byte, 8), control: make(chan []byte, 32)}
 	d.state.DeviceID = c.DeviceID
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -286,8 +307,11 @@ func (d *device) publishHello(ctx context.Context) error {
 // is reported as interrupted. Nothing is executed again.
 func (d *device) resume() {
 	d.mu.Lock()
-	id, a, rebootFrom, power := d.state.Running, d.state.Adoption, d.state.RebootFrom, d.state.Power
+	id, a, rebootFrom, power, diagnostic := d.state.Running, d.state.Adoption, d.state.RebootFrom, d.state.Power, d.state.Diagnostic
 	d.mu.Unlock()
+	if diagnostic != "" {
+		d.finish(diagnostic, failed("interrupted", "", errors.New("comando interrotto (riavvio o arresto dell'agent): riprova dalla console")))
+	}
 	if id == "" {
 		return
 	}
@@ -320,8 +344,13 @@ func (d *device) receive(payload []byte) {
 		Type string `json:"type"`
 	}
 	queue := d.queue
-	if json.Unmarshal(payload, &head) == nil && (head.Type == ackType || head.Type == queryType) {
-		queue = d.control
+	if json.Unmarshal(payload, &head) == nil {
+		switch {
+		case head.Type == ackType || head.Type == queryType:
+			queue = d.control
+		case lanes[head.Type] == "diagnostic":
+			queue = d.diag
+		}
 	}
 	select {
 	case queue <- payload:
@@ -330,12 +359,12 @@ func (d *device) receive(payload []byte) {
 	}
 }
 
-func (d *device) work(ctx context.Context) {
+func (d *device) work(ctx context.Context, queue <-chan []byte) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case payload := <-d.queue:
+		case payload := <-queue:
 			d.handle(ctx, payload)
 		}
 	}
@@ -405,6 +434,9 @@ func (d *device) known(ids []string) statusPayload {
 	s := statusPayload{BootID: d.bootID, Commands: make([]knownCommand, 0, len(ids))}
 	for _, id := range ids {
 		k := knownCommand{CommandID: id, result: result{State: "unknown"}}
+		if id == d.state.Diagnostic {
+			k.State = "running"
+		}
 		if id == d.state.Running {
 			k.State = "running"
 			if a := d.state.Adoption; a != nil && a.CommandID == id {
@@ -455,14 +487,10 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 			return
 		}
 	}
-	running := d.state.Running // only between a reboot command (adoption or power command) and its result
+	running, diagnostic := d.state.Running, d.state.Diagnostic
 	d.mu.Unlock()
-	if running == c.CommandID {
-		return // a copy of the command itself: its result comes after the reboot
-	}
-	if running != "" {
-		d.finish(c.CommandID, failed("busy", "", errors.New("riavvio o spegnimento in corso: comando non avviato")))
-		return
+	if running == c.CommandID || diagnostic == c.CommandID {
+		return // a copy of the command in progress: its result comes when it ends (a reboot's after the reboot)
 	}
 	if n := d.unacked(); n >= maxUnacked {
 		// Not recorded: there is no room. The manager expires the command if this answer is lost.
@@ -473,8 +501,8 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 		d.finish(c.CommandID, result{State: "expired"})
 		return
 	}
-	if err := d.update(func(s *state) { s.Running = c.CommandID }); err != nil {
-		d.finish(c.CommandID, failed("apply", "", err))
+	if r, ok := d.claim(c); !ok {
+		d.finish(c.CommandID, r)
 		return
 	}
 	d.progress(ctx, c.CommandID, result{State: "accepted"})
@@ -512,6 +540,35 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 		}
 		d.finish(c.CommandID, result{State: "succeeded"})
 	}
+}
+
+// claim records the command as started, unless one it may not run with is (lanes): checked and saved under one
+// lock, so the two workers never both start conflicting commands.
+func (d *device) claim(c commandMessage) (result, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s := &d.state
+	lane := lanes[c.Type]
+	switch {
+	// The worker of the others is free again unless a reboot command (adoption or power command) waits for its result.
+	case lane != "diagnostic" && s.Running != "":
+		return failed("busy", "", errors.New("riavvio o spegnimento in corso: comando non avviato")), false
+	case lane == "diagnostic" && s.Running != "" && lanes[s.RunningType] != "modification":
+		return failed("busy", "", errors.New("riavvio, spegnimento o configurazione della postazione in corso: comando non avviato")), false
+	case lane == "exclusive" && s.Diagnostic != "":
+		return failed("busy", "", errors.New("lettura diagnostica in corso: comando non avviato, riprova al suo termine")), false
+	}
+	before := *s
+	if lane == "diagnostic" {
+		s.Diagnostic = c.CommandID
+	} else {
+		s.Running, s.RunningType = c.CommandID, c.Type
+	}
+	if err := d.save(); err != nil {
+		*s = before
+		return failed("apply", "", err), false
+	}
+	return result{}, true
 }
 
 // systemctl is replaced in the tests.
@@ -564,7 +621,10 @@ func (d *device) progress(ctx context.Context, commandID string, r result) {
 func (d *device) finish(commandID string, r result) {
 	err := d.update(func(s *state) {
 		if s.Running == commandID {
-			s.Running, s.RebootFrom, s.Power = "", "", ""
+			s.Running, s.RunningType, s.RebootFrom, s.Power = "", "", "", ""
+		}
+		if s.Diagnostic == commandID {
+			s.Diagnostic = ""
 		}
 		s.Done = append(s.Done, done{CommandID: commandID, Result: r})
 	})

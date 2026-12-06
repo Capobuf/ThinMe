@@ -3,7 +3,10 @@ import type { INestApplication } from '@nestjs/common';
 import mqtt, { type MqttClient } from 'mqtt';
 import request from 'supertest';
 import { ActivitiesService } from '../src/activities/activities.service.js';
-import type { ActivityRef } from '../src/activities/activities.types.js';
+import type {
+  ActivityRef,
+  BulkActivityRef,
+} from '../src/activities/activities.types.js';
 import { dynsec } from '../src/dynsec.js';
 import { MqttService } from '../src/mqtt.service.js';
 import { PrismaService } from '../src/prisma.service.js';
@@ -287,5 +290,184 @@ describe('command results across restarts', () => {
     expect(old.agent.commands.map((c) => c.type)).toEqual([
       'inventory.refresh',
     ]);
+  });
+
+  describe('lanes (protocol/v1/lanes.json)', () => {
+    const ALL = [
+      'inventory_refresh',
+      'command_query',
+      'reboot',
+      'logs_read',
+      'logs_follow',
+      'assist',
+    ];
+    const post = (path: string) =>
+      request(app.getHttpServer()).post(`/api/${path}`).set('Cookie', admin);
+    /** The command of an activity, once the agent received it: it answers accepted, so it stays open. */
+    const started = async (agent: Agent, activityId: string) => {
+      const { id } = await prisma.activityTarget.findFirstOrThrow({
+        where: { activityId },
+      });
+      await vi.waitFor(() =>
+        expect(agent.commands.some((c) => c.commandId === id)).toBe(true),
+      );
+      await agent.answer(id, { state: 'accepted' });
+      await vi.waitFor(async () => expect(await state(id)).toBe('accepted'));
+      return id;
+    };
+    const activity = (res: request.Response) =>
+      (res.body as ActivityRef).activityId;
+
+    it('reads logs during a configuration, and starts nothing beside a reboot', async () => {
+      const { agent, deviceId } = await connectAgent(ALL);
+      const config = activity(
+        await post(`devices/${deviceId}/sync`).expect(202),
+      );
+      const configId = await started(agent, config);
+      const logs = activity(
+        await post(`devices/${deviceId}/logs-read`).expect(202),
+      );
+      const logsId = await started(agent, logs);
+      // Same lane: one at a time, and the 409 names the command in the way.
+      let res = await post(`devices/${deviceId}/sync`).expect(409);
+      expect(res.body).toMatchObject({
+        message: expect.stringMatching(
+          /^L’applicazione della configurazione è già in corso/,
+        ),
+        activityId: config,
+      });
+      res = await post(`devices/${deviceId}/inventory-refresh`).expect(409);
+      expect(res.body).toMatchObject({ activityId: logs });
+      // Exclusive: waits for both.
+      await post(`devices/${deviceId}/reboot`).expect(409);
+      await agent.answer(configId, { state: 'succeeded' });
+      await vi.waitFor(async () =>
+        expect(await state(configId)).toBe('succeeded'),
+      );
+      res = await post(`devices/${deviceId}/reboot`).expect(409);
+      expect(res.body).toMatchObject({
+        message: expect.stringMatching(/^La lettura dei log è già in corso/),
+      });
+      await agent.answer(logsId, { state: 'succeeded' });
+      await vi.waitFor(async () =>
+        expect(await state(logsId)).toBe('succeeded'),
+      );
+      const reboot = activity(
+        await post(`devices/${deviceId}/reboot`).expect(202),
+      );
+      await started(agent, reboot);
+      res = await post(`devices/${deviceId}/logs-read`).expect(409);
+      expect(res.body).toMatchObject({
+        message: expect.stringMatching(/^Il riavvio è già in corso/),
+        activityId: reboot,
+      });
+      await post(`devices/${deviceId}/sync`).expect(409);
+    });
+
+    it('opens and closes an assistance beside an inventory', async () => {
+      const { agent, deviceId } = await connectAgent(ALL);
+      await prisma.device.update({
+        where: { id: deviceId },
+        data: { desiredConfig: { 'assist.mode': 'control' } },
+      });
+      const inventory = activity(
+        await post(`devices/${deviceId}/inventory-refresh`).expect(202),
+      );
+      await started(agent, inventory);
+      const open = activity(
+        await post(`devices/${deviceId}/assist`).expect(202),
+      );
+      const openId = await started(agent, open);
+      await agent.answer(openId, { state: 'succeeded' });
+      await vi.waitFor(async () =>
+        expect(await state(openId)).toBe('succeeded'),
+      );
+      // The inventory still holds the diagnostic lane.
+      await post(`devices/${deviceId}/logs-follow`).expect(409);
+      // Termina: access ends at once, the close goes out beside the open diagnostic command.
+      await post(`devices/${deviceId}/assist/close`).expect(204);
+      await vi.waitFor(() =>
+        expect(agent.commands.some((c) => c.type === 'assist.close')).toBe(
+          true,
+        ),
+      );
+    });
+
+    it('lets one of two simultaneous conflicting requests through', async () => {
+      const { deviceId } = await connectAgent(ALL);
+      const statuses = async (...paths: string[]) =>
+        (await Promise.all(paths.map((path) => post(path))))
+          .map((res) => res.status)
+          .sort((a, b) => a - b);
+      expect(
+        await statuses(`devices/${deviceId}/sync`, `devices/${deviceId}/sync`),
+      ).toEqual([202, 409]);
+      const other = await connectAgent(ALL);
+      expect(
+        await statuses(
+          `devices/${other.deviceId}/reboot`,
+          `devices/${other.deviceId}/logs-read`,
+        ),
+      ).toEqual([202, 409]);
+    });
+
+    it('leaves out only the devices a bulk command conflicts with', async () => {
+      const busy = await connectAgent(ALL);
+      const free = await connectAgent(ALL);
+      await started(
+        busy.agent,
+        activity(await post(`devices/${busy.deviceId}/sync`).expect(202)),
+      );
+      const ids = [busy.deviceId, free.deviceId];
+      let res = await post('activities')
+        .send({ type: 'reboot', deviceIds: ids })
+        .expect(202);
+      expect((res.body as BulkActivityRef).skipped).toEqual([
+        {
+          deviceId: busy.deviceId,
+          reason: expect.stringMatching(/configurazione è già in corso/),
+        },
+      ]);
+      res = await post('activities')
+        .send({ type: 'inventory_refresh', deviceIds: [busy.deviceId] })
+        .expect(202);
+      expect((res.body as BulkActivityRef).skipped).toEqual([]);
+    });
+
+    it('pushes a configuration beside a diagnostic command, not beside a reboot', async () => {
+      const { agent, deviceId } = await connectAgent(ALL);
+      await started(
+        agent,
+        activity(await post(`devices/${deviceId}/logs-read`).expect(202)),
+      );
+      const pushes = () =>
+        prisma.activityTarget.count({
+          where: { deviceId, activity: { type: 'config_apply' } },
+        });
+      await prisma.device.update({
+        where: { id: deviceId },
+        data: { desiredRevision: { increment: 1 } },
+      });
+      await app.get(ActivitiesService).realign(null, [deviceId]);
+      expect(await pushes()).toBe(1);
+      const other = await connectAgent(ALL);
+      await started(
+        other.agent,
+        activity(await post(`devices/${other.deviceId}/reboot`).expect(202)),
+      );
+      await prisma.device.update({
+        where: { id: other.deviceId },
+        data: { desiredRevision: { increment: 1 } },
+      });
+      await app.get(ActivitiesService).realign(null, [other.deviceId]);
+      expect(
+        await prisma.activityTarget.count({
+          where: {
+            deviceId: other.deviceId,
+            activity: { type: 'config_apply' },
+          },
+        }),
+      ).toBe(0);
+    });
   });
 });
