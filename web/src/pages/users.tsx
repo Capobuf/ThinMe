@@ -7,17 +7,19 @@ import {
 import { useModalForm } from '@refinedev/react-hook-form';
 import { useTable } from '@refinedev/react-table';
 import type { ColumnDef } from '@tanstack/react-table';
-import { MoreHorizontal, Plus, Search } from 'lucide-react';
+import { MoreHorizontal, Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { type Control, Controller, type FieldError } from 'react-hook-form';
 import { FormField } from '@/components/form-field';
 import { DataTable } from '@/components/refine-ui/data-table/data-table';
+import { DataTableSearch } from '@/components/refine-ui/data-table/data-table-toolbar';
+import { UserAvatar } from '@/components/refine-ui/layout/user-avatar';
+import { Status } from '@/components/status';
 import { InputPassword } from '@/components/refine-ui/form/input-password';
 import {
   ListView,
   ListViewHeader,
 } from '@/components/refine-ui/views/list-view';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -111,8 +113,23 @@ export function Users() {
 
   const columns = useMemo<ColumnDef<UserSummary>[]>(
     () => [
-      { id: 'name', accessorKey: 'name', header: 'Nome' },
-      { id: 'email', accessorKey: 'email', header: 'Email' },
+      {
+        id: 'name',
+        accessorKey: 'name',
+        header: 'Nome',
+        size: 300,
+        cell: ({ row }) => (
+          <div className="flex items-center gap-3">
+            <UserAvatar name={row.original.name} />
+            <div className="flex min-w-0 flex-col">
+              <span className="truncate font-medium">{row.original.name}</span>
+              <span className="truncate text-xs text-muted-foreground">
+                {row.original.email}
+              </span>
+            </div>
+          </div>
+        ),
+      },
       {
         id: 'role',
         accessorKey: 'role',
@@ -125,9 +142,9 @@ export function Users() {
         enableSorting: false,
         cell: ({ row }) =>
           row.original.active ? (
-            <Badge variant="secondary">Attivo</Badge>
+            <Status tone="success">Attivo</Status>
           ) : (
-            <Badge variant="outline">Disattivato</Badge>
+            <Status tone="unknown">Disattivato</Status>
           ),
       },
       {
@@ -180,33 +197,27 @@ export function Users() {
           </Button>
         }
       />
-      <div className="relative max-w-xs">
-        <Search
-          aria-hidden
-          className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-        />
-        <Input
-          type="search"
-          aria-label="Cerca utenti"
-          placeholder="Nome o email"
-          className="pl-8"
-          defaultValue={search}
-          onChange={(event) =>
-            setFilters(
-              [
-                {
-                  field: 'q',
-                  operator: 'eq',
-                  value: event.target.value || undefined,
-                },
-              ],
-              'replace',
-            )
-          }
-        />
-      </div>
       <DataTable
         table={table}
+        toolbar={
+          <DataTableSearch
+            aria-label="Cerca utenti"
+            placeholder="Nome o email"
+            defaultValue={search}
+            onChange={(event) =>
+              setFilters(
+                [
+                  {
+                    field: 'q',
+                    operator: 'eq',
+                    value: event.target.value || undefined,
+                  },
+                ],
+                'replace',
+              )
+            }
+          />
+        }
         empty={
           search ? 'Nessun utente corrisponde alla ricerca.' : 'Nessun utente.'
         }
@@ -384,7 +395,7 @@ function UserActions({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           aria-label={`Azioni per ${user.name}`}
         >
           <MoreHorizontal aria-hidden />

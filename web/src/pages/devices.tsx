@@ -7,8 +7,17 @@ import {
 } from '@refinedev/core';
 import { useTable } from '@refinedev/react-table';
 import type { ColumnDef, FilterFn, Row } from '@tanstack/react-table';
-import { Check, Copy, MoreHorizontal, Plus, Search } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import {
+  Building2,
+  Check,
+  Copy,
+  FolderOpen,
+  MoreHorizontal,
+  Plus,
+  SlidersHorizontal,
+  WifiOff,
+} from 'lucide-react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AdoptDialog } from '@/components/adopt-dialog';
 import {
@@ -21,10 +30,14 @@ import { type GroupAction, GroupTree } from '@/components/groups';
 import { groupPath, subtree } from '@/lib/groups';
 import { DataTable } from '@/components/refine-ui/data-table/data-table';
 import {
+  DataTableFilter,
+  DataTableReset,
+  DataTableSearch,
+} from '@/components/refine-ui/data-table/data-table-toolbar';
+import {
   ListView,
   ListViewHeader,
 } from '@/components/refine-ui/views/list-view';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -40,12 +53,19 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ADOPTABLE, ENROLLMENT, PRESENCE, configState } from '@/lib/presence';
-import { cn } from '@/lib/utils';
+import { Status } from '@/components/status';
+import {
+  ADOPTABLE,
+  CONFIG_STATE,
+  ENROLLMENT,
+  ENROLLMENT_TONE,
+  PRESENCE,
+  configStateKey,
+  TONE_TEXT,
+} from '@/lib/presence';
 import type { GroupSummary } from '../../../server/src/config/config.types';
 import type {
   DeviceSummary,
@@ -63,23 +83,40 @@ export function DateTime({ value }: { value: string }) {
   return <time dateTime={value}>{dateTime.format(new Date(value))}</time>;
 }
 
-export function PresenceLabel({ presence }: { presence: Presence }) {
-  const { label, icon: Icon, className } = PRESENCE[presence];
+export function PresenceLabel({
+  presence,
+  detail,
+}: {
+  presence: Presence;
+  detail?: ReactNode;
+}) {
+  const { label, tone } = PRESENCE[presence];
   return (
-    <span className="flex items-center gap-1.5">
-      <Icon aria-hidden className={cn('size-4', className)} />
+    <Status tone={tone} detail={detail}>
       {label}
-    </span>
+    </Status>
   );
 }
 
 export function StaleNotice({ live }: { live: boolean }) {
   if (live) return null;
   return (
-    <p role="status" className="rounded-lg border px-4 py-3 text-sm">
+    <p
+      role="status"
+      className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-sm"
+    >
+      <WifiOff aria-hidden className="size-4 shrink-0 text-warning" />
       Aggiornamento in tempo reale interrotto: lo stato mostrato potrebbe non
       essere attuale. Riconnessione in corso…
     </p>
+  );
+}
+
+function TabCount({ value }: { value: number }) {
+  return (
+    <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
+      {value}
+    </span>
   );
 }
 
@@ -92,12 +129,15 @@ export function LastSeen({ device }: { device: DeviceSummary }) {
 const nameColumn: ColumnDef<DeviceSummary> = {
   id: 'name',
   header: 'Nome',
-  size: 140,
+  size: 180,
   cell: ({ row }) => {
     const { id, name, hostname } = row.original;
     return (
       <div className="flex flex-col">
-        <Link to={`/devices/${id}`} className="font-medium hover:underline">
+        <Link
+          to={`/devices/${id}`}
+          className="truncate font-medium underline-offset-4 hover:underline"
+        >
           {name}
         </Link>
         {hostname && hostname !== name && (
@@ -110,33 +150,33 @@ const nameColumn: ColumnDef<DeviceSummary> = {
 const presenceColumn: ColumnDef<DeviceSummary> = {
   id: 'presence',
   header: 'Stato',
-  size: 130,
+  size: 140,
   // Last contact below, when the device is not connected now.
   cell: ({ row }) => {
     const { presence, lastSeenAt } = row.original;
     return (
-      <div className="flex flex-col">
-        <PresenceLabel presence={presence} />
-        {presence !== 'online' && lastSeenAt && (
-          <span className="text-xs text-muted-foreground">
-            <DateTime value={lastSeenAt} />
-          </span>
-        )}
-      </div>
+      <PresenceLabel
+        presence={presence}
+        detail={
+          presence !== 'online' && lastSeenAt && <DateTime value={lastSeenAt} />
+        }
+      />
     );
   },
 };
 const addressColumn: ColumnDef<DeviceSummary> = {
   id: 'addresses',
   header: 'IP',
-  size: 110,
+  size: 120,
   // Last reported: they can be stale while the device is offline (UI.md §5.3).
-  cell: ({ row }) => row.original.addresses[0] ?? '—',
+  cell: ({ row }) => (
+    <span className="tabular-nums">{row.original.addresses[0] ?? '—'}</span>
+  ),
 };
 const actionsColumn: ColumnDef<DeviceSummary> = {
   id: 'actions',
   header: () => <span className="sr-only">Azioni</span>,
-  size: 48,
+  size: 52,
   cell: ({ row, table }) => (
     <DeviceActions
       device={row.original}
@@ -148,17 +188,43 @@ const actionsColumn: ColumnDef<DeviceSummary> = {
 const isPending = (row: Row<DeviceSummary>, _: string, pending: boolean) =>
   (row.original.enrollment === 'pending') === pending;
 
-type Scope = { groups?: Set<string>; q: string };
-// The tree selection and the search box, applied to the rows of the Dispositivi tab.
-const inScope: FilterFn<DeviceSummary> = (row, _, { groups, q }: Scope) => {
-  const { groupId, name, hostname, addresses } = row.original;
-  return (
-    (!groups || groups.has(groupId)) &&
-    [name, hostname ?? '', ...addresses].some((text) =>
-      text.toLowerCase().includes(q),
-    )
-  );
+/** Filters of the Dispositivi tab, as URL parameters (comma-separated values). */
+const FACETS = ['presence', 'enrollment', 'config', 'profile'] as const;
+type Facet = (typeof FACETS)[number];
+
+function facetValue(device: DeviceSummary, facet: Facet): string | undefined {
+  switch (facet) {
+    case 'presence':
+      return device.presence;
+    case 'enrollment':
+      return device.enrollment;
+    case 'config':
+      return device.enrollment === 'adopted'
+        ? configStateKey(device)
+        : undefined;
+    case 'profile':
+      return device.profile?.id ?? 'none';
+  }
+}
+
+type Scope = {
+  groups?: Set<string>;
+  q: string;
+  facets: Record<Facet, string[]>;
 };
+const inGroupAndSearch = (device: DeviceSummary, { groups, q }: Scope) =>
+  (!groups || groups.has(device.groupId)) &&
+  [device.name, device.hostname ?? '', ...device.addresses].some((text) =>
+    text.toLowerCase().includes(q),
+  );
+// The tree selection, the search box and the filters, applied to the rows of the Dispositivi tab.
+const inScope: FilterFn<DeviceSummary> = (row, _, scope: Scope) =>
+  inGroupAndSearch(row.original, scope) &&
+  FACETS.every(
+    (facet) =>
+      scope.facets[facet].length === 0 ||
+      scope.facets[facet].includes(facetValue(row.original, facet) ?? ''),
+  );
 
 function policySummary(group: GroupSummary): string {
   const overrides = Object.keys(group.overrides).length;
@@ -207,14 +273,30 @@ export function Devices() {
   const selected = groups.find((g) => g.id === params.get('group')) ?? root;
   const withSubgroups = params.get('sub') !== '0';
   const search = params.get('q') ?? '';
+  const facetParams = FACETS.map((facet) => params.get(facet) ?? '').join('|');
   const scope = useMemo<Scope>(
     () => ({
       groups:
         selected &&
         (withSubgroups ? subtree(groups, selected.id) : new Set([selected.id])),
       q: search.toLowerCase(),
+      facets: Object.fromEntries(
+        facetParams
+          .split('|')
+          .map((value, index) => [
+            FACETS[index],
+            value.split(',').filter(Boolean),
+          ]),
+      ) as Scope['facets'],
     }),
-    [groups, selected, withSubgroups, search],
+    [groups, selected, withSubgroups, search, facetParams],
+  );
+  const filtering = !!search || FACETS.some((f) => scope.facets[f].length);
+  // The box keeps its own text: the URL lags a render behind fast typing.
+  const [searchText, setSearchText] = useState(search);
+  // Local state answers the click at once; the URL keeps the tab for links and reloads.
+  const [tab, setTab] = useState(
+    params.get('tab') === 'requests' ? 'requests' : 'devices',
   );
 
   const actions: RowActions = {
@@ -247,29 +329,27 @@ export function Devices() {
         accessorKey: 'enrollment',
         filterFn: isPending,
         header: 'Adozione',
-        size: 150,
+        size: 190,
         // Adopted: the configuration state below (UI.md §6.2), a separate domain from the lifecycle.
         cell: ({ row }) => {
           const device = row.original;
-          if (device.enrollment === 'revoked') {
-            return <Badge variant="outline">{ENROLLMENT.revoked}</Badge>;
-          }
+          const config =
+            device.enrollment === 'adopted' &&
+            CONFIG_STATE[configStateKey(device)];
           return (
-            <div className="flex flex-col">
-              <span
-                className={cn(
-                  device.enrollment === 'failed' && 'text-destructive',
-                )}
-              >
-                {ENROLLMENT[device.enrollment]}
-              </span>
-              {device.enrollment === 'adopted' && (
-                <span className="text-xs text-muted-foreground">
-                  <span className="sr-only">Configurazione: </span>
-                  {configState(device)}
-                </span>
-              )}
-            </div>
+            <Status
+              tone={ENROLLMENT_TONE[device.enrollment]}
+              detail={
+                config && (
+                  <span className={TONE_TEXT[config.tone]}>
+                    <span className="sr-only">Configurazione: </span>
+                    {config.label}
+                  </span>
+                )
+              }
+            >
+              {ENROLLMENT[device.enrollment]}
+            </Status>
           );
         },
       },
@@ -301,7 +381,7 @@ export function Devices() {
       {
         id: 'osName',
         header: 'Sistema · agent',
-        size: 240,
+        size: 220,
         cell: ({ row }) =>
           `${row.original.osName ?? '—'} · ${row.original.agentVersion ?? '—'}`,
       },
@@ -310,7 +390,9 @@ export function Devices() {
         header: 'Identificativo',
         size: 300,
         cell: ({ row }) => (
-          <span className="font-mono text-xs">{row.original.id}</span>
+          <span className="font-mono text-xs text-muted-foreground">
+            {row.original.id}
+          </span>
         ),
       },
       {
@@ -351,13 +433,50 @@ export function Devices() {
     },
   });
   const pending = requests.reactTable.getFilteredRowModel().rows.length;
+  const fleet = (devices.refineCore.tableQuery.data?.data ?? []).filter(
+    (device) => device.enrollment !== 'pending',
+  );
   // Per group, the devices the Dispositivi tab lists.
   const counts = new Map<string, number>();
-  for (const device of devices.refineCore.tableQuery.data?.data ?? []) {
-    if (device.enrollment !== 'pending') {
-      counts.set(device.groupId, (counts.get(device.groupId) ?? 0) + 1);
-    }
+  for (const device of fleet) {
+    counts.set(device.groupId, (counts.get(device.groupId) ?? 0) + 1);
   }
+  const inGroup = fleet.filter((device) =>
+    inGroupAndSearch(device, { ...scope, q: '' }),
+  ).length;
+  // Options and counts within the group and the search; a value set in the URL stays listed, to remove it.
+  const scoped = fleet.filter((device) => inGroupAndSearch(device, scope));
+  const profiles = new Map(
+    fleet.map((d) => [d.profile?.id ?? 'none', d.profile?.name]),
+  );
+  const LABELS: Record<Facet, (value: string) => string | undefined> = {
+    presence: (v) => PRESENCE[v as Presence]?.label,
+    enrollment: (v) => ENROLLMENT[v as keyof typeof ENROLLMENT],
+    config: (v) => CONFIG_STATE[v as keyof typeof CONFIG_STATE]?.label,
+    profile: (v) => (v === 'none' ? 'Senza profilo' : profiles.get(v)),
+  };
+  const ORDER: Record<Facet, string[]> = {
+    presence: Object.keys(PRESENCE),
+    enrollment: Object.keys(ENROLLMENT),
+    config: Object.keys(CONFIG_STATE),
+    profile: [...profiles.keys()].sort((a, b) =>
+      (LABELS.profile(a) ?? '').localeCompare(LABELS.profile(b) ?? ''),
+    ),
+  };
+  const options = (facet: Facet) =>
+    ORDER[facet]
+      .map((value) => ({
+        value,
+        label: LABELS[facet](value) ?? value,
+        count: scoped.filter((d) => facetValue(d, facet) === value).length,
+      }))
+      .filter((o) => o.count > 0 || scope.facets[facet].includes(o.value));
+  const FACET_TITLES: Record<Facet, string> = {
+    presence: 'Stato',
+    enrollment: 'Adozione',
+    config: 'Configurazione',
+    profile: 'Profilo',
+  };
 
   return (
     <ListView>
@@ -366,8 +485,8 @@ export function Devices() {
         actions={canEdit?.can && <AddDevice />}
       />
       <StaleNotice live={live} />
-      <div className="grid items-start gap-4 md:grid-cols-[14rem_minmax(0,1fr)]">
-        <aside className="rounded-xl border bg-card p-2 shadow-xs">
+      <div className="grid items-start gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">
+        <aside className="rounded-xl border bg-card p-2 shadow-xs md:sticky md:top-18 md:max-h-[calc(100svh-6rem)] md:overflow-y-auto">
           {groupsQuery.query.isError ? (
             <div role="alert" className="p-2 text-sm">
               <p className="text-destructive">
@@ -382,7 +501,11 @@ export function Devices() {
               </Button>
             </div>
           ) : !selected ? (
-            <Skeleton className="h-24" />
+            <div className="flex flex-col gap-2 p-1">
+              <Skeleton className="h-8" />
+              <Skeleton className="h-6 w-3/4" />
+              <Skeleton className="h-6 w-2/3" />
+            </div>
           ) : (
             <GroupTree
               groups={groups}
@@ -401,14 +524,27 @@ export function Devices() {
         </aside>
         <div className="flex min-w-0 flex-col gap-4">
           {selected && (
-            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm">
-              <div>
-                <p className="font-medium">{groupPath(groups, selected.id)}</p>
-                <p className="text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+              <div className="min-w-0">
+                {selected.parentId && (
+                  <p className="truncate text-xs text-muted-foreground">
+                    {groupPath(groups, selected.parentId)}
+                  </p>
+                )}
+                <h2 className="flex items-center gap-2 text-base font-semibold">
+                  {selected === root ? (
+                    <Building2 aria-hidden className="size-4 text-primary" />
+                  ) : (
+                    <FolderOpen aria-hidden className="size-4 text-primary" />
+                  )}
+                  <span className="truncate">{selected.name}</span>
+                </h2>
+                <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                  <SlidersHorizontal aria-hidden className="size-3.5" />
                   {policySummary(selected)}
                 </p>
               </div>
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-4 text-sm">
                 {groups.some((group) => group.parentId === selected.id) && (
                   <label className="flex items-center gap-2">
                     <Switch
@@ -427,44 +563,74 @@ export function Devices() {
                       setGroupDialog({ action: 'configure', group: selected })
                     }
                   >
+                    <SlidersHorizontal aria-hidden />
                     Configura gruppo
                   </Button>
                 )}
               </div>
             </div>
           )}
-          <Tabs defaultValue="devices">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <TabsList>
-                <TabsTrigger value="devices">Dispositivi</TabsTrigger>
-                <TabsTrigger value="requests">
-                  Richieste{pending > 0 && ` (${pending})`}
-                </TabsTrigger>
-              </TabsList>
-              <div className="relative w-64">
-                <Search
-                  aria-hidden
-                  className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  type="search"
-                  aria-label="Cerca dispositivi"
-                  placeholder="Nome, hostname o IP"
-                  className="pl-8"
-                  defaultValue={search}
-                  onChange={(event) =>
-                    setParam('q', event.target.value || undefined)
-                  }
-                />
-              </div>
-            </div>
+          <Tabs
+            value={tab}
+            onValueChange={(next) => {
+              setTab(next);
+              setParam('tab', next === 'requests' ? next : undefined);
+            }}
+            className="gap-3"
+          >
+            <TabsList>
+              <TabsTrigger value="devices">
+                Dispositivi
+                <TabCount value={inGroup} />
+              </TabsTrigger>
+              <TabsTrigger value="requests">
+                Richieste
+                <TabCount value={pending} />
+              </TabsTrigger>
+            </TabsList>
             <TabsContent value="devices">
               <DataTable
                 table={devices}
                 paginated={false}
+                toolbar={
+                  <>
+                    <DataTableSearch
+                      aria-label="Cerca dispositivi"
+                      placeholder="Nome, hostname o IP"
+                      value={searchText}
+                      onChange={(event) => {
+                        setSearchText(event.target.value);
+                        setParam('q', event.target.value || undefined);
+                      }}
+                    />
+                    {FACETS.map((facet) => (
+                      <DataTableFilter
+                        key={facet}
+                        title={FACET_TITLES[facet]}
+                        options={options(facet)}
+                        selected={scope.facets[facet]}
+                        onChange={(values) =>
+                          setParam(facet, values.join(',') || undefined)
+                        }
+                      />
+                    ))}
+                    {filtering && (
+                      <DataTableReset
+                        onClick={() => {
+                          const next = new URLSearchParams(
+                            window.location.search,
+                          );
+                          for (const key of ['q', ...FACETS]) next.delete(key);
+                          setParams(next, { replace: true });
+                          setSearchText('');
+                        }}
+                      />
+                    )}
+                  </>
+                }
                 empty={
-                  search
-                    ? 'Nessun dispositivo corrisponde alla ricerca.'
+                  filtering
+                    ? 'Nessun dispositivo corrisponde alla ricerca o ai filtri.'
                     : selected && selected !== root
                       ? 'Nessun dispositivo in questo gruppo.'
                       : 'Nessun dispositivo. Le richieste approvate compaiono qui.'
@@ -567,7 +733,7 @@ function DeviceActions({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           aria-label={`Azioni per ${device.name}`}
         >
           <MoreHorizontal aria-hidden />

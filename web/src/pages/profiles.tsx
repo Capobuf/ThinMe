@@ -50,23 +50,43 @@ export function Profiles() {
       {
         id: 'name',
         header: 'Nome',
+        size: 360,
         cell: ({ row }) => (
-          <Link
-            to={`/profiles/${row.original.id}`}
-            className="font-medium hover:underline"
-          >
-            {row.original.name}
-          </Link>
+          <div className="flex flex-col">
+            <Link
+              to={`/profiles/${row.original.id}`}
+              className="truncate font-medium underline-offset-4 hover:underline"
+            >
+              {row.original.name}
+            </Link>
+            {row.original.description && (
+              <span className="truncate text-xs text-muted-foreground">
+                {row.original.description}
+              </span>
+            )}
+          </div>
         ),
       },
       {
-        id: 'description',
-        header: 'Descrizione',
-        size: 320,
-        cell: ({ row }) => row.original.description || '—',
+        id: 'groupCount',
+        header: () => <div className="text-right">Gruppi</div>,
+        size: 100,
+        cell: ({ row }) => (
+          <div className="text-right tabular-nums">
+            {row.original.groupCount}
+          </div>
+        ),
       },
-      { id: 'groupCount', accessorKey: 'groupCount', header: 'Gruppi' },
-      { id: 'deviceCount', accessorKey: 'deviceCount', header: 'Dispositivi' },
+      {
+        id: 'deviceCount',
+        header: () => <div className="text-right">Dispositivi</div>,
+        size: 110,
+        cell: ({ row }) => (
+          <div className="text-right tabular-nums">
+            {row.original.deviceCount}
+          </div>
+        ),
+      },
       {
         id: 'updatedAt',
         header: 'Ultima modifica',
@@ -84,7 +104,7 @@ export function Profiles() {
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon"
+                    size="icon-sm"
                     aria-label={`Azioni per ${row.original.name}`}
                   >
                     <MoreHorizontal aria-hidden />

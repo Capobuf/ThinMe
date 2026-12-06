@@ -1,50 +1,41 @@
-'use client';
-
 import type { Column } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import type { ReactNode } from 'react';
 
-export type DataTableSorterProps<TData> = {
-  column: Column<TData>;
-} & React.ComponentProps<typeof Button>;
-
+/** Refine block, adapted: the whole header is the sort button; one column at a time, as the API sorts. */
 export function DataTableSorter<TData>({
   column,
-  className,
-  ...props
-}: DataTableSorterProps<TData>) {
+  children,
+}: {
+  column: Column<TData>;
+  children: ReactNode;
+}) {
   const label =
     typeof column.columnDef.header === 'string'
       ? column.columnDef.header
       : column.id;
-  const title =
-    column.getIsSorted() === 'desc'
-      ? `${label}: ordine decrescente`
-      : column.getIsSorted() === 'asc'
-        ? `${label}: ordine crescente`
-        : `Ordina per ${label}`;
+  const sorted = column.getIsSorted();
+  const Icon =
+    sorted === 'desc' ? ArrowDown : sorted === 'asc' ? ArrowUp : ChevronsUpDown;
 
   return (
-    <Button
-      variant="ghost"
-      size="icon"
-      onClick={() => column.toggleSorting()} // single column: the API sorts by one field
-      title={title}
-      aria-label={title}
-      {...props}
-      className={cn('data-[state=open]:bg-accent', 'w-5 h-5', className)}
+    <button
+      type="button"
+      onClick={() => column.toggleSorting()}
+      title={
+        sorted
+          ? `${label}: ordine ${sorted === 'asc' ? 'crescente' : 'decrescente'}`
+          : `Ordina per ${label}`
+      }
+      className="-ml-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-1 transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[sorted=true]:text-foreground"
+      data-sorted={!!sorted}
     >
-      {column.getIsSorted() === 'desc' ? (
-        <ArrowDown className={cn('text-primary', '!w-3', '!h-3')} />
-      ) : column.getIsSorted() === 'asc' ? (
-        <ArrowUp className={cn('text-primary', '!w-3', '!h-3')} />
-      ) : (
-        <ChevronsUpDown
-          className={cn('text-muted-foreground', '!w-3', '!h-3')}
-        />
-      )}
-    </Button>
+      {children}
+      <Icon
+        aria-hidden
+        className={sorted ? 'size-3.5 text-primary' : 'size-3.5 opacity-60'}
+      />
+    </button>
   );
 }
 

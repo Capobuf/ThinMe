@@ -4,6 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { DataTable } from '@/components/refine-ui/data-table/data-table';
+import { Status } from '@/components/status';
 import {
   ListView,
   ListViewHeader,
@@ -16,8 +17,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
-import { ACTIVITY_TYPE, PHASE, TARGET_STATE } from '@/lib/presence';
-import { cn } from '@/lib/utils';
+import { ACTIVITY_TYPE, PHASE, TARGET_STATE, actor } from '@/lib/presence';
 import type {
   ActivitySummary,
   TargetState,
@@ -33,29 +33,24 @@ const OPEN: TargetState[] = ['queued', 'dispatched', 'accepted', 'running'];
 export function TargetStatus({ target }: { target: TargetSummary }) {
   const phase = target.phase && PHASE[target.phase];
   return (
-    <div className="flex flex-col">
-      <span
-        className={cn(
-          (target.state === 'failed' || target.state === 'expired') &&
-            'text-destructive',
-        )}
-      >
-        {TARGET_STATE[target.state]}
-        {phase &&
-          (OPEN.includes(target.state) || target.error) &&
-          ` · ${phase}`}
-      </span>
-      {target.error && (
-        <span className="text-xs whitespace-normal text-muted-foreground">
-          {target.error}
-        </span>
-      )}
-    </div>
+    <Status
+      tone={
+        target.state === 'failed' || target.state === 'expired'
+          ? 'destructive'
+          : target.state === 'succeeded'
+            ? 'success'
+            : 'primary'
+      }
+      detail={target.error}
+    >
+      {TARGET_STATE[target.state]}
+      {phase && (OPEN.includes(target.state) || target.error) && ` · ${phase}`}
+    </Status>
   );
 }
 
 /** Outcome of an activity over its devices (UI.md §5.12): counts, "con errori" when outcomes are mixed. */
-function ActivityStatus({ targets }: { targets: TargetSummary[] }) {
+export function ActivityStatus({ targets }: { targets: TargetSummary[] }) {
   if (targets.length === 1) return <TargetStatus target={targets[0]} />;
   const count = (states: TargetState[]) =>
     targets.filter((target) => states.includes(target.state)).length;
@@ -71,24 +66,28 @@ function ActivityStatus({ targets }: { targets: TargetSummary[] }) {
           ? 'Fallita'
           : 'Completata con errori';
   return (
-    <div className="flex flex-col">
-      <span className={cn(failed > 0 && open === 0 && 'text-destructive')}>
-        {label}
-      </span>
-      <span className="text-xs text-muted-foreground">
-        {[
-          open > 0 && `${open} in corso`,
-          succeeded > 0 && `${succeeded} completate`,
-          failed > 0 && `${failed} non riuscite`,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </span>
-    </div>
+    <Status
+      tone={
+        open > 0
+          ? 'primary'
+          : failed === 0
+            ? 'success'
+            : succeeded === 0
+              ? 'destructive'
+              : 'warning'
+      }
+      detail={[
+        open > 0 && `${open} in corso`,
+        succeeded > 0 && `${succeeded} completate`,
+        failed > 0 && `${failed} non riuscite`,
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+    >
+      {label}
+    </Status>
   );
 }
-
-const actor = (activity: ActivitySummary) => activity.actor?.name ?? 'Sistema';
 
 /** Attività (UI.md §5.12): adoptions, configuration pushes and power commands, newest first; `?device=` filters one device. */
 export function Activities() {
@@ -138,7 +137,7 @@ export function ActivityTable({ deviceId }: { deviceId: string | null }) {
         cell: ({ row, table }) => (
           <button
             type="button"
-            className="font-medium hover:underline"
+            className="truncate font-medium underline-offset-4 hover:underline"
             onClick={() =>
               (table.options.meta as typeof setOpenId)(row.original.id)
             }

@@ -1,10 +1,5 @@
-import {
-  CircleCheck,
-  CircleHelp,
-  CircleMinus,
-  type LucideIcon,
-} from 'lucide-react';
 import type {
+  ActivitySummary,
   ActivityType,
   TargetState,
 } from '../../../server/src/activities/activities.types';
@@ -15,22 +10,21 @@ import type {
   RdpStatus,
 } from '../../../server/src/devices/devices.types';
 
+/** Tone of a state, shown as the colour of its dot (components/status). */
+export type Tone =
+  'success' | 'warning' | 'destructive' | 'primary' | 'neutral' | 'unknown';
+
+/** Text colour of a tone; only problems are coloured, the rest stays neutral (UI.md §6.2). */
+export const TONE_TEXT: Partial<Record<Tone, string>> = {
+  warning: 'text-warning',
+  destructive: 'text-destructive',
+};
+
 /** Presence labels (UI.md §6.2): only Online is coloured; Offline is neutral, never an error. */
-export const PRESENCE: Record<
-  Presence,
-  { label: string; icon: LucideIcon; className: string }
-> = {
-  online: { label: 'Online', icon: CircleCheck, className: 'text-success' },
-  offline: {
-    label: 'Offline',
-    icon: CircleMinus,
-    className: 'text-muted-foreground',
-  },
-  unknown: {
-    label: 'Sconosciuto',
-    icon: CircleHelp,
-    className: 'text-muted-foreground',
-  },
+export const PRESENCE: Record<Presence, { label: string; tone: Tone }> = {
+  online: { label: 'Online', tone: 'success' },
+  offline: { label: 'Offline', tone: 'neutral' },
+  unknown: { label: 'Sconosciuto', tone: 'unknown' },
 };
 
 /** Lifecycle labels (UI.md §6.2): approved but not converted is still waiting for adoption. */
@@ -44,26 +38,61 @@ export const ENROLLMENT: Record<Enrollment, string> = {
   revoked: 'Revocato',
 };
 
+export const ENROLLMENT_TONE: Record<Enrollment, Tone> = {
+  pending: 'neutral',
+  registered: 'neutral',
+  adopting: 'primary',
+  adopted: 'success',
+  failed: 'destructive',
+  rejected: 'unknown',
+  revoked: 'unknown',
+};
+
 /** Devices that can be adopted: approved and not converted yet, or a failed adoption to retry. */
 export const ADOPTABLE: Enrollment[] = ['registered', 'failed'];
+
+export type ConfigState =
+  | 'none'
+  | 'error'
+  | 'reboot'
+  | 'logout'
+  | 'outdated'
+  | 'applied'
+  | 'applying'
+  | 'waiting';
+
+export const CONFIG_STATE: Record<ConfigState, { label: string; tone: Tone }> =
+  {
+    none: { label: 'Senza profilo', tone: 'neutral' },
+    error: { label: 'Errore', tone: 'destructive' },
+    reboot: { label: 'Riavvio richiesto', tone: 'warning' },
+    logout: { label: 'Nuovo accesso richiesto', tone: 'warning' },
+    outdated: { label: 'Agent da aggiornare', tone: 'warning' },
+    applied: { label: 'Applicata', tone: 'success' },
+    applying: { label: 'In corso', tone: 'primary' },
+    waiting: { label: 'In attesa di connessione', tone: 'neutral' },
+  };
 
 /**
  * Configuration state of an adopted device (UI.md §6.2): desired, received and applied revisions are
  * separate facts; "Applicata" only when the agent verified the desired revision.
  */
-export function configState(device: DeviceSummary): string {
-  if (!device.profile) return 'Senza profilo';
+export function configStateKey(device: DeviceSummary): ConfigState {
+  if (!device.profile) return 'none';
   // Also a failed Sincronizza of the revision already applied: the agent could not verify it.
-  if (device.configError) return 'Errore';
+  if (device.configError) return 'error';
   if (device.appliedRevision === device.desiredRevision) {
-    if (device.pendingReboot) return 'Riavvio richiesto';
-    if (device.pendingLogout) return 'Nuovo accesso richiesto';
+    if (device.pendingReboot) return 'reboot';
+    if (device.pendingLogout) return 'logout';
     // An agent before slice 06 applies the revision without the desktop policy.
-    if (!device.capabilities.includes('desktop')) return 'Agent da aggiornare';
-    return 'Applicata';
+    if (!device.capabilities.includes('desktop')) return 'outdated';
+    return 'applied';
   }
-  return device.presence === 'online' ? 'In corso' : 'In attesa di connessione';
+  return device.presence === 'online' ? 'applying' : 'waiting';
 }
+
+export const configState = (device: DeviceSummary) =>
+  CONFIG_STATE[configStateKey(device)].label;
 
 /** RDP session states (protocol/v1/status.schema.json, status.rdp), from the agent's evidence. */
 export const RDP_STATE: Record<RdpStatus['state'], string> = {
@@ -144,3 +173,7 @@ export const PHASE: Record<string, string> = {
   apply: 'applicazione',
   verify: 'verifica',
 };
+
+/** Who asked for an activity; none means the server itself. */
+export const actor = (activity: ActivitySummary) =>
+  activity.actor?.name ?? 'Sistema';

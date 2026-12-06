@@ -1,13 +1,11 @@
-'use client';
-
-import type { HttpError, BaseRecord } from '@refinedev/core';
+import type { BaseRecord, HttpError } from '@refinedev/core';
 import type { UseTableReturnType } from '@refinedev/react-table';
-import type { Column } from '@tanstack/react-table';
 import { flexRender } from '@tanstack/react-table';
-import { Loader2 } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { DataTablePagination } from '@/components/refine-ui/data-table/data-table-pagination';
+import { DataTableSorter } from '@/components/refine-ui/data-table/data-table-sorter';
 import { Button } from '@/components/ui/button';
-
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
   TableBody,
@@ -16,9 +14,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { DataTablePagination } from '@/components/refine-ui/data-table/data-table-pagination';
-import { DataTableSorter } from '@/components/refine-ui/data-table/data-table-sorter';
-import { cn } from '@/lib/utils';
 
 type DataTableProps<TData extends BaseRecord> = {
   table: UseTableReturnType<TData, HttpError>;
@@ -26,15 +21,22 @@ type DataTableProps<TData extends BaseRecord> = {
   empty: ReactNode;
   /** false for resources listed whole (pagination mode "off"): only the count is shown. */
   paginated?: boolean;
+  /** Search, filters and their reset, in the panel above the rows. */
+  toolbar?: ReactNode;
 };
 
+// First load only: a refetch (SSE, filters) keeps the rows on screen.
+const SKELETON_ROWS = 6;
+
+/** Refine block, adapted (UI.md §4.2): one panel with toolbar, rows and footer, shared by every list. */
 export function DataTable<TData extends BaseRecord>({
   table,
   empty,
   paginated = true,
+  toolbar,
 }: DataTableProps<TData>) {
   const {
-    reactTable: { getHeaderGroups, getRowModel, getAllColumns },
+    reactTable: { getHeaderGroups, getRowModel, getVisibleLeafColumns },
     refineCore: {
       tableQuery,
       currentPage,
@@ -44,274 +46,149 @@ export function DataTable<TData extends BaseRecord>({
       setPageSize,
     },
   } = table;
-
-  const columns = getAllColumns();
-  const leafColumns = table.reactTable.getAllLeafColumns();
-  const isLoading = tableQuery.isLoading;
-
-  const tableContainerRef = useRef<HTMLDivElement>(null);
-  const tableRef = useRef<HTMLTableElement>(null);
-  const [isOverflowing, setIsOverflowing] = useState({
-    horizontal: false,
-    vertical: false,
-  });
-
-  useEffect(() => {
-    const checkOverflow = () => {
-      if (tableRef.current && tableContainerRef.current) {
-        const table = tableRef.current;
-        const container = tableContainerRef.current;
-
-        const horizontalOverflow = table.offsetWidth > container.clientWidth;
-        const verticalOverflow = table.offsetHeight > container.clientHeight;
-
-        setIsOverflowing({
-          horizontal: horizontalOverflow,
-          vertical: verticalOverflow,
-        });
-      }
-    };
-
-    checkOverflow();
-
-    // Check on window resize
-    window.addEventListener('resize', checkOverflow);
-
-    // Check when table data changes
-    const timeoutId = setTimeout(checkOverflow, 100);
-
-    return () => {
-      window.removeEventListener('resize', checkOverflow);
-      clearTimeout(timeoutId);
-    };
-  }, [tableQuery.data?.data, pageSize]);
+  const columns = getVisibleLeafColumns();
+  const rows = getRowModel().rows;
 
   return (
-    <div className={cn('flex', 'flex-col', 'flex-1', 'gap-4')}>
-      <div
-        ref={tableContainerRef}
-        className="overflow-hidden rounded-xl border bg-card shadow-xs"
-      >
-        <Table ref={tableRef} style={{ tableLayout: 'fixed', width: '100%' }}>
-          <TableHeader>
-            {getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => {
-                  const isPlaceholder = header.isPlaceholder;
-
-                  return (
-                    <TableHead
-                      key={header.id}
-                      style={{
-                        ...getCommonStyles({
-                          column: header.column,
-                          isOverflowing: isOverflowing,
-                        }),
-                      }}
-                    >
-                      {isPlaceholder ? null : (
-                        <div className={cn('flex', 'items-center', 'gap-1')}>
-                          {flexRender(
-                            header.column.columnDef.header,
-                            header.getContext(),
-                          )}
-                          {header.column.getCanSort() && (
-                            <DataTableSorter column={header.column} />
-                          )}
-                        </div>
-                      )}
-                    </TableHead>
-                  );
-                })}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody className="relative">
-            {isLoading ? (
-              <>
-                {Array.from({ length: pageSize < 1 ? 1 : pageSize }).map(
-                  (_, rowIndex) => (
-                    <TableRow
-                      key={`skeleton-row-${rowIndex}`}
-                      aria-hidden="true"
-                    >
-                      {leafColumns.map((column) => (
-                        <TableCell
-                          key={`skeleton-cell-${rowIndex}-${column.id}`}
-                          style={{
-                            ...getCommonStyles({
-                              column,
-                              isOverflowing: isOverflowing,
-                            }),
-                          }}
-                          className={cn('truncate')}
-                        >
-                          <div className="h-8" />
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  ),
-                )}
-                <TableRow>
-                  <TableCell
-                    colSpan={columns.length}
-                    className={cn('absolute', 'inset-0', 'pointer-events-none')}
-                  >
-                    <Loader2
-                      className={cn(
-                        'absolute',
-                        'top-1/2',
-                        'left-1/2',
-                        'animate-spin',
-                        'text-primary',
-                        'h-8',
-                        'w-8',
-                        '-translate-x-1/2',
-                        '-translate-y-1/2',
-                      )}
-                    />
-                  </TableCell>
-                </TableRow>
-              </>
-            ) : tableQuery.isError ? (
-              <TableRow className="hover:bg-transparent">
-                <TableCell
-                  colSpan={columns.length}
-                  role="alert"
-                  className="py-6 text-center"
-                >
-                  <p className="text-destructive">
-                    Impossibile caricare i dati.
-                  </p>
-                  <p className="text-muted-foreground">
-                    {tableQuery.error.message}
-                  </p>
-                  <Button
-                    variant="outline"
-                    className="mt-3"
-                    onClick={() => void tableQuery.refetch()}
-                  >
-                    Riprova
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ) : getRowModel().rows?.length ? (
-              getRowModel().rows.map((row) => {
+    <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card shadow-xs">
+      {toolbar && (
+        <div className="flex flex-wrap items-center gap-2 border-b p-3">
+          {toolbar}
+        </div>
+      )}
+      <Table className="table-fixed">
+        <TableHeader className="bg-muted/40">
+          {getHeaderGroups().map((headerGroup) => (
+            <TableRow key={headerGroup.id} className="hover:bg-transparent">
+              {headerGroup.headers.map((header) => {
+                const sorted = header.column.getIsSorted();
                 return (
-                  <TableRow
-                    key={row.original?.id ?? row.id}
-                    data-state={row.getIsSelected() && 'selected'}
+                  <TableHead
+                    key={header.id}
+                    style={{ width: header.column.getSize() }}
+                    aria-sort={
+                      sorted === 'asc'
+                        ? 'ascending'
+                        : sorted === 'desc'
+                          ? 'descending'
+                          : undefined
+                    }
+                    className="h-9 px-3 text-xs font-medium text-muted-foreground first:pl-4 last:pr-4"
                   >
-                    {row.getVisibleCells().map((cell) => {
-                      return (
-                        <TableCell
-                          key={cell.id}
-                          style={{
-                            ...getCommonStyles({
-                              column: cell.column,
-                              isOverflowing: isOverflowing,
-                            }),
-                          }}
-                        >
-                          <div className="truncate">
-                            {flexRender(
-                              cell.column.columnDef.cell,
-                              cell.getContext(),
-                            )}
-                          </div>
-                        </TableCell>
-                      );
-                    })}
-                  </TableRow>
+                    {header.isPlaceholder ? null : header.column.getCanSort() ? (
+                      <DataTableSorter column={header.column}>
+                        {flexRender(
+                          header.column.columnDef.header,
+                          header.getContext(),
+                        )}
+                      </DataTableSorter>
+                    ) : (
+                      flexRender(
+                        header.column.columnDef.header,
+                        header.getContext(),
+                      )
+                    )}
+                  </TableHead>
                 );
-              })
-            ) : (
-              <TableRow className="hover:bg-transparent">
-                <TableCell
-                  colSpan={columns.length}
-                  className="py-10 text-center whitespace-normal text-muted-foreground"
-                >
-                  {empty}
-                </TableCell>
+              })}
+            </TableRow>
+          ))}
+        </TableHeader>
+        <TableBody>
+          {tableQuery.isLoading ? (
+            Array.from({ length: SKELETON_ROWS }, (_, index) => (
+              <TableRow
+                key={index}
+                aria-hidden
+                className="hover:bg-transparent"
+              >
+                {columns.map((column) => (
+                  <TableCell
+                    key={column.id}
+                    className="h-11 px-3 first:pl-4 last:pr-4"
+                  >
+                    <Skeleton className="h-3.5 w-2/3" />
+                  </TableCell>
+                ))}
               </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-      {!isLoading &&
-        getRowModel().rows.length > 0 &&
-        (paginated ? (
-          <DataTablePagination
-            currentPage={currentPage}
-            pageCount={pageCount}
-            setCurrentPage={setCurrentPage}
-            pageSize={pageSize}
-            setPageSize={setPageSize}
-            total={tableQuery.data?.total}
-          />
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            {getRowModel().rows.length}{' '}
-            {getRowModel().rows.length === 1 ? 'elemento' : 'elementi'}
-          </p>
-        ))}
+            ))
+          ) : tableQuery.isError ? (
+            <TableRow className="hover:bg-transparent">
+              <TableCell
+                colSpan={columns.length}
+                role="alert"
+                className="py-10 text-center whitespace-normal"
+              >
+                <p className="font-medium text-destructive">
+                  Impossibile caricare i dati.
+                </p>
+                <p className="text-muted-foreground">
+                  {tableQuery.error.message}
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  onClick={() => void tableQuery.refetch()}
+                >
+                  Riprova
+                </Button>
+              </TableCell>
+            </TableRow>
+          ) : rows.length ? (
+            rows.map((row) => (
+              <TableRow
+                key={row.original?.id ?? row.id}
+                data-state={row.getIsSelected() && 'selected'}
+                className="hover:bg-muted/40 focus-within:bg-muted/40"
+              >
+                {row.getVisibleCells().map((cell) => (
+                  <TableCell
+                    key={cell.id}
+                    className="h-11 px-3 first:pl-4 last:pr-4"
+                  >
+                    <div className="truncate">
+                      {flexRender(
+                        cell.column.columnDef.cell,
+                        cell.getContext(),
+                      )}
+                    </div>
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))
+          ) : (
+            <TableRow className="hover:bg-transparent">
+              <TableCell
+                colSpan={columns.length}
+                className="py-12 text-center whitespace-normal text-muted-foreground"
+              >
+                {empty}
+              </TableCell>
+            </TableRow>
+          )}
+        </TableBody>
+      </Table>
+      {!tableQuery.isLoading && rows.length > 0 && (
+        <div className="flex min-h-12 items-center border-t px-4 py-2 text-sm text-muted-foreground">
+          {paginated ? (
+            <DataTablePagination
+              currentPage={currentPage}
+              pageCount={pageCount}
+              setCurrentPage={setCurrentPage}
+              pageSize={pageSize}
+              setPageSize={setPageSize}
+              total={tableQuery.data?.total}
+            />
+          ) : (
+            <span className="tabular-nums">
+              {rows.length} {rows.length === 1 ? 'elemento' : 'elementi'}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
-}
-
-function getCommonStyles<TData>({
-  column,
-  isOverflowing,
-}: {
-  column: Column<TData>;
-  isOverflowing: {
-    horizontal: boolean;
-    vertical: boolean;
-  };
-}): React.CSSProperties {
-  const isPinned = column.getIsPinned();
-  const isLastLeftPinnedColumn =
-    isPinned === 'left' && column.getIsLastColumn('left');
-  const isFirstRightPinnedColumn =
-    isPinned === 'right' && column.getIsFirstColumn('right');
-
-  return {
-    boxShadow:
-      isOverflowing.horizontal && isLastLeftPinnedColumn
-        ? '-4px 0 4px -4px var(--border) inset'
-        : isOverflowing.horizontal && isFirstRightPinnedColumn
-          ? '4px 0 4px -4px var(--border) inset'
-          : undefined,
-    left:
-      isOverflowing.horizontal && isPinned === 'left'
-        ? `${column.getStart('left')}px`
-        : undefined,
-    right:
-      isOverflowing.horizontal && isPinned === 'right'
-        ? `${column.getAfter('right')}px`
-        : undefined,
-    opacity: 1,
-    position: isOverflowing.horizontal && isPinned ? 'sticky' : 'relative',
-    background: isOverflowing.horizontal && isPinned ? 'var(--background)' : '',
-    borderTopRightRadius:
-      isOverflowing.horizontal && isPinned === 'right'
-        ? 'var(--radius)'
-        : undefined,
-    borderBottomRightRadius:
-      isOverflowing.horizontal && isPinned === 'right'
-        ? 'var(--radius)'
-        : undefined,
-    borderTopLeftRadius:
-      isOverflowing.horizontal && isPinned === 'left'
-        ? 'var(--radius)'
-        : undefined,
-    borderBottomLeftRadius:
-      isOverflowing.horizontal && isPinned === 'left'
-        ? 'var(--radius)'
-        : undefined,
-    width: column.getSize(),
-    zIndex: isOverflowing.horizontal && isPinned ? 1 : 0,
-  };
 }
 
 DataTable.displayName = 'DataTable';
