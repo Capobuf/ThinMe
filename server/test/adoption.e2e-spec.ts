@@ -12,6 +12,7 @@ import type { Preview, ProfileSummary } from '../src/config/config.types.js';
 import { ROOT_GROUP_ID } from '../src/config/tree.js';
 import type { DeviceSummary } from '../src/devices/devices.types.js';
 import { dynsec } from '../src/dynsec.js';
+import { ConsoleEvents } from '../src/events.js';
 import { ActivitiesService } from '../src/activities/activities.service.js';
 import { MqttService } from '../src/mqtt.service.js';
 import { PrismaService } from '../src/prisma.service.js';
@@ -1081,5 +1082,131 @@ describe('adoption, commands and configuration push', () => {
     await disconnect(agent, second.deviceId);
     expect((await device(second.deviceId)).inventory).toEqual(after.inventory);
     expect((await refresh().expect(409)).body.message).toMatch(/online/);
+  });
+
+  it('keeps the logs of the latest authorized request only, for admins and technicians', async () => {
+    const before = await device(second.deviceId);
+    const read = (cookie = technician) =>
+      http()
+        .post(`/api/devices/${second.deviceId}/logs-read`)
+        .set('Cookie', cookie);
+    const logs = (cookie = technician) =>
+      http().get(`/api/devices/${second.deviceId}/logs`).set('Cookie', cookie);
+    // An agent before logs_read stays usable, it just cannot read logs.
+    let agent = await connectAgent(second, {
+      capabilities: ['inventory_refresh'],
+      adopted: true,
+      appliedRevision: before.desiredRevision,
+    });
+    expect((await read().expect(409)).body.message).toMatch(/agent/);
+    await disconnect(agent, second.deviceId);
+    agent = await connectAgent(second, {
+      capabilities: ['inventory_refresh', 'logs_read'],
+      adopted: true,
+      appliedRevision: before.desiredRevision,
+    });
+
+    const viewer = await login(app, 'viewer@example.test', password);
+    await read(viewer).expect(403);
+    await logs(viewer).expect(403);
+    expect((await logs().expect(200)).body).toEqual({
+      snapshot: null,
+      request: null,
+    });
+
+    const events: unknown[] = [];
+    const subscription = app
+      .get(ConsoleEvents)
+      .subscribe((e) => events.push(e));
+    const entry = (message: string) => ({
+      time: '2026-12-06T10:00:01.123456Z',
+      source: 'thinme-agent',
+      priority: 6,
+      message,
+    });
+    const report = (commandId: string, entries: object[], extra = {}) =>
+      agent.client.publishAsync(
+        topic(second.deviceId, 'status'),
+        envelope('status.logs', {
+          payload: {
+            commandId,
+            entries,
+            truncated: false,
+            omitted: 0,
+            ...extra,
+          },
+        }),
+        { qos: 1 },
+      );
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+    const nextCommand = async () => {
+      await vi.waitFor(() => expect(agent.commands).toHaveLength(1));
+      const command = agent.commands.pop()!;
+      expect(validateCommandMessage(command), 'schema').toBe(true);
+      expect(command).toMatchObject({ type: 'logs.read', payload: {} });
+      return command.commandId;
+    };
+
+    // Not the answer to a request of this device: not kept.
+    await report(randomUUID(), [entry('connected')]);
+    await settle();
+    expect((await logs().expect(200)).body.snapshot).toBeNull();
+
+    // A failed read leaves no snapshot and says why.
+    const failed = (await read().expect(202)).body as ActivityRef;
+    const older = await nextCommand();
+    await read().expect(409); // one command at a time
+    await agent.answer(older, {
+      state: 'failed',
+      error: { code: 'apply', message: 'journalctl: tempo scaduto (5 s)' },
+    });
+    await vi.waitFor(async () =>
+      expect(await target(failed.activityId)).toMatchObject({
+        state: 'failed',
+      }),
+    );
+    expect((await logs().expect(200)).body).toMatchObject({
+      snapshot: null,
+      request: { state: 'failed', error: 'journalctl: tempo scaduto (5 s)' },
+    });
+
+    const { activityId } = (await read(admin).expect(202)).body as ActivityRef;
+    const latest = await nextCommand();
+    await agent.answer(latest, { state: 'accepted' });
+    await report(latest, [entry('command 1: succeeded'), entry('connected')], {
+      truncated: true,
+      omitted: 3,
+    });
+    await agent.answer(latest, { state: 'succeeded' });
+    await vi.waitFor(async () =>
+      expect(await target(activityId)).toMatchObject({ state: 'succeeded' }),
+    );
+    const current = (await logs().expect(200)).body;
+    expect(current).toMatchObject({
+      snapshot: {
+        truncated: true,
+        omitted: 3,
+        entries: [entry('command 1: succeeded'), entry('connected')],
+      },
+      request: { state: 'succeeded', error: null },
+    });
+
+    // A late answer to the older request, an invalid entry and one over the budget change nothing.
+    await report(older, [entry('stale')]);
+    await report(latest, [
+      { ...entry('x'), _CMDLINE: '/usr/bin/thinme-agent' },
+    ]);
+    await report(latest, Array(100).fill(entry('x'.repeat(500))));
+    await settle();
+    expect((await logs().expect(200)).body).toEqual(current);
+    // Console events say what changed, never the content.
+    subscription.unsubscribe();
+    expect(events.length).toBeGreaterThan(0);
+    expect(JSON.stringify(events)).not.toMatch(/succeeded|connected|stale/);
+
+    // Offline: the snapshot stays and nothing is queued.
+    await disconnect(agent, second.deviceId);
+    expect((await read().expect(409)).body.message).toMatch(/online/);
+    expect((await logs(admin).expect(200)).body).toEqual(current);
   });
 });

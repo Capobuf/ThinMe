@@ -89,7 +89,7 @@ func decodeCommand(data []byte) (commandMessage, error) {
 		if c.Type == "device.adopt" && c.Payload.Credentials == nil {
 			return c, fmt.Errorf("password mancanti")
 		}
-	case "device.reboot", "device.shutdown", "agent.restart", "assist.close", "inventory.refresh":
+	case "device.reboot", "device.shutdown", "agent.restart", "assist.close", "inventory.refresh", "logs.read":
 		// A power command never carries configuration.
 		if c.Revision != 0 || c.Payload.Config != nil || c.Payload.Credentials != nil || c.Payload.assistRequest != (assistRequest{}) {
 			return c, fmt.Errorf("il comando %s non ha revisione né configurazione", c.Type)
@@ -354,6 +354,12 @@ func (d *device) handle(ctx context.Context, payload []byte) {
 	case "inventory.refresh":
 		if err := d.publishInventory(ctx); err != nil {
 			d.finish(c.CommandID, failed("publish", "", err))
+		} else {
+			d.finish(c.CommandID, result{State: "succeeded"})
+		}
+	case "logs.read":
+		if err := d.publishLogs(ctx, c.CommandID); err != nil {
+			d.finish(c.CommandID, failed("apply", "", err))
 		} else {
 			d.finish(c.CommandID, result{State: "succeeded"})
 		}

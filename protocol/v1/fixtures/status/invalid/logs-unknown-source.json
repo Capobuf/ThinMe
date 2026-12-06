@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "messageId": "4b6d8f0a-2c4e-4a6b-8d0f-1a3c5e7b9d12",
+  "type": "status.logs",
+  "timestamp": "2026-12-06T10:00:02Z",
+  "payload": {
+    "commandId": "8d3f5b7c-2e4a-4f6b-9c8d-0e1f2a3b4c60",
+    "entries": [
+      {
+        "time": "2026-12-06T10:00:01Z",
+        "source": "remmina",
+        "message": "connected"
+      }
+    ],
+    "truncated": false,
+    "omitted": 0
+  }
+}

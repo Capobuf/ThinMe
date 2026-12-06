@@ -1,4 +1,5 @@
 import type { NamedRef } from '../config/config.types.js';
+import type { TargetState } from '../activities/activities.types.js';
 
 export type Presence = 'unknown' | 'online' | 'offline';
 
@@ -17,6 +18,41 @@ export type RdpStatus = {
   pendingRestart: boolean;
   lastError?: { code: string; at: string };
 };
+
+/** One exported journal event (status.schema.json, logEntry): already redacted by the agent. */
+export type LogEntry = {
+  time: string;
+  source: 'thinme-agent' | 'systemd';
+  /** Syslog priority, 0 emergency … 7 debug, when journald recorded one. */
+  priority?: number;
+  message: string;
+};
+
+/** status.logs payload: the answer to the logs.read with this commandId. */
+export type StatusLogs = {
+  commandId: string;
+  entries: LogEntry[];
+  truncated: boolean;
+  omitted: number;
+};
+
+/** Scheda Log: the latest snapshot and the latest request, whose state says whether the snapshot is current. */
+export class DeviceLogsSummary {
+  /** null = never received. entries newest first. */
+  snapshot!: {
+    requestedAt: string;
+    receivedAt: string;
+    truncated: boolean;
+    omitted: number;
+    entries: LogEntry[];
+  } | null;
+  /** null = never requested. */
+  request!: {
+    state: TargetState;
+    error: string | null;
+    createdAt: string;
+  } | null;
+}
 
 /** Hardware and network snapshot (status.schema.json, status.inventory): null = not detected. */
 export type Inventory = {

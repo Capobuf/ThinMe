@@ -17,9 +17,12 @@ import type { ConfigValues } from '../config/config-schema.js';
 import type { NamedRef } from '../config/config.types.js';
 import type {
   AssistSummary,
+  DeviceLogsSummary,
   DeviceSummary,
   Inventory,
+  LogEntry,
   RdpStatus,
+  StatusLogs,
 } from './devices.types.js';
 import { DEVICE_ROLE, ensureRoles, PENDING_ROLE } from './provisioning.js';
 
@@ -35,6 +38,8 @@ const CONNECTED: Device['enrollment'][] = [
 // An inventory with many interfaces is the largest status message.
 const MAX_STATUS_BYTES = 64 * 1024;
 const RESYNC_DELAY_MS = 5_000;
+// Budget of a log snapshot's entries, as JSON (status.logs).
+const MAX_LOG_BYTES = 32 * 1024;
 // The device's assistance session not ended yet, for its summary.
 const WITH_SESSION = {
   remoteSessions: {
@@ -117,6 +122,41 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     return (await this.summaries([device]))[0]!;
   }
 
+  /** Scheda Log: the latest snapshot and the latest request (admins and technicians only). */
+  async logs(id: string): Promise<DeviceLogsSummary> {
+    const device = await this.prisma.device.findUnique({
+      where: { id },
+      select: {
+        logs: true,
+        targets: {
+          where: { activity: { type: 'logs_read' } },
+          orderBy: { activity: { createdAt: 'desc' } },
+          take: 1,
+          include: { activity: { select: { createdAt: true } } },
+        },
+      },
+    });
+    if (!device) throw new NotFoundException('Dispositivo non trovato.');
+    const { logs, targets } = device;
+    const request = targets[0];
+    return {
+      snapshot: logs && {
+        requestedAt: logs.requestedAt.toISOString(),
+        receivedAt: logs.receivedAt.toISOString(),
+        truncated: logs.truncated,
+        omitted: logs.omitted,
+        entries: logs.entries as LogEntry[],
+      },
+      request: request
+        ? {
+            state: request.state,
+            error: request.error,
+            createdAt: request.activity.createdAt.toISOString(),
+          }
+        : null,
+    };
+  }
+
   private async summaries(
     devices: DeviceWithSession[],
   ): Promise<DeviceSummary[]> {
@@ -191,6 +231,10 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     }
     if (message.type === 'status.inventory') {
       await this.applyInventory(deviceId, message.payload);
+      return;
+    }
+    if (message.type === 'status.logs') {
+      await this.applyLogs(deviceId, message.payload);
       return;
     }
     // Retained status may predate a broker restart: it never sets presence, reconcile() does.
@@ -268,6 +312,50 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
         inventory: { ...inventory, receivedAt: new Date().toISOString() },
       },
     });
+    if (count > 0) this.changed(deviceId);
+  }
+
+  /**
+   * A snapshot counts only as the answer to a logs.read of this device; the answer to an older request never
+   * replaces a newer one. Its content is never logged or sent with console events.
+   */
+  private async applyLogs(deviceId: string, logs: StatusLogs): Promise<void> {
+    const target = await this.prisma.activityTarget.findFirst({
+      where: {
+        id: logs.commandId,
+        deviceId,
+        activity: { type: 'logs_read' },
+      },
+      include: { activity: { select: { createdAt: true } } },
+    });
+    if (!target) {
+      this.logger.warn(`Rejected logs from ${deviceId}: no matching request`);
+      return;
+    }
+    if (Buffer.byteLength(JSON.stringify(logs.entries)) > MAX_LOG_BYTES) {
+      this.logger.warn(`Rejected logs from ${deviceId}: over the budget`);
+      return;
+    }
+    const requestedAt = target.activity.createdAt;
+    const data = {
+      targetId: target.id,
+      requestedAt,
+      receivedAt: new Date(),
+      truncated: logs.truncated,
+      omitted: logs.omitted,
+      entries: logs.entries,
+    };
+    let { count } = await this.prisma.deviceLogs.updateMany({
+      where: { deviceId, requestedAt: { lte: requestedAt } },
+      data,
+    });
+    if (count === 0) {
+      // No snapshot yet, or a newer one: skipDuplicates keeps the newer one.
+      ({ count } = await this.prisma.deviceLogs.createMany({
+        data: { deviceId, ...data },
+        skipDuplicates: true,
+      }));
+    }
     if (count > 0) this.changed(deviceId);
   }
 

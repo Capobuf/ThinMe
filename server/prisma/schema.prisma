@@ -166,6 +166,7 @@ model Device {
   rdp                Json?
   /// Latest inventory snapshot the agent reported (status.inventory payload), with the server time it arrived.
   inventory          Json?
+  logs               DeviceLogs?
   targets            ActivityTarget[]
   remoteSessions     RemoteSession[]
 }
@@ -238,6 +239,8 @@ enum ActivityType {
   assist_close
   /// inventory.refresh
   inventory_refresh
+  /// logs.read
+  logs_read
 }
 
 /// Delivery and outcome of one command on one device (SPEC 12.3); only succeeded means verified.
@@ -290,6 +293,22 @@ model ActivityTarget {
 
   @@unique([activityId, deviceId])
   @@index([deviceId])
+}
+
+/// Latest log snapshot of a device (logs.read): replaced by an answer to a newer request, never accumulated.
+/// Diagnostic content: read by admins and technicians only, never in console events, audit or the server's log.
+model DeviceLogs {
+  deviceId    String   @id @db.Uuid
+  device      Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  /// The logs.read target (commandId) this answers.
+  targetId    String   @db.Uuid
+  /// When that request was made: a late answer to an older request does not replace this one.
+  requestedAt DateTime
+  receivedAt  DateTime
+  truncated   Boolean
+  omitted     Int
+  /// status.logs entries, newest first.
+  entries     Json
 }
 
 /// An image of the configuration (the wallpaper), named by the SHA-256 of its bytes. Never deleted: a device
