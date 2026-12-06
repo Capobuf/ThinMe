@@ -1,7 +1,8 @@
 import {
   type HttpError,
   useCustomMutation,
-  useUpdateMany,
+  useNotification,
+  useUpdate,
 } from '@refinedev/core';
 import { Monitor } from 'lucide-react';
 import { useState } from 'react';
@@ -26,7 +27,11 @@ import type {
   BulkType,
 } from '../../../server/src/activities/activities.types';
 import type { GroupSummary } from '../../../server/src/config/config.types';
-import type { DeviceSummary } from '../../../server/src/devices/devices.types';
+import {
+  type DeviceSummary,
+  EDITABLE,
+  REMOVABLE,
+} from '../../../server/src/devices/devices.types';
 
 type Action = 'move' | BulkType | 'remove';
 
@@ -86,11 +91,16 @@ const ACTIONS: Record<
     description: 'Non più gestiti; lo storico resta.',
     verb: 'Rimuovi',
     warning:
-      'Non saranno più gestiti da ThinMe: le loro credenziali smettono di funzionare e spariscono dalla lista; lo storico resta. Sui PC non viene cancellato nulla. Per gestirne uno di nuovo serve una nuova installazione da adottare.',
+      'ThinMe smette di gestirli: gli agent vengono disconnessi e le loro credenziali smettono di funzionare, niente più comandi, configurazione né assistenza. I PC, anche quelli online, non vengono spenti né ripristinati: sessioni, ultima configurazione e dati restano. Spariscono dalla lista, lo storico resta.',
   },
 };
 
 const count = (n: number) => `${n} ${n === 1 ? 'dispositivo' : 'dispositivi'}`;
+
+const lifecycle = (device: DeviceSummary) =>
+  device.enrollment === 'adopting'
+    ? 'configurazione postazione in corso'
+    : ADOPTION[adoption(device.enrollment)].label.toLowerCase();
 
 /** Why a device is left out, with the server's own checks; the server checks again when it is sent. */
 function exclusion(
@@ -99,14 +109,13 @@ function exclusion(
   target?: string,
 ): string | undefined {
   if (action === 'move') {
+    if (!EDITABLE.includes(device.enrollment)) return lifecycle(device);
     return device.groupId === target ? 'già nel gruppo' : undefined;
   }
-  // A device in use is not removed: only the ones not connected now.
   if (action === 'remove') {
-    if (![...MANAGED, 'revoked'].includes(device.enrollment)) {
-      return ADOPTION[adoption(device.enrollment)].label.toLowerCase();
-    }
-    return device.presence === 'online' ? 'online' : undefined;
+    return REMOVABLE.includes(device.enrollment)
+      ? undefined
+      : lifecycle(device);
   }
   if (device.enrollment !== 'adopted') {
     // Taken in charge shows as Adottato: what it lacks is the prepared workstation.
@@ -142,18 +151,24 @@ export function BulkActionsDialog({
   onDone: () => void;
   onClose: () => void;
 }) {
-  // Only what the role allows and at least one selected device can receive now (live: presence changes it).
+  const command = useCustomMutation<BulkActivityRef>();
+  const remove = useUpdate<DeviceSummary, HttpError>();
+  const { open } = useNotification();
+  const [removing, setRemoving] = useState(false);
+  // Per device, the outcome the server confirmed: removed, or why not (to retry those only).
+  const [removed, setRemoved] = useState<Record<string, string | null>>({});
+  const failed = Object.values(removed).some(Boolean);
+  // Only what the role allows and at least one selected device can receive now (live: presence changes it); after a
+  // partial removal Rimuovi stays, to show each outcome.
   const actions = (Object.keys(ACTIONS) as Action[]).filter(
     (a) =>
       (a === 'move' || a === 'remove' ? canEdit : canCommand) &&
-      devices.some((d) => !exclusion(d, a)),
+      (devices.some((d) => !exclusion(d, a)) || (a === 'remove' && failed)),
   );
   const [chosen, setAction] = useState<Action>();
   const action = chosen && actions.includes(chosen) ? chosen : actions[0];
   const [target, setTarget] = useState<string>();
-  const command = useCustomMutation<BulkActivityRef>();
   const move = useConfigSave(`groups/${target}/devices`, onDone);
-  const remove = useUpdateMany<DeviceSummary, HttpError>();
   if (!action) {
     return (
       <FormDialog
@@ -166,14 +181,17 @@ export function BulkActionsDialog({
       >
         <p className="text-sm text-muted-foreground">
           Nessuna azione disponibile per i dispositivi selezionati: i comandi
-          richiedono un dispositivo adottato e online, la rimozione uno non
-          collegato.
+          richiedono un dispositivo configurato e online.
         </p>
       </FormDialog>
     );
   }
   const copy = ACTIONS[action];
-  const ready = devices.filter((d) => !exclusion(d, action, target));
+  const reason = (device: DeviceSummary) =>
+    action === 'remove' && removed[device.id] === null
+      ? 'rimosso'
+      : exclusion(device, action, target);
+  const ready = devices.filter((d) => !reason(d));
   const groupName = (id: string) => groups.find((g) => g.id === id)?.name;
 
   return (
@@ -183,37 +201,52 @@ export function BulkActionsDialog({
         description="Un’azione, applicata a ogni dispositivo dell’elenco che può riceverla."
         action={`${copy.verb} ${count(ready.length)}`}
         destructive={!!copy.warning}
-        pending={
-          move.pending ||
-          command.mutation.isPending ||
-          remove.mutation.isPending
-        }
+        pending={move.pending || command.mutation.isPending || removing}
         disabled={ready.length === 0 || (action === 'move' && !target)}
         error={
           action === 'move'
             ? move.error
             : action === 'remove'
-              ? remove.mutation.error
+              ? null
               : (command.mutation.error as HttpError | null)
         }
         onSubmit={() => {
           const deviceIds = ready.map((d) => d.id);
           if (action === 'move') return void move.save({ deviceIds });
-          // One request per device, as from its row: the list (SSE) shows each one gone.
+          // One request per device, as from its row: each outcome is its own, the list (SSE) shows each one gone.
           if (action === 'remove') {
-            return remove.mutate(
-              {
-                resource: 'devices',
-                ids: deviceIds,
-                values: { enrollment: 'removed' },
-                successNotification: {
+            setRemoving(true);
+            return void Promise.allSettled(
+              deviceIds.map((id) =>
+                remove.mutateAsync({
+                  resource: 'devices',
+                  id,
+                  values: { enrollment: 'removed' },
+                  successNotification: false,
+                  errorNotification: false,
+                }),
+              ),
+            ).then((results) => {
+              setRemoving(false);
+              const outcomes = Object.fromEntries(
+                results.map((result, i) => [
+                  deviceIds[i]!,
+                  result.status === 'fulfilled'
+                    ? null
+                    : ((result.reason as HttpError).message ?? 'errore'),
+                ]),
+              );
+              setRemoved((before) => ({ ...before, ...outcomes }));
+              const failed = Object.values(outcomes).filter(Boolean).length;
+              const done = deviceIds.length - failed;
+              if (done > 0) {
+                open?.({
                   type: 'success',
-                  message: `${count(deviceIds.length)} rimoss${deviceIds.length === 1 ? 'o' : 'i'}`,
-                },
-                errorNotification: false,
-              },
-              { onSuccess: onDone },
-            );
+                  message: `${count(done)} rimoss${done === 1 ? 'o' : 'i'}`,
+                });
+              }
+              if (failed === 0) onDone();
+            });
           }
           command.mutate(
             {
@@ -254,7 +287,8 @@ export function BulkActionsDialog({
             className="max-h-36 divide-y overflow-y-auto rounded-lg border"
           >
             {devices.map((device) => {
-              const reason = exclusion(device, action, target);
+              const excluded = reason(device);
+              const failure = action === 'remove' && removed[device.id];
               return (
                 <li
                   key={device.id}
@@ -267,17 +301,26 @@ export function BulkActionsDialog({
                   <span
                     className={cn(
                       'min-w-0 flex-1 truncate font-medium',
-                      reason && 'text-muted-foreground line-through',
+                      excluded && 'text-muted-foreground line-through',
                     )}
                   >
                     {device.name}
                   </span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {reason
-                      ? `Escluso: ${reason}`
-                      : action === 'move'
-                        ? groupName(device.groupId)
-                        : PRESENCE[device.presence].label}
+                  <span
+                    className={cn(
+                      'shrink-0 text-xs text-muted-foreground',
+                      failure && 'text-destructive',
+                    )}
+                  >
+                    {failure
+                      ? `Non rimosso: ${failure}`
+                      : excluded === 'rimosso'
+                        ? 'Rimosso'
+                        : excluded
+                          ? `Escluso: ${excluded}`
+                          : action === 'move'
+                            ? groupName(device.groupId)
+                            : PRESENCE[device.presence].label}
                   </span>
                 </li>
               );

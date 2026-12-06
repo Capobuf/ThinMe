@@ -39,8 +39,9 @@ func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	manager := flag.String("manager", "", "manager URL, for example http://<server>:<port>")
 	enrollPath := flag.String("enroll", "", "enroll with the token read from stdin and save the credentials to this file")
+	again := flag.Bool("new-identity", false, "with -enroll: replace an identity the manager no longer manages (removed, revoked or rejected)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: thinme-agent -manager <url> <credentials.json>...\n       thinme-agent -manager <url> -enroll <credentials.json> < token")
+		fmt.Fprintln(os.Stderr, "usage: thinme-agent -manager <url> <credentials.json>...\n       thinme-agent -manager <url> -enroll <credentials.json> [-new-identity] < token")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -60,7 +61,7 @@ func main() {
 		log.Fatalf("invalid -manager: %v", err)
 	}
 	if *enrollPath != "" {
-		if err := enroll(managerURL, *enrollPath, os.Stdin); err != nil {
+		if err := enroll(managerURL, *enrollPath, os.Stdin, *again); err != nil {
 			log.Fatal(err)
 		}
 		return

@@ -106,6 +106,14 @@ export type Enrollment =
   | 'removed';
 
 /**
+ * Lifecycle rules shared by the API and the console (#101). EDITABLE: managed devices the admin can rename, move and
+ * customise, or replace with a reinstallation; not while the one-time preparation runs (adopting).
+ */
+export const EDITABLE: Enrollment[] = ['registered', 'adopted', 'failed'];
+/** Rimuovi: an editable device, online or not, or a revoked one still listed. */
+export const REMOVABLE: Enrollment[] = [...EDITABLE, 'revoked'];
+
+/**
  * Firmware identity reported by the agent (enrollment, hello): stable across reinstallations of Ubuntu, unlike
  * the installation's UUID. null = missing or a known placeholder. It only proposes a match, never authenticates.
  */

@@ -30,7 +30,12 @@ import { AUTH, type Auth } from '../auth/auth.js';
 import { Public, Roles } from '../auth/auth.guard.js';
 import { ConfigService } from '../config/config.service.js';
 import { ConsoleEvents } from '../events.js';
-import { AdoptDeviceDto, EnrollDto, UpdateDeviceDto } from './devices.dto.js';
+import {
+  AdoptDeviceDto,
+  EnrollDto,
+  RenameDeviceDto,
+  UpdateDeviceDto,
+} from './devices.dto.js';
 import { DevicesService } from './devices.service.js';
 import {
   DeviceLogsSummary,
@@ -72,6 +77,18 @@ export class DevicesController {
     @Body() dto: UpdateDeviceDto,
   ): Promise<DeviceSummary> {
     await this.enrollment.setEnrollment(request.session!.user.id, id, dto);
+    return this.devices.get(id);
+  }
+
+  /** Rinomina: the name shown in ThinMe only. */
+  @Roles('admin')
+  @Patch('devices/:id/name')
+  async rename(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() { name }: RenameDeviceDto,
+  ): Promise<DeviceSummary> {
+    await this.devices.rename(request.session!.user.id, id, name);
     return this.devices.get(id);
   }
 

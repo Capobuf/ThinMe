@@ -15,14 +15,18 @@ import { ConfigService } from '../config/config.service.js';
 import { ROOT_GROUP_ID } from '../config/tree.js';
 import { dynsec } from '../dynsec.js';
 import { requiredEnv } from '../env.js';
+import type { MqttClient } from 'mqtt';
+import type { Device, Prisma } from '../generated/prisma/client.js';
 import { MqttService } from '../mqtt.service.js';
 import { PrismaService } from '../prisma.service.js';
 import type { EnrollDto, UpdateDeviceDto } from './devices.dto.js';
 import { DevicesService, MANAGED } from './devices.service.js';
-import type {
-  Enrollment,
-  EnrollmentCommand,
-  EnrollmentCredentials,
+import {
+  EDITABLE,
+  type Enrollment,
+  type EnrollmentCommand,
+  type EnrollmentCredentials,
+  REMOVABLE,
 } from './devices.types.js';
 import { DEVICE_ROLE, PENDING_ROLE } from './provisioning.js';
 
@@ -88,7 +92,7 @@ export class EnrollmentService {
 
   /** Records a pending request with a broker identity that may only report its presence. */
   async enroll(dto: EnrollDto): Promise<EnrollmentCredentials> {
-    const { token, deviceId: id, hardware, ...rest } = dto;
+    const { token, deviceId: id, hardware, previousId, ...rest } = dto;
     const facts = {
       ...rest,
       ...(hardware && {
@@ -107,10 +111,26 @@ export class EnrollmentService {
         'Token di registrazione non valido o scaduto: genera un nuovo comando dalla console.',
       );
     }
+    if (previousId !== undefined) {
+      // Final states only: the identity being replaced can never connect again.
+      const previous = await this.prisma.device.findUnique({
+        where: { id: previousId },
+      });
+      if (!previous || previousId === id) {
+        throw new ConflictException(
+          'Questo PC non risulta registrato su questo server: nuova registrazione annullata, nulla è stato modificato.',
+        );
+      }
+      if (!['rejected', 'revoked', 'removed'].includes(previous.enrollment)) {
+        throw new ConflictException(
+          `Questo PC è ancora registrato come ${previous.name}: rimuovilo dalla console (o rifiuta la sua richiesta) prima di registrarlo di nuovo. Nulla è stato modificato.`,
+        );
+      }
+    }
     const existing = await this.prisma.device.findUnique({ where: { id } });
     if (existing && existing.enrollment !== 'pending') {
       throw new ConflictException(
-        'Questa installazione è già stata approvata, rifiutata, revocata o rimossa. Per registrarla di nuovo elimina /var/lib/thinme/credentials.json sul dispositivo ed esegui di nuovo il comando.',
+        'Questa installazione è già stata approvata, rifiutata, revocata o rimossa. Per registrare di nuovo un PC rimosso dalla console, esegui il comando di installazione aggiungendo --nuova-registrazione.',
       );
     }
     const password = randomBytes(24).toString('base64url');
@@ -169,50 +189,50 @@ export class EnrollmentService {
       }
       return this.reassociate(actorId, id, replaces);
     }
-    // Any device with a broker identity can be revoked or removed, also while it is being adopted.
+    // Revoking stays possible while the device is being prepared; removing waits for the preparation's outcome.
     const from: Enrollment[] =
       enrollment === 'revoked'
         ? MANAGED
         : enrollment === 'removed'
-          ? [...MANAGED, 'revoked']
+          ? REMOVABLE
           : ['pending'];
-    const conflict = new ConflictException(
-      'Operazione non consentita nello stato attuale del dispositivo.',
-    );
-    if (!from.includes((await this.devices.get(id)).enrollment)) throw conflict;
     const { client } = this.mqtt;
-    if (enrollment === 'registered') {
-      await dynsec(client, {
-        command: 'modifyClient',
-        username: id,
-        roles: [{ rolename: DEVICE_ROLE }],
-      });
-    } else {
-      // Also disconnects the device. An identity already gone (a retry) is the state we want.
-      await dynsec(client, { command: 'deleteClient', username: id }).catch(
-        (error: unknown) => {
-          if (!String(error).includes('not found')) throw error;
-        },
-      );
-    }
-    await this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.device.updateMany({
-        where: { id, enrollment: { in: from } },
-        // Without an identity it cannot connect; its will is refused, so set offline here.
-        data:
-          enrollment === 'registered'
-            ? { enrollment }
-            : {
-                enrollment,
-                presence: 'offline',
-                presenceChangedAt: new Date(),
-              },
-      });
-      if (count === 0) throw conflict;
-      await tx.auditEvent.create({
-        data: { actorId, action: `device.${enrollment}`, targetId: id },
-      });
-    });
+    await this.prisma.$transaction(
+      async (tx) => {
+        const [device] = await lockDevices(tx, [id]);
+        if (!from.includes(device!.enrollment)) {
+          throw new ConflictException(
+            'Operazione non consentita nello stato attuale del dispositivo.',
+          );
+        }
+        if (enrollment === 'registered') {
+          await dynsec(client, {
+            command: 'modifyClient',
+            username: id,
+            roles: [{ rolename: DEVICE_ROLE }],
+          });
+        } else {
+          // Also disconnects the device. An identity already gone (a retry) is the state we want.
+          await deleteBrokerClient(client, id);
+        }
+        await tx.device.update({
+          where: { id },
+          // Without an identity it cannot connect; its will is refused, so set offline here.
+          data:
+            enrollment === 'registered'
+              ? { enrollment }
+              : {
+                  enrollment,
+                  presence: 'offline',
+                  presenceChangedAt: new Date(),
+                },
+        });
+        await tx.auditEvent.create({
+          data: { actorId, action: `device.${enrollment}`, targetId: id },
+        });
+      },
+      { timeout: BROKER_TX_MS },
+    );
     this.devices.changed(id);
     if (enrollment === 'registered') await this.config.sync();
     // Its viewers lose access now: the device can no longer be told to stop sharing.
@@ -232,78 +252,104 @@ export class EnrollmentService {
     id: string,
     oldId: string,
   ): Promise<void> {
-    const [device, old] = await Promise.all(
-      [id, oldId].map((where) =>
-        this.prisma.device.findUnique({ where: { id: where } }),
-      ),
-    );
-    if (!device || !old)
-      throw new NotFoundException('Dispositivo non trovato.');
-    const conflict = new ConflictException(
-      'Riassociazione non più possibile: la richiesta o il dispositivo sono cambiati. Aggiorna e riprova.',
-    );
-    if (device.enrollment !== 'pending' || !MANAGED.includes(old.enrollment)) {
-      throw conflict;
-    }
-    if (old.presence !== 'offline') {
-      throw new ConflictException(
-        `${old.name} risulta ${old.presence === 'online' ? 'online' : 'in uno stato sconosciuto'}: si sostituisce solo un dispositivo offline. Se sono due computer diversi, adotta la richiesta come nuovo dispositivo.`,
-      );
-    }
     const { client } = this.mqtt;
-    await dynsec(client, { command: 'deleteClient', username: oldId }).catch(
-      (error: unknown) => {
-        if (!String(error).includes('not found')) throw error;
-      },
-    );
-    await dynsec(client, {
-      command: 'modifyClient',
-      username: id,
-      roles: [{ rolename: DEVICE_ROLE }],
-    });
+    let promoted = false;
     try {
-      await this.prisma.$transaction(async (tx) => {
-        const now = new Date();
-        const removed = await tx.device.updateMany({
-          where: { id: oldId, enrollment: { in: MANAGED } },
-          data: {
-            enrollment: 'removed',
-            presence: 'offline',
-            presenceChangedAt: now,
-          },
-        });
-        const approved = await tx.device.updateMany({
-          where: { id, enrollment: 'pending' },
-          data: {
-            enrollment: 'registered',
-            name: old.name,
-            groupId: old.groupId,
-            overrides: old.overrides ?? {},
-            replacesId: oldId,
-          },
-        });
-        if (removed.count === 0 || approved.count === 0) throw conflict;
-        await tx.auditEvent.createMany({
-          data: [
-            { actorId, action: 'device.removed', targetId: oldId },
-            { actorId, action: 'device.reassociated', targetId: id },
-          ],
-        });
-      });
+      await this.prisma.$transaction(
+        async (tx) => {
+          const devices = await lockDevices(tx, [id, oldId]);
+          const device = devices.find((d) => d.id === id)!;
+          const old = devices.find((d) => d.id === oldId)!;
+          if (
+            device.enrollment !== 'pending' ||
+            !EDITABLE.includes(old.enrollment)
+          ) {
+            throw new ConflictException(
+              'Riassociazione non più possibile: la richiesta o il dispositivo sono cambiati. Aggiorna e riprova.',
+            );
+          }
+          if (old.presence !== 'offline') {
+            throw new ConflictException(
+              `${old.name} risulta ${old.presence === 'online' ? 'online' : 'in uno stato sconosciuto'}: si sostituisce solo un dispositivo offline. Se sono due computer diversi, adotta la richiesta come nuovo dispositivo.`,
+            );
+          }
+          await deleteBrokerClient(client, oldId);
+          await dynsec(client, {
+            command: 'modifyClient',
+            username: id,
+            roles: [{ rolename: DEVICE_ROLE }],
+          });
+          promoted = true;
+          await tx.device.update({
+            where: { id: oldId },
+            data: {
+              enrollment: 'removed',
+              presence: 'offline',
+              presenceChangedAt: new Date(),
+            },
+          });
+          await tx.device.update({
+            where: { id },
+            data: {
+              enrollment: 'registered',
+              name: old.name,
+              groupId: old.groupId,
+              overrides: old.overrides ?? {},
+              replacesId: oldId,
+            },
+          });
+          await tx.auditEvent.createMany({
+            data: [
+              { actorId, action: 'device.removed', targetId: oldId },
+              { actorId, action: 'device.reassociated', targetId: id },
+            ],
+          });
+        },
+        { timeout: BROKER_TX_MS },
+      );
     } catch (error) {
       // Still a request in the database: it must not keep the device role.
-      await dynsec(client, {
-        command: 'modifyClient',
-        username: id,
-        roles: [{ rolename: PENDING_ROLE }],
-      }).catch((revert: unknown) =>
-        this.logger.error(
-          `Pending role not restored for ${id}: ${String(revert)}`,
-        ),
-      );
+      if (promoted) {
+        await dynsec(client, {
+          command: 'modifyClient',
+          username: id,
+          roles: [{ rolename: PENDING_ROLE }],
+        }).catch((revert: unknown) =>
+          this.logger.error(
+            `Pending role not restored for ${id}: ${String(revert)}`,
+          ),
+        );
+      }
       throw error;
     }
     this.devices.changed();
     await this.config.sync();
   }
 }
+
+// A transaction that waits for the broker: up to two Dynamic Security commands of at most 5 s each.
+const BROKER_TX_MS = 15_000;
+
+/**
+ * Locks the devices' rows until the transaction ends, so the state checked is the state changed: lifecycle changes,
+ * adoption, moves and presence updates of these devices wait for it. Locked in id order, against deadlocks.
+ */
+async function lockDevices(
+  tx: Prisma.TransactionClient,
+  ids: string[],
+): Promise<Device[]> {
+  const devices = await tx.$queryRaw<Device[]>`
+    SELECT * FROM "Device" WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE`;
+  if (devices.length !== ids.length) {
+    throw new NotFoundException('Dispositivo non trovato.');
+  }
+  return devices;
+}
+
+/** Deletes a broker identity, which also disconnects it; one already gone (a retry) is the state wanted. */
+const deleteBrokerClient = (client: MqttClient, username: string) =>
+  dynsec(client, { command: 'deleteClient', username }).catch(
+    (error: unknown) => {
+      if (!String(error).includes('not found')) throw error;
+    },
+  );

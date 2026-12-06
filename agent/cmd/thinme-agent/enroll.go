@@ -89,8 +89,10 @@ func collectFacts() (facts, error) {
 }
 
 // enroll registers this installation once. The identity is saved before the request, so a retry
-// (same file) sends the same device ID; a file that already holds a password means nothing to do.
-func enroll(manager *url.URL, path string, stdin io.Reader) error {
+// (same file) sends the same device ID; a file that already holds a password means nothing to do, unless again
+// asks for a new identity (installer --nuova-registrazione): the manager accepts it only if the admin already took
+// the current one out of management, and the current credentials are replaced only once it has.
+func enroll(manager *url.URL, path string, stdin io.Reader, again bool) error {
 	var c credentials
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, &c); err != nil {
@@ -99,11 +101,15 @@ func enroll(manager *url.URL, path string, stdin io.Reader) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	var previousID string
 	if c.Password != "" {
-		fmt.Println("already enrolled as", c.DeviceID)
-		return nil
-	}
-	if c.DeviceID == "" {
+		if !again {
+			fmt.Println("already enrolled as", c.DeviceID)
+			return nil
+		}
+		previousID = c.DeviceID
+		c = credentials{DeviceID: newUUID()}
+	} else if c.DeviceID == "" {
 		c.DeviceID = newUUID()
 		if err := writeJSON(path, c); err != nil {
 			return err
@@ -121,9 +127,10 @@ func enroll(manager *url.URL, path string, stdin io.Reader) error {
 	body, err := json.Marshal(struct {
 		Token        string `json:"token"`
 		DeviceID     string `json:"deviceId"`
+		PreviousID   string `json:"previousId,omitempty"`
 		AgentVersion string `json:"agentVersion"`
 		facts
-	}{token, c.DeviceID, version, f})
+	}{token, c.DeviceID, previousID, version, f})
 	if err != nil {
 		return err
 	}

@@ -35,6 +35,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
@@ -58,7 +59,6 @@ import {
   ADOPTABLE,
   ADOPTION,
   adoption,
-  MANAGED,
   RDP_STATE,
   configState,
   configStateKey,
@@ -71,9 +71,11 @@ import type {
 } from '../../../server/src/activities/activities.types';
 import type { ConfigValues } from '../../../server/src/config/config-schema';
 import type { GroupSummary } from '../../../server/src/config/config.types';
-import type {
-  DeviceSummary,
-  Enrollment,
+import {
+  type DeviceSummary,
+  EDITABLE,
+  type Enrollment,
+  REMOVABLE,
 } from '../../../server/src/devices/devices.types';
 import { useLiveDevices } from '../hooks/use-live-devices';
 import type { Identity } from '../providers';
@@ -85,6 +87,7 @@ import {
   DateTime,
   LastSeen,
   PresenceLabel,
+  RenameDialog,
   StaleNotice,
 } from './devices';
 
@@ -200,13 +203,14 @@ export function DeviceShow() {
     pagination: { mode: 'off' },
   }).result.data;
   const [moving, setMoving] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [adopting, setAdopting] = useState(false);
   const [confirming, setConfirming] = useState<Confirmation>();
-  // Rimuovi: any device with a broker identity, and revoked ones still in the list.
+  // The same rules as the list's row menu (#101).
+  const editable =
+    !!access?.can && !!device && EDITABLE.includes(device.enrollment);
   const removable =
-    !!access?.can &&
-    !!device &&
-    [...MANAGED, 'revoked'].includes(device.enrollment);
+    !!access?.can && !!device && REMOVABLE.includes(device.enrollment);
   const [power, setPower] = useState<Power | null>(null);
   const canPower = !!powerAccess?.can && device?.enrollment === 'adopted';
   const sync = useCustomMutation<ActivityRef>();
@@ -276,10 +280,15 @@ export function DeviceShow() {
                       <TooltipContent>Altre azioni</TooltipContent>
                     </Tooltip>
                     <DropdownMenuContent align="end">
-                      {removable && (
-                        <DropdownMenuItem onSelect={() => setMoving(true)}>
-                          Sposta in…
-                        </DropdownMenuItem>
+                      {editable && (
+                        <>
+                          <DropdownMenuItem onSelect={() => setRenaming(true)}>
+                            Rinomina…
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => setMoving(true)}>
+                            Sposta in…
+                          </DropdownMenuItem>
+                        </>
                       )}
                       {canPower &&
                         (Object.keys(POWER) as Power[]).map((type) => (
@@ -290,6 +299,9 @@ export function DeviceShow() {
                             {POWER[type].menu}
                           </DropdownMenuItem>
                         ))}
+                      {removable && (editable || canPower) && (
+                        <DropdownMenuSeparator />
+                      )}
                       {removable && (
                         <DropdownMenuItem
                           variant="destructive"
@@ -398,7 +410,7 @@ export function DeviceShow() {
             </TabsContent>
             {configured && (
               <TabsContent value="configuration" className="mt-2">
-                <DeviceConfiguration id={device.id} readOnly={!access?.can} />
+                <DeviceConfiguration id={device.id} readOnly={!editable} />
               </TabsContent>
             )}
             <TabsContent value="activities" className="mt-2">
@@ -423,6 +435,9 @@ export function DeviceShow() {
               device={device}
               onClose={() => setPower(null)}
             />
+          )}
+          {renaming && (
+            <RenameDialog device={device} onClose={() => setRenaming(false)} />
           )}
           {moving && (
             <MoveDialog

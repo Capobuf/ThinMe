@@ -1,6 +1,7 @@
 #!/bin/sh
 # ThinMe agent installer, run by the console's command: sudo sh thinme-install.sh <manager URL>, token on stdin.
-# Safe to run again: the same installation keeps its identity and is never enrolled twice.
+# Safe to run again: the same installation keeps its identity and is never enrolled twice. With --nuova-registrazione
+# a PC the admin removed, revoked or rejected asks for a new identity; the server refuses while it is still managed.
 set -eu
 
 fail() {
@@ -9,6 +10,12 @@ fail() {
 }
 
 manager=${1:-}
+again=
+case ${2:-} in
+'') ;;
+--nuova-registrazione) again=-new-identity ;;
+*) fail "opzione sconosciuta: $2 (ammessa solo --nuova-registrazione)." ;;
+esac
 case $manager in
 http://* | https://*) ;;
 *) fail "indirizzo del server mancante o non valido." ;;
@@ -43,13 +50,21 @@ apt-get -qq -o DPkg::Lock::Timeout=300 update ||
 apt-get -qq -y -o DPkg::Lock::Timeout=300 install --reinstall "$tmp/thinme-agent.deb" >/dev/null ||
 	fail "installazione del pacchetto o delle sue dipendenze non riuscita: registrazione non eseguita."
 
+enrolled=
+grep -qs '"password":"[^"]' /var/lib/thinme/credentials.json && [ -z "$again" ] && enrolled=1
 install -d -m 0755 /etc/thinme
 printf 'THINME_MANAGER=%s\n' "$manager" >/etc/thinme/agent.env
-printf '%s\n' "$token" | thinme-agent -manager "$manager" -enroll /var/lib/thinme/credentials.json
+# $again is empty or a single flag: left unquoted so that an empty one adds no argument.
+printf '%s\n' "$token" | thinme-agent -manager "$manager" -enroll /var/lib/thinme/credentials.json $again ||
+	fail "registrazione non eseguita: le credenziali attuali restano invariate."
 systemctl daemon-reload
 systemctl enable --quiet thinme-agent
 systemctl restart thinme-agent
 case $manager in
 http://*) echo "ThinMe: attenzione, con http:// il traffico verso il server non è cifrato." ;;
 esac
-echo "ThinMe: agent installato. Approva la richiesta nella console, in Dispositivi › Richieste."
+if [ -n "$enrolled" ]; then
+	echo "ThinMe: agent aggiornato, il dispositivo conserva la sua identità. Se era stato rimosso dalla console, per registrarlo di nuovo esegui il comando aggiungendo --nuova-registrazione."
+else
+	echo "ThinMe: agent installato. Adotta la richiesta nella console, in Dispositivi."
+fi

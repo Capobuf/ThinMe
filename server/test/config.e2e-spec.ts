@@ -389,7 +389,7 @@ describe('groups, profiles and effective configuration', () => {
     await send('patch', `groups/${a}`, { name: 'A2' }).expect(204);
   });
 
-  it('configures a device when it is approved and lets a revoked one leave its group', async () => {
+  it('configures a device when it is approved; a revoked one leaves its deleted group for the root', async () => {
     await save(`groups/${ROOT_GROUP_ID}`, {
       policyMode: 'ASSIGN',
       profileId: pUffici,
@@ -405,12 +405,16 @@ describe('groups, profiles and effective configuration', () => {
     const group = await createGroup('Dismessi', ROOT_GROUP_ID);
     await save(`devices/${deviceId}/configuration`, { groupId: group });
     await setEnrollment(app, admin, deviceId, 'revoked').expect(200);
-    await send('delete', `groups/${group}`).expect(409);
-    const moved = await save(`devices/${deviceId}/configuration`, {
-      groupId: ROOT_GROUP_ID,
-    });
-    expect(moved.devices).toEqual([]); // a revoked device gets no configuration
+    // History only: neither moved nor customised, also through the API.
+    for (const body of [{ groupId: ROOT_GROUP_ID }, { overrides: {} }]) {
+      await send(
+        'post',
+        `devices/${deviceId}/configuration/preview`,
+        body,
+      ).expect(409);
+    }
     await send('delete', `groups/${group}`).expect(204);
+    expect((await stored(deviceId)).groupId).toBe(ROOT_GROUP_ID);
     await send('post', `devices/${ROOT_GROUP_ID}/configuration/preview`, {
       overrides: {},
     }).expect(404);

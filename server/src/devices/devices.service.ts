@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -15,15 +16,16 @@ import { validateStatusMessage } from '../protocol.js';
 import type { Device, Prisma } from '../generated/prisma/client.js';
 import type { ConfigValues } from '../config/config-schema.js';
 import type { NamedRef } from '../config/config.types.js';
-import type {
-  AssistSummary,
-  DeviceLogsSummary,
-  DeviceSummary,
-  Hardware,
-  Inventory,
-  LogEntry,
-  RdpStatus,
-  StatusLogs,
+import {
+  type AssistSummary,
+  type DeviceLogsSummary,
+  type DeviceSummary,
+  EDITABLE,
+  type Hardware,
+  type Inventory,
+  type LogEntry,
+  type RdpStatus,
+  type StatusLogs,
 } from './devices.types.js';
 import { DEVICE_ROLE, ensureRoles, PENDING_ROLE } from './provisioning.js';
 
@@ -190,6 +192,28 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       select: { id: true, name: true },
     });
     return devices.map((device) => summary(device, tree, operators));
+  }
+
+  /** Rinomina: only the name shown in ThinMe; hostname, identity and configuration stay, nothing is sent. */
+  async rename(actorId: string, id: string, name: string): Promise<void> {
+    const device = await this.prisma.device.findUnique({ where: { id } });
+    if (!device) throw new NotFoundException('Dispositivo non trovato.');
+    if (device.name === name) return;
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.device.updateMany({
+        where: { id, enrollment: { in: EDITABLE } },
+        data: { name },
+      });
+      if (count === 0) {
+        throw new ConflictException(
+          'Il dispositivo non si può rinominare nello stato attuale.',
+        );
+      }
+      await tx.auditEvent.create({
+        data: { actorId, action: 'device.rename', targetId: id },
+      });
+    });
+    this.changed(id);
   }
 
   changed(id?: string): void {
@@ -534,7 +558,7 @@ export function sameHardware(a: Hardware | null, b: Hardware | null): boolean {
 
 /**
  * A request moves into a device's row only when the match is unique both ways: exactly one managed device has
- * its hardware, that device is offline and no other request matches it. Anything else (clones, a device still
+ * its hardware, that device is offline and not being prepared, and no other request matches it. Anything else (clones, a device still
  * online or unknown, several candidates, no usable hardware) stays a separate request for the admin to resolve.
  */
 export function withReplacements(devices: DeviceSummary[]): DeviceSummary[] {
@@ -545,7 +569,11 @@ export function withReplacements(devices: DeviceSummary[]): DeviceSummary[] {
     const same = managed.filter((d) =>
       sameHardware(d.hardware, request.hardware),
     );
-    if (same.length === 1 && same[0]!.presence === 'offline') {
+    if (
+      same.length === 1 &&
+      same[0]!.presence === 'offline' &&
+      EDITABLE.includes(same[0]!.enrollment)
+    ) {
       requests.set(same[0]!, [...(requests.get(same[0]!) ?? []), request]);
     }
   }
