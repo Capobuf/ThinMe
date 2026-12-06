@@ -19,7 +19,7 @@ P0 integrata su develop, commit `72dcac7`: [PR #77](https://github.com/Capobuf/T
 
 | Punto | Stato e azione |
 |---|---|
-| Installer e versione DEB | Da sistemare prima o durante la preparazione richiesta dal maintainer: `agent/packaging/control` e `install.sh` non installano Remmina/plugin RDP mancanti; Compose/CI richiamano package.sh 0.1.0, le prove riportano agent 0.5.0. Verificare codice corrente prima di aprire un fix mirato; #53 è il packaging definitivo, #76 la validazione su richiesta. Nessun sistema di distribuzione software necessario ora. |
+| Installer e versione DEB | [#90](https://github.com/Capobuf/ThinMe/issues/90): versione unica in `agent/VERSION` (0.8.1), dipendenze nel DEB risolte da APT, reinstallazione con lo stesso manager conserva identità e configurazione. Provato in container Ubuntu 26.04 pulito; installazione su Ubuntu Desktop reale NOT RUN, la fa il maintainer (#76). Firma, aggiornamenti e packaging definitivo restano in #53. |
 | Interfaccia premium | #80 ([PR #87](https://github.com/Capobuf/ThinMe/pull/87)) e #81 ([PR #88](https://github.com/Capobuf/ThinMe/pull/88)) su develop: validazione visiva del maintainer sullo stack dev da fare. #82 e #83 partono dopo la valutazione. |
 | Interfaccia web | [#67](https://github.com/Capobuf/ThinMe/issues/67): bozza persa con Indietro, colonna Attività ridondante, retry su 404; correggere se ancora presenti. |
 | Log essenziali | [#41](https://github.com/Capobuf/ThinMe/issues/41): scheda Log su richiesta (ultimo snapshot redatto, admin/tecnico). Validazione del maintainer sullo stack dev da fare; storico/live in #42, debug in #43. |
