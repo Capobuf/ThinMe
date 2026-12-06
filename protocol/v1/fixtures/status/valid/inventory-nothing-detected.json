@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "messageId": "9e4a6c8d-3f5b-4a7c-8d9e-1f2a3b4c5d6f",
+  "type": "status.inventory",
+  "timestamp": "2026-12-06T10:00:00Z",
+  "payload": {
+    "vendor": null,
+    "model": null,
+    "serial": null,
+    "cpuModel": null,
+    "cpuCores": null,
+    "cpuThreads": null,
+    "memoryBytes": null,
+    "kernel": null,
+    "bootedAt": null,
+    "rootFilesystem": null,
+    "disks": null,
+    "interfaces": null,
+    "gateway": null,
+    "dns": null
+  }
+}

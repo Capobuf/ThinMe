@@ -28,7 +28,8 @@
         "device.shutdown",
         "agent.restart",
         "assist.open",
-        "assist.close"
+        "assist.close",
+        "inventory.refresh"
       ]
     },
     "commandId": {
@@ -73,7 +74,7 @@
       }
     },
     {
-      "description": "Reboot, shutdown and agent restart with systemd: no configuration revision. device.reboot succeeds from the next boot (the server checks the new bootId), device.shutdown once systemd accepted the poweroff, agent.restart from the new agent process (the server checks the new sessionId). assist.close ends a remote assistance session (SPEC 07.4).",
+      "description": "Reboot, shutdown and agent restart with systemd: no configuration revision. device.reboot succeeds from the next boot (the server checks the new bootId), device.shutdown once systemd accepted the poweroff, agent.restart from the new agent process (the server checks the new sessionId). assist.close ends a remote assistance session (SPEC 07.4). inventory.refresh sends a new status.inventory, then succeeds.",
       "if": {
         "properties": {
           "type": {
@@ -81,7 +82,8 @@
               "device.reboot",
               "device.shutdown",
               "agent.restart",
-              "assist.close"
+              "assist.close",
+              "inventory.refresh"
             ]
           }
         }

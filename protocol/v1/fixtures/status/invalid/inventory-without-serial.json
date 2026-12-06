@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "messageId": "9e4a6c8d-3f5b-4a7c-8d9e-1f2a3b4c5d70",
+  "type": "status.inventory",
+  "timestamp": "2026-12-06T10:00:00Z",
+  "payload": {
+    "vendor": "LENOVO",
+    "model": "ThinkCentre M70q",
+    "cpuModel": "Intel(R) Core(TM) i3-10100T CPU @ 3.00GHz",
+    "cpuCores": 4,
+    "cpuThreads": 8,
+    "memoryBytes": 8226963456,
+    "kernel": "7.0.0-14-generic",
+    "bootedAt": "2026-12-06T08:12:03Z",
+    "rootFilesystem": {
+      "sizeBytes": 250059350016,
+      "availableBytes": 201326592000
+    },
+    "disks": [
+      {
+        "name": "nvme0n1",
+        "model": "SAMSUNG MZVLB256HBHQ",
+        "sizeBytes": 256060514304,
+        "rotational": false,
+        "transport": "nvme"
+      }
+    ],
+    "interfaces": [
+      {
+        "name": "enp1s0",
+        "mac": "52:54:00:12:34:56",
+        "state": "up",
+        "addresses": ["192.0.2.10/24", "2001:db8::10/64"]
+      },
+      {
+        "name": "wlp2s0",
+        "mac": "52:54:00:12:34:57",
+        "state": "down",
+        "addresses": []
+      }
+    ],
+    "gateway": "192.0.2.1",
+    "dns": ["192.0.2.1"]
+  }
+}

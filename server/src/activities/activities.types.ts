@@ -7,7 +7,8 @@ export type ActivityType =
   | 'shutdown'
   | 'agent_restart'
   | 'assist_open'
-  | 'assist_close';
+  | 'assist_close'
+  | 'inventory_refresh';
 export type TargetState =
   | 'queued'
   | 'dispatched'

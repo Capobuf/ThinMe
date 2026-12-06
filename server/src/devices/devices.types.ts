@@ -18,6 +18,39 @@ export type RdpStatus = {
   lastError?: { code: string; at: string };
 };
 
+/** Hardware and network snapshot (status.schema.json, status.inventory): null = not detected. */
+export type Inventory = {
+  vendor: string | null;
+  model: string | null;
+  serial: string | null;
+  cpuModel: string | null;
+  cpuCores: number | null;
+  cpuThreads: number | null;
+  memoryBytes: number | null;
+  kernel: string | null;
+  bootedAt: string | null;
+  rootFilesystem: { sizeBytes: number; availableBytes: number } | null;
+  disks:
+    | {
+        name: string;
+        model: string | null;
+        sizeBytes: number;
+        rotational: boolean | null;
+        transport: string | null;
+      }[]
+    | null;
+  interfaces:
+    | {
+        name: string;
+        mac: string | null;
+        state: string | null;
+        addresses: string[];
+      }[]
+    | null;
+  gateway: string | null;
+  dns: string[] | null;
+};
+
 export type Enrollment =
   | 'pending'
   | 'registered'
@@ -61,6 +94,8 @@ export class DeviceSummary {
   pendingLogout!: boolean;
   /** Last RDP session state reported by the agent, with the server time it arrived; null = none yet. */
   rdp!: (RdpStatus & { receivedAt: string }) | null;
+  /** Latest inventory snapshot, with the server time it arrived; null = none yet (agents before 0.6). */
+  inventory!: (Inventory & { receivedAt: string }) | null;
   assist!: AssistSummary;
 }
 

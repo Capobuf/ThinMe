@@ -18,6 +18,7 @@ import type { NamedRef } from '../config/config.types.js';
 import type {
   AssistSummary,
   DeviceSummary,
+  Inventory,
   RdpStatus,
 } from './devices.types.js';
 import { DEVICE_ROLE, ensureRoles, PENDING_ROLE } from './provisioning.js';
@@ -31,7 +32,8 @@ const CONNECTED: Device['enrollment'][] = [
   'adopted',
   'failed',
 ];
-const MAX_STATUS_BYTES = 16 * 1024;
+// An inventory with many interfaces is the largest status message.
+const MAX_STATUS_BYTES = 64 * 1024;
 const RESYNC_DELAY_MS = 5_000;
 // The device's assistance session not ended yet, for its summary.
 const WITH_SESSION = {
@@ -187,6 +189,10 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       await this.applyRdp(deviceId, message.payload);
       return;
     }
+    if (message.type === 'status.inventory') {
+      await this.applyInventory(deviceId, message.payload);
+      return;
+    }
     // Retained status may predate a broker restart: it never sets presence, reconcile() does.
     if (retained && message.type === 'status.offline') return;
     const now = new Date();
@@ -247,6 +253,20 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     const { count } = await this.prisma.device.updateMany({
       where: { id: deviceId, enrollment: { in: ['adopting', 'adopted'] } },
       data: { rdp: { ...rdp, receivedAt: new Date().toISOString() } },
+    });
+    if (count > 0) this.changed(deviceId);
+  }
+
+  /** Only the latest snapshot is kept: no history, no change detection. */
+  private async applyInventory(
+    deviceId: string,
+    inventory: Inventory,
+  ): Promise<void> {
+    const { count } = await this.prisma.device.updateMany({
+      where: { id: deviceId, enrollment: { in: CONNECTED } },
+      data: {
+        inventory: { ...inventory, receivedAt: new Date().toISOString() },
+      },
     });
     if (count > 0) this.changed(deviceId);
   }
@@ -345,6 +365,7 @@ const summary = (
   pendingReboot: device.pendingReboot,
   pendingLogout: device.pendingLogout,
   rdp: device.rdp as DeviceSummary['rdp'],
+  inventory: device.inventory as DeviceSummary['inventory'],
   assist: assistSummary(device, operators),
 });
 

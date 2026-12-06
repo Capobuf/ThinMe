@@ -137,6 +137,21 @@ export class DevicesController {
     return this.activities.power(request.session!.user.id, id, 'agent_restart');
   }
 
+  /** Aggiorna inventario: one adopted, online device; succeeded once the agent sent a new snapshot. */
+  @Roles('admin', 'technician')
+  @Post('devices/:id/inventory-refresh')
+  @HttpCode(202)
+  inventoryRefresh(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ActivityRef> {
+    return this.activities.power(
+      request.session!.user.id,
+      id,
+      'inventory_refresh',
+    );
+  }
+
   /**
    * Assistenza: shares the operativo's session with GNOME Remote Desktop, if the device's configuration allows
    * it; the outcome arrives with the activity.

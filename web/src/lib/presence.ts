@@ -120,6 +120,7 @@ export const ACTIVITY_TYPE: Record<ActivityType, string> = {
   agent_restart: 'Riavvio dell’agent',
   assist_open: 'Apertura assistenza',
   assist_close: 'Chiusura assistenza',
+  inventory_refresh: 'Aggiornamento inventario',
 };
 
 export const TARGET_STATE: Record<TargetState, string> = {

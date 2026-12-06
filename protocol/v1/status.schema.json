@@ -6,7 +6,14 @@
   "properties": {
     "schemaVersion": { "const": 1 },
     "messageId": { "type": "string", "format": "uuid" },
-    "type": { "enum": ["status.hello", "status.offline", "status.rdp"] },
+    "type": {
+      "enum": [
+        "status.hello",
+        "status.offline",
+        "status.rdp",
+        "status.inventory"
+      ]
+    },
     "timestamp": { "type": "string", "format": "date-time" },
     "payload": { "type": "object" }
   },
@@ -22,6 +29,10 @@
     {
       "if": { "properties": { "type": { "const": "status.rdp" } } },
       "then": { "properties": { "payload": { "$ref": "#/$defs/rdp" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "status.inventory" } } },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/inventory" } } }
     }
   ],
   "$defs": {
@@ -127,6 +138,186 @@
         }
       },
       "additionalProperties": false
+    },
+    "inventory": {
+      "description": "Latest hardware and network snapshot, from native Linux sources (DMI, /proc, lsblk, the kernel's interfaces). Sent at every connection and on inventory.refresh, never retained; the server keeps only the latest. null = not detected, never guessed.",
+      "type": "object",
+      "required": [
+        "vendor",
+        "model",
+        "serial",
+        "cpuModel",
+        "cpuCores",
+        "cpuThreads",
+        "memoryBytes",
+        "kernel",
+        "bootedAt",
+        "rootFilesystem",
+        "disks",
+        "interfaces",
+        "gateway",
+        "dns"
+      ],
+      "properties": {
+        "vendor": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "model": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "serial": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "cpuModel": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "cpuCores": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Physical cores."
+        },
+        "cpuThreads": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Logical CPUs."
+        },
+        "memoryBytes": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Total RAM (MemTotal)."
+        },
+        "kernel": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "bootedAt": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "rootFilesystem": {
+          "description": "Filesystem mounted on /.",
+          "type": ["object", "null"],
+          "required": ["sizeBytes", "availableBytes"],
+          "properties": {
+            "sizeBytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "availableBytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "disks": {
+          "description": "Whole disks (lsblk TYPE disk); null = not detected.",
+          "type": ["array", "null"],
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "model",
+              "sizeBytes",
+              "rotational",
+              "transport"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "model": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "sizeBytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "rotational": {
+                "type": ["boolean", "null"]
+              },
+              "transport": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 32
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "interfaces": {
+          "description": "Network interfaces but loopback; null = not detected.",
+          "type": ["array", "null"],
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": ["name", "mac", "state", "addresses"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "mac": {
+                "type": ["string", "null"],
+                "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5,19}$"
+              },
+              "state": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 32,
+                "description": "Kernel operstate: up, down, dormant, unknown..."
+              },
+              "addresses": {
+                "description": "Global addresses in CIDR notation.",
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 64
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "gateway": {
+          "description": "IPv4 default gateway.",
+          "type": ["string", "null"],
+          "format": "ipv4"
+        },
+        "dns": {
+          "description": "DNS servers in use; null = not detected.",
+          "type": ["array", "null"],
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "anyOf": [
+              {
+                "format": "ipv4"
+              },
+              {
+                "format": "ipv6"
+              }
+            ]
+          }
+        }
+      }
     }
   }
 }
