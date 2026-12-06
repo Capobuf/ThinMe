@@ -117,6 +117,7 @@ export function Users() {
         id: 'name',
         accessorKey: 'name',
         header: 'Nome',
+        enableHiding: false,
         size: 300,
         cell: ({ row }) => (
           <div className="flex items-center gap-3">
@@ -198,6 +199,7 @@ export function Users() {
         }
       />
       <DataTable
+        id="users"
         table={table}
         toolbar={
           <DataTableSearch

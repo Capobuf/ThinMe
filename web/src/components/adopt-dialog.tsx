@@ -81,7 +81,8 @@ export function AdoptDialog({
       description="Il dispositivo diventa a uso esclusivo ThinMe: riceve gli account e la configurazione del profilo, poi si riavvia."
       action="Adotta"
       destructive
-      className="sm:max-w-3xl"
+      // Fixed height: switching the editor's sections must not resize the dialog.
+      className="h-[min(85vh,56rem)] sm:max-w-3xl"
       pending={mutation.isPending}
       disabled={!ready || !confirmed || !name.trim()}
       error={error}

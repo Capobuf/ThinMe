@@ -50,6 +50,7 @@ export function Profiles() {
       {
         id: 'name',
         header: 'Nome',
+        enableHiding: false,
         size: 360,
         cell: ({ row }) => (
           <div className="flex flex-col">
@@ -155,6 +156,7 @@ export function Profiles() {
       />
       <StaleNotice live={live} />
       <DataTable
+        id="profiles"
         table={table}
         paginated={false}
         empty="Nessun profilo. Un profilo è la configurazione che si assegna ai gruppi di dispositivi."

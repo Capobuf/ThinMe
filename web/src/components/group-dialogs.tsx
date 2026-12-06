@@ -60,7 +60,7 @@ export function FormDialog({
   error?: HttpError | null;
   onSubmit: () => void;
   onClose: () => void;
-  /** Of the dialog, e.g. a wider one for the configuration editor. */
+  /** Of the dialog, e.g. a wider one with a fixed height for the configuration editor. */
   className?: string;
   children?: ReactNode;
 }) {
@@ -71,6 +71,8 @@ export function FormDialog({
       >
         <form
           noValidate
+          // Fills a dialog given a fixed height, so the footer stays at its bottom.
+          className="flex flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             onSubmit();
@@ -82,7 +84,7 @@ export function FormDialog({
               <DialogDescription>{description}</DialogDescription>
             )}
           </DialogHeader>
-          <FieldGroup>
+          <FieldGroup className="flex-1">
             {children}
             <SaveError error={error ?? undefined} />
           </FieldGroup>
@@ -257,7 +259,8 @@ export function ConfigureGroupDialog({
         pending={pending}
         disabled={incomplete}
         error={error}
-        className="sm:max-w-5xl"
+        // Fixed height: switching the editor's sections must not resize the dialog.
+        className="h-[min(85vh,56rem)] sm:max-w-5xl"
         onSubmit={() =>
           void save({
             policyMode,

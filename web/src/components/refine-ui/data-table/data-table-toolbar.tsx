@@ -1,4 +1,4 @@
-import { PlusCircle, Search, X } from 'lucide-react';
+import { ListFilter, Search, X } from 'lucide-react';
 import type { ComponentProps } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
@@ -30,73 +33,119 @@ export function DataTableSearch({
 }
 
 type FilterOption = { value: string; label: string; count: number };
-
-/** One multiple-choice filter of a list: options with their counts, the choice shown on the button. */
-export function DataTableFilter({
-  title,
-  options,
-  selected,
-  onChange,
-}: {
+export type Filter = {
+  id: string;
   title: string;
   options: FilterOption[];
   selected: string[];
-  onChange: (values: string[]) => void;
+};
+
+/**
+ * All the filters of a list behind one Filtri button (UI.md §4.2): one submenu each, options with their counts;
+ * the active ones stay visible beside it, each removable.
+ */
+export function DataTableFilters({
+  filters,
+  onChange,
+}: {
+  filters: Filter[];
+  onChange: (id: string, values: string[]) => void;
 }) {
-  const chosen = options.filter((option) => selected.includes(option.value));
+  const active = filters.filter((filter) => filter.selected.length > 0);
+  const total = active.reduce((sum, f) => sum + f.selected.length, 0);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          className={cn(chosen.length === 0 && 'border-dashed')}
-        >
-          <PlusCircle aria-hidden />
-          {title}
-          {chosen.length > 0 && (
-            <Badge
-              variant="secondary"
-              className="-mr-1 rounded-sm bg-primary/10 px-1.5 text-primary"
-            >
-              {chosen.length === 1
-                ? chosen[0].label
-                : `${chosen.length} selezionati`}
-            </Badge>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="sm">
+            <ListFilter aria-hidden />
+            Filtri
+            {total > 0 && (
+              <Badge
+                variant="secondary"
+                className="-mr-1 h-4.5 min-w-4.5 rounded-sm bg-primary/10 px-1 text-primary tabular-nums"
+              >
+                {total}
+              </Badge>
+            )}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-48">
+          {filters.map((filter) => (
+            <DropdownMenuSub key={filter.id}>
+              <DropdownMenuSubTrigger>
+                {filter.title}
+                {filter.selected.length > 0 && (
+                  <span className="ml-auto text-xs text-primary tabular-nums">
+                    {filter.selected.length}
+                  </span>
+                )}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="min-w-52">
+                {filter.options.length === 0 && (
+                  <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                    Nessun valore
+                  </p>
+                )}
+                {filter.options.map((option) => (
+                  <DropdownMenuCheckboxItem
+                    key={option.value}
+                    checked={filter.selected.includes(option.value)}
+                    // Stay open: several values are usually picked in a row.
+                    onSelect={(event) => event.preventDefault()}
+                    onCheckedChange={(on) =>
+                      onChange(
+                        filter.id,
+                        on
+                          ? [...filter.selected, option.value]
+                          : filter.selected.filter((v) => v !== option.value),
+                      )
+                    }
+                  >
+                    {option.label}
+                    <span className="ml-auto pl-4 text-xs text-muted-foreground tabular-nums">
+                      {option.count}
+                    </span>
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ))}
+          {total > 0 && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => active.forEach((f) => onChange(f.id, []))}
+              >
+                Rimuovi tutti i filtri
+              </DropdownMenuItem>
+            </>
           )}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-auto min-w-52">
-        {options.map((option) => (
-          <DropdownMenuCheckboxItem
-            key={option.value}
-            checked={selected.includes(option.value)}
-            // Stay open: several values are usually picked in a row.
-            onSelect={(event) => event.preventDefault()}
-            onCheckedChange={(on) =>
-              onChange(
-                on
-                  ? [...selected, option.value]
-                  : selected.filter((value) => value !== option.value),
-              )
-            }
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {active.map((filter) => {
+        const labels = filter.options
+          .filter((option) => filter.selected.includes(option.value))
+          .map((option) => option.label);
+        return (
+          <span
+            key={filter.id}
+            className="inline-flex h-7 max-w-64 items-center gap-1 rounded-md border bg-muted/40 pl-2 text-xs animate-in fade-in-0 zoom-in-98 duration-control"
           >
-            {option.label}
-            <span className="ml-auto pl-4 text-xs text-muted-foreground tabular-nums">
-              {option.count}
-            </span>
-          </DropdownMenuCheckboxItem>
-        ))}
-        {chosen.length > 0 && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => onChange([])}>
-              Rimuovi filtro
-            </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+            <span className="text-muted-foreground">{filter.title}:</span>
+            <span className="truncate font-medium">{labels.join(', ')}</span>
+            <button
+              type="button"
+              aria-label={`Rimuovi filtro ${filter.title}`}
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+              onClick={() => onChange(filter.id, [])}
+            >
+              <X aria-hidden className="size-3.5" />
+            </button>
+          </span>
+        );
+      })}
+    </>
   );
 }
 

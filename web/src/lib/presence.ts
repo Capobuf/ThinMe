@@ -2,6 +2,7 @@ import type {
   ActivitySummary,
   ActivityType,
   TargetState,
+  TargetSummary,
 } from '../../../server/src/activities/activities.types';
 import type {
   DeviceSummary,
@@ -18,6 +19,16 @@ export type Tone =
 export const TONE_TEXT: Partial<Record<Tone, string>> = {
   warning: 'text-warning',
   destructive: 'text-destructive',
+};
+
+/** Dot of a tone (components/status, the activity timeline). */
+export const TONE_DOT: Record<Tone, string> = {
+  success: 'bg-success ring-success/15',
+  warning: 'bg-warning ring-warning/15',
+  destructive: 'bg-destructive ring-destructive/15',
+  primary: 'bg-primary ring-primary/15',
+  neutral: 'bg-muted-foreground/50 ring-transparent',
+  unknown: 'border border-muted-foreground/60 ring-transparent',
 };
 
 /** Presence labels (UI.md §6.2): only Online is coloured; Offline is neutral, never an error. */
@@ -177,3 +188,40 @@ export const PHASE: Record<string, string> = {
 /** Who asked for an activity; none means the server itself. */
 export const actor = (activity: ActivitySummary) =>
   activity.actor?.name ?? 'Sistema';
+
+const OPEN: TargetState[] = ['queued', 'dispatched', 'accepted', 'running'];
+export const isOpen = (target: TargetSummary) => OPEN.includes(target.state);
+
+export const targetTone = (target: TargetSummary): Tone =>
+  target.state === 'failed' || target.state === 'expired'
+    ? 'destructive'
+    : target.state === 'succeeded'
+      ? 'success'
+      : 'primary';
+
+/** Outcome of an activity over its devices (UI.md §5.12): counts, "con errori" when outcomes are mixed. */
+export function activityOutcome(targets: TargetSummary[]): {
+  label: string;
+  tone: Tone;
+  detail: string;
+} {
+  const open = targets.filter(isOpen).length;
+  const succeeded = targets.filter((t) => t.state === 'succeeded').length;
+  const failed = targets.length - open - succeeded;
+  const [label, tone]: [string, Tone] =
+    open > 0
+      ? ['In corso', 'primary']
+      : failed === 0
+        ? ['Completata', 'success']
+        : succeeded === 0
+          ? ['Fallita', 'destructive']
+          : ['Completata con errori', 'warning'];
+  const detail = [
+    open > 0 && `${open} in corso`,
+    succeeded > 0 && `${succeeded} completate`,
+    failed > 0 && `${failed} non riuscite`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return { label, tone, detail };
+}

@@ -2,6 +2,7 @@ import type { BaseRecord, HttpError } from '@refinedev/core';
 import type { UseTableReturnType } from '@refinedev/react-table';
 import { flexRender } from '@tanstack/react-table';
 import type { ReactNode } from 'react';
+import { DataTableColumns } from '@/components/refine-ui/data-table/data-table-columns';
 import { DataTablePagination } from '@/components/refine-ui/data-table/data-table-pagination';
 import { DataTableSorter } from '@/components/refine-ui/data-table/data-table-sorter';
 import { Button } from '@/components/ui/button';
@@ -23,6 +24,8 @@ type DataTableProps<TData extends BaseRecord> = {
   paginated?: boolean;
   /** Search, filters and their reset, in the panel above the rows. */
   toolbar?: ReactNode;
+  /** Keeps the columns chosen in the header menu, per list, in this browser. */
+  id?: string;
 };
 
 // First load only: a refetch (SSE, filters) keeps the rows on screen.
@@ -34,8 +37,10 @@ export function DataTable<TData extends BaseRecord>({
   empty,
   paginated = true,
   toolbar,
+  id,
 }: DataTableProps<TData>) {
   const {
+    reactTable,
     reactTable: { getHeaderGroups, getRowModel, getVisibleLeafColumns },
     refineCore: {
       tableQuery,
@@ -48,6 +53,12 @@ export function DataTable<TData extends BaseRecord>({
   } = table;
   const columns = getVisibleLeafColumns();
   const rows = getRowModel().rows;
+  // The columns menu sits in the row actions' header; a list without them gets a narrow column for it.
+  const menuColumn = columns.some((column) => column.id === 'actions')
+    ? 'actions'
+    : undefined;
+  const menu = <DataTableColumns table={reactTable} id={id} />;
+  const span = columns.length + (menuColumn ? 0 : 1);
 
   return (
     <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card shadow-xs">
@@ -75,7 +86,15 @@ export function DataTable<TData extends BaseRecord>({
                     }
                     className="h-9 px-3 text-xs font-medium text-muted-foreground first:pl-4 last:pr-4"
                   >
-                    {header.isPlaceholder ? null : header.column.getCanSort() ? (
+                    {header.column.id === menuColumn ? (
+                      <div className="flex justify-end">
+                        {flexRender(
+                          header.column.columnDef.header,
+                          header.getContext(),
+                        )}
+                        {menu}
+                      </div>
+                    ) : header.isPlaceholder ? null : header.column.getCanSort() ? (
                       <DataTableSorter column={header.column}>
                         {flexRender(
                           header.column.columnDef.header,
@@ -91,6 +110,11 @@ export function DataTable<TData extends BaseRecord>({
                   </TableHead>
                 );
               })}
+              {!menuColumn && (
+                <TableHead className="h-9 w-12 pr-2 text-right">
+                  {menu}
+                </TableHead>
+              )}
             </TableRow>
           ))}
         </TableHeader>
@@ -110,12 +134,13 @@ export function DataTable<TData extends BaseRecord>({
                     <Skeleton className="h-3.5 w-2/3" />
                   </TableCell>
                 ))}
+                {!menuColumn && <TableCell />}
               </TableRow>
             ))
           ) : tableQuery.isError ? (
             <TableRow className="hover:bg-transparent">
               <TableCell
-                colSpan={columns.length}
+                colSpan={span}
                 role="alert"
                 className="py-10 text-center whitespace-normal"
               >
@@ -155,12 +180,13 @@ export function DataTable<TData extends BaseRecord>({
                     </div>
                   </TableCell>
                 ))}
+                {!menuColumn && <TableCell />}
               </TableRow>
             ))
           ) : (
             <TableRow className="hover:bg-transparent">
               <TableCell
-                colSpan={columns.length}
+                colSpan={span}
                 className="py-12 text-center whitespace-normal text-muted-foreground"
               >
                 {empty}
