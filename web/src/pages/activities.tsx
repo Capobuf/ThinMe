@@ -1,4 +1,4 @@
-import { useOne } from '@refinedev/core';
+import { useList, useOne } from '@refinedev/core';
 import { useTable } from '@refinedev/react-table';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useMemo, useState } from 'react';
@@ -17,73 +17,40 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
-import { ACTIVITY_TYPE, PHASE, TARGET_STATE, actor } from '@/lib/presence';
+import {
+  ACTIVITY_TYPE,
+  PHASE,
+  TARGET_STATE,
+  activityOutcome,
+  actor,
+  isOpen,
+  targetTone,
+} from '@/lib/presence';
 import type {
   ActivitySummary,
-  TargetState,
   TargetSummary,
 } from '../../../server/src/activities/activities.types';
 import type { DeviceSummary } from '../../../server/src/devices/devices.types';
 import { useLiveDevices } from '../hooks/use-live-devices';
 import { DateTime, StaleNotice } from './devices';
 
-const OPEN: TargetState[] = ['queued', 'dispatched', 'accepted', 'running'];
-
 /** State of one device's command, with the phase the agent last reported and its error. */
 export function TargetStatus({ target }: { target: TargetSummary }) {
   const phase = target.phase && PHASE[target.phase];
   return (
-    <Status
-      tone={
-        target.state === 'failed' || target.state === 'expired'
-          ? 'destructive'
-          : target.state === 'succeeded'
-            ? 'success'
-            : 'primary'
-      }
-      detail={target.error}
-    >
+    <Status tone={targetTone(target)} detail={target.error}>
       {TARGET_STATE[target.state]}
-      {phase && (OPEN.includes(target.state) || target.error) && ` · ${phase}`}
+      {phase && (isOpen(target) || target.error) && ` · ${phase}`}
     </Status>
   );
 }
 
-/** Outcome of an activity over its devices (UI.md §5.12): counts, "con errori" when outcomes are mixed. */
+/** Outcome of an activity over its devices; one device shows its own state. */
 export function ActivityStatus({ targets }: { targets: TargetSummary[] }) {
   if (targets.length === 1) return <TargetStatus target={targets[0]} />;
-  const count = (states: TargetState[]) =>
-    targets.filter((target) => states.includes(target.state)).length;
-  const open = count(OPEN);
-  const succeeded = count(['succeeded']);
-  const failed = targets.length - open - succeeded;
-  const label =
-    open > 0
-      ? 'In corso'
-      : failed === 0
-        ? 'Completata'
-        : succeeded === 0
-          ? 'Fallita'
-          : 'Completata con errori';
+  const { label, tone, detail } = activityOutcome(targets);
   return (
-    <Status
-      tone={
-        open > 0
-          ? 'primary'
-          : failed === 0
-            ? 'success'
-            : succeeded === 0
-              ? 'destructive'
-              : 'warning'
-      }
-      detail={[
-        open > 0 && `${open} in corso`,
-        succeeded > 0 && `${succeeded} completate`,
-        failed > 0 && `${failed} non riuscite`,
-      ]
-        .filter(Boolean)
-        .join(' · ')}
-    >
+    <Status tone={tone} detail={detail}>
       {label}
     </Status>
   );
@@ -133,6 +100,7 @@ export function ActivityTable({ deviceId }: { deviceId: string | null }) {
       {
         id: 'type',
         header: 'Operazione',
+        enableHiding: false,
         size: 200,
         cell: ({ row, table }) => (
           <button
@@ -205,6 +173,7 @@ export function ActivityTable({ deviceId }: { deviceId: string | null }) {
   return (
     <>
       <DataTable
+        id={deviceId ? 'device-activities' : 'activities'}
         table={table}
         empty={
           deviceId
@@ -212,58 +181,137 @@ export function ActivityTable({ deviceId }: { deviceId: string | null }) {
             : 'Nessuna attività. Adozioni e applicazioni della configurazione compaiono qui.'
         }
       />
-      <Sheet
-        open={!!open}
-        onOpenChange={(isOpen) => !isOpen && setOpenId(undefined)}
-      >
-        <SheetContent className="w-full overflow-y-auto sm:max-w-md">
-          {open && (
-            <>
-              <SheetHeader>
-                <SheetTitle>{ACTIVITY_TYPE[open.type]}</SheetTitle>
-                <SheetDescription>
-                  {actor(open)} · <DateTime value={open.createdAt} />
-                </SheetDescription>
-              </SheetHeader>
-              <div className="flex flex-col gap-4 px-4 pb-4 text-sm">
-                <p className="font-mono text-xs text-muted-foreground">
-                  {open.id}
-                </p>
-                <ul className="flex flex-col divide-y">
-                  {open.targets.map((target) => (
-                    <li key={target.id} className="flex flex-col gap-1 py-3">
-                      <Link
-                        to={`/devices/${target.device.id}`}
-                        className="font-medium hover:underline"
-                      >
-                        {target.device.name}
-                      </Link>
-                      <TargetStatus target={target} />
-                      <span className="text-xs text-muted-foreground">
-                        {target.revision === null
-                          ? 'Nessuna configurazione'
-                          : `Revisione ${target.revision}`}
-                        {target.acceptedAt && (
-                          <>
-                            {' · ricevuta '}
-                            <DateTime value={target.acceptedAt} />
-                          </>
-                        )}
-                        {target.finishedAt && (
-                          <>
-                            {' · conclusa '}
-                            <DateTime value={target.finishedAt} />
-                          </>
-                        )}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </>
-          )}
-        </SheetContent>
-      </Sheet>
+      <ActivitySheet activity={open} onClose={() => setOpenId(undefined)} />
     </>
+  );
+}
+
+/** Detail of one activity (UI.md §5.12): each device's outcome and, for a configuration, which one it carried. */
+export function ActivitySheet({
+  activity,
+  onClose,
+}: {
+  activity?: ActivitySummary;
+  onClose: () => void;
+}) {
+  return (
+    <Sheet open={!!activity} onOpenChange={(isOpen) => !isOpen && onClose()}>
+      <SheetContent className="w-full overflow-y-auto sm:max-w-md">
+        {activity && (
+          <>
+            <SheetHeader className="border-b">
+              <SheetTitle>{ACTIVITY_TYPE[activity.type]}</SheetTitle>
+              <SheetDescription>
+                {actor(activity)} · <DateTime value={activity.createdAt} />
+              </SheetDescription>
+              <div className="pt-1 text-sm">
+                <ActivityStatus targets={activity.targets} />
+              </div>
+            </SheetHeader>
+            <ul className="flex flex-col divide-y px-4 text-sm">
+              {activity.targets.map((target) => (
+                <li key={target.id} className="flex flex-col gap-2 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <Link
+                      to={`/devices/${target.device.id}`}
+                      className="truncate font-medium hover:underline"
+                    >
+                      {target.device.name}
+                    </Link>
+                    <TargetStatus target={target} />
+                  </div>
+                  <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+                    {target.acceptedAt && (
+                      <>
+                        <dt className="text-muted-foreground">Ricevuta</dt>
+                        <dd>
+                          <DateTime value={target.acceptedAt} />
+                        </dd>
+                      </>
+                    )}
+                    {target.finishedAt && (
+                      <>
+                        <dt className="text-muted-foreground">Conclusa</dt>
+                        <dd>
+                          <DateTime value={target.finishedAt} />
+                        </dd>
+                      </>
+                    )}
+                  </dl>
+                  {target.revision !== null && (
+                    <CarriedConfiguration
+                      deviceId={target.device.id}
+                      revision={target.revision}
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="px-4 pb-4 font-mono text-xs text-muted-foreground">
+              {activity.id}
+            </p>
+          </>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/**
+ * The configuration a command carried. The server keeps only its revision, so its content can be shown while
+ * it is still the device's current one; a later change replaces it.
+ */
+function CarriedConfiguration({
+  deviceId,
+  revision,
+}: {
+  deviceId: string;
+  revision: number;
+}) {
+  // The fleet list, already cached by Panoramica and Dispositivi.
+  const device = useList<DeviceSummary>({
+    resource: 'devices',
+    pagination: { mode: 'off' },
+  }).result.data.find((d) => d.id === deviceId);
+  const current = device?.desiredRevision === revision;
+
+  return (
+    <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/30 p-3 text-xs">
+      <p className="flex items-center justify-between gap-2">
+        <span className="font-medium">
+          Configurazione · revisione {revision}
+        </span>
+        {device && (
+          <span className={current ? 'text-success' : 'text-muted-foreground'}>
+            {current ? 'Attuale' : 'Superata'}
+          </span>
+        )}
+      </p>
+      {device &&
+        (current ? (
+          <>
+            <p className="text-muted-foreground">
+              {device.profile
+                ? `Profilo ${device.profile.name}, con le personalizzazioni di gruppo e dispositivo.`
+                : 'Senza profilo.'}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-1 self-start bg-background"
+              asChild
+            >
+              <Link to={`/devices/${deviceId}?tab=configuration`}>
+                Vedi la configurazione
+              </Link>
+            </Button>
+          </>
+        ) : (
+          <p className="text-muted-foreground">
+            Il dispositivo ha ora la revisione {device.desiredRevision}: il
+            contenuto di questa non è più disponibile.
+          </p>
+        ))}
+    </div>
   );
 }

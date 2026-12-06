@@ -7,7 +7,7 @@ import {
   MonitorCog,
   TriangleAlert,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 import {
   ListView,
@@ -29,8 +29,13 @@ import {
   CONFIG_STATE,
   type ConfigState,
   PRESENCE,
-  configStateKey,
+  TARGET_STATE,
+  TONE_DOT,
+  TONE_TEXT,
+  activityOutcome,
   actor,
+  configStateKey,
+  targetTone,
   type Tone,
 } from '@/lib/presence';
 import { cn } from '@/lib/utils';
@@ -41,7 +46,7 @@ import type {
   Presence,
 } from '../../../server/src/devices/devices.types';
 import { useLiveDevices } from '../hooks/use-live-devices';
-import { ActivityStatus } from './activities';
+import { ActivitySheet } from './activities';
 import { DateTime, StaleNotice } from './devices';
 
 /** Devices the console manages: approved, not revoked; pending requests are counted apart. */
@@ -112,7 +117,6 @@ export function Overview() {
   const count = (test: (device: DeviceSummary) => boolean) =>
     managed.filter(test).length;
   const pending = data.filter((d) => d.enrollment === 'pending').length;
-  const adopted = count((d) => d.enrollment === 'adopted');
   const failed = count((d) => d.enrollment === 'failed');
   const configErrors = count(
     (d) => d.enrollment === 'adopted' && configStateKey(d) === 'error',
@@ -165,9 +169,32 @@ export function Overview() {
               icon={Monitor}
               loading={isLoading}
               value={managed.length}
-              detail={adopted === 1 ? '1 adottato' : `${adopted} adottati`}
+              detail={(Object.keys(PRESENCE) as Presence[])
+                .map((p) => [p, count((d) => d.presence === p)] as const)
+                .filter(([p, n]) => n > 0 || p !== 'unknown')
+                .map(([p, n]) => `${n} ${PRESENCE[p].label.toLowerCase()}`)
+                .join(' · ')}
               to="/devices"
-            />
+            >
+              <div
+                role="img"
+                aria-label="Distribuzione della presenza"
+                className="mt-1 flex h-1.5 overflow-hidden rounded-full bg-muted"
+              >
+                {(Object.keys(PRESENCE) as Presence[]).map((p) => (
+                  <div
+                    key={p}
+                    className={cn(
+                      'transition-[width] duration-normal',
+                      PRESENCE_BAR[p],
+                    )}
+                    style={{
+                      width: `${(count((d) => d.presence === p) / Math.max(managed.length, 1)) * 100}%`,
+                    }}
+                  />
+                ))}
+              </div>
+            </Metric>
             <Metric
               label="Da adottare"
               icon={MonitorCog}
@@ -198,72 +225,36 @@ export function Overview() {
               to="/devices?config=error"
             />
           </div>
-          <div className="grid items-start gap-4 lg:grid-cols-3">
-            <Card>
-              <CardHeader>
-                <CardTitle>Presenza</CardTitle>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-4">
-                {isLoading ? (
-                  <Skeleton className="h-2 w-full" />
-                ) : (
-                  <div
-                    role="img"
-                    aria-label="Distribuzione della presenza"
-                    className="flex h-2 overflow-hidden rounded-full bg-muted"
-                  >
-                    {(Object.keys(PRESENCE) as Presence[]).map((p) => (
-                      <div
-                        key={p}
-                        className={cn(
-                          'transition-[width] duration-normal',
-                          PRESENCE_BAR[p],
-                        )}
-                        style={{
-                          width: `${(count((d) => d.presence === p) / Math.max(managed.length, 1)) * 100}%`,
-                        }}
-                      />
-                    ))}
-                  </div>
+          <Card size="sm">
+            <CardHeader className={cn(toDo.length > 0 && 'border-b')}>
+              <CardTitle className="flex items-center gap-2">
+                Richiede attenzione
+                {toDo.length > 0 && (
+                  <span className="rounded-full bg-muted px-1.5 text-xs font-normal text-muted-foreground tabular-nums">
+                    {toDo.length}
+                  </span>
                 )}
-                <ul className="flex flex-col">
-                  {(Object.keys(PRESENCE) as Presence[]).map((p) => (
-                    <li key={p}>
-                      <Link
-                        to={`/devices?presence=${p}`}
-                        className="-mx-2 flex items-center justify-between rounded-md px-2 py-1.5 text-sm transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
-                      >
-                        <Status tone={PRESENCE[p].tone}>
-                          {PRESENCE[p].label}
-                        </Status>
-                        <span className="font-medium tabular-nums">
-                          {isLoading ? '—' : count((d) => d.presence === p)}
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
-            <Card className="lg:col-span-2">
-              <CardHeader>
-                <CardTitle>Richiede attenzione</CardTitle>
-              </CardHeader>
+              </CardTitle>
+              {!isLoading && toDo.length === 0 && (
+                <CardAction className="flex items-center gap-2 text-muted-foreground">
+                  <CircleCheck aria-hidden className="size-4 text-success" />
+                  Nessun problema o richiesta in sospeso
+                </CardAction>
+              )}
+            </CardHeader>
+            {isLoading ? (
               <CardContent>
-                {isLoading ? (
-                  <Skeleton className="h-16 w-full" />
-                ) : toDo.length === 0 ? (
-                  <p className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
-                    <CircleCheck aria-hidden className="size-4 text-success" />
-                    Nessun problema o richiesta in sospeso.
-                  </p>
-                ) : (
-                  <ul className="-mx-2 flex flex-col">
+                <Skeleton className="h-8 w-full" />
+              </CardContent>
+            ) : (
+              toDo.length > 0 && (
+                <CardContent className="px-1.5">
+                  <ul className="flex flex-col">
                     {toDo.slice(0, MAX_ISSUES).map((issue) => (
                       <li key={`${issue.device.id}-${issue.reason}`}>
                         <Link
                           to={issue.to}
-                          className="grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)] items-start gap-4 rounded-md px-2 py-2 text-sm transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                          className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-start gap-4 rounded-md px-2.5 py-2 transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
                         >
                           <span className="truncate font-medium">
                             {issue.device.name}
@@ -275,15 +266,15 @@ export function Overview() {
                       </li>
                     ))}
                     {toDo.length > MAX_ISSUES && (
-                      <li className="px-2 pt-2 text-xs text-muted-foreground">
+                      <li className="px-2.5 pt-1 text-xs text-muted-foreground">
                         Altri {toDo.length - MAX_ISSUES} in Dispositivi.
                       </li>
                     )}
                   </ul>
-                )}
-              </CardContent>
-            </Card>
-          </div>
+                </CardContent>
+              )
+            )}
+          </Card>
           <RecentActivities />
         </>
       )}
@@ -299,7 +290,9 @@ function Metric({
   to,
   loading,
   alert,
+  children,
 }: {
+  children?: ReactNode;
   label: string;
   icon: LucideIcon;
   value: number;
@@ -333,13 +326,16 @@ function Metric({
         </span>
       )}
       <span className="truncate text-xs text-muted-foreground">{detail}</span>
+      {children}
     </Link>
   );
 }
 
 const RECENT = 6;
 
+/** The latest activities as a timeline; each opens its detail. */
 function RecentActivities() {
+  const [openId, setOpenId] = useState<string>();
   const {
     query: { isLoading, isError, error },
     result: { data },
@@ -349,8 +345,8 @@ function RecentActivities() {
   });
 
   return (
-    <Card>
-      <CardHeader>
+    <Card size="sm">
+      <CardHeader className="border-b">
         <CardTitle>Attività recenti</CardTitle>
         <CardAction>
           <Button variant="link" size="sm" className="h-auto p-0" asChild>
@@ -358,51 +354,80 @@ function RecentActivities() {
           </Button>
         </CardAction>
       </CardHeader>
-      <CardContent>
+      <CardContent className="px-1.5">
         {isLoading ? (
-          <Skeleton className="h-24 w-full" />
+          <Skeleton className="mx-2.5 h-24" />
         ) : isError ? (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="px-2.5 text-destructive">
             Impossibile caricare le attività: {error.message}
           </p>
         ) : data.length === 0 ? (
-          <p className="py-2 text-sm text-muted-foreground">
+          <p className="px-2.5 py-1 text-muted-foreground">
             Nessuna attività. Adozioni e applicazioni della configurazione
             compaiono qui.
           </p>
         ) : (
-          <ul className="flex flex-col divide-y">
-            {data.map((activity) => (
-              <li
-                key={activity.id}
-                className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] items-start gap-4 py-2.5 text-sm first:pt-0 last:pb-0"
-              >
-                <div className="flex min-w-0 flex-col">
-                  <span className="truncate font-medium">
-                    {ACTIVITY_TYPE[activity.type]}
+          <ol className="flex flex-col">
+            {data.map((activity) => {
+              const single = activity.targets.length === 1;
+              const outcome = single
+                ? {
+                    label: TARGET_STATE[activity.targets[0].state],
+                    tone: targetTone(activity.targets[0]),
+                  }
+                : activityOutcome(activity.targets);
+              return (
+                <li key={activity.id} className="group/item flex">
+                  {/* The rail: a line through every dot, from the first to the last. */}
+                  <span
+                    aria-hidden
+                    className="relative flex w-7 shrink-0 justify-center before:absolute before:inset-y-0 before:w-px before:bg-border group-first/item:before:top-4 group-last/item:before:bottom-auto group-last/item:before:h-4"
+                  >
+                    <span
+                      className={cn(
+                        'relative mt-3.5 size-2 rounded-full ring-3',
+                        TONE_DOT[outcome.tone],
+                      )}
+                    />
                   </span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {actor(activity)} · <DateTime value={activity.createdAt} />
-                  </span>
-                </div>
-                <span className="truncate">
-                  {activity.targets.length === 1 ? (
-                    <Link
-                      to={`/devices/${activity.targets[0].device.id}?tab=activities`}
-                      className="underline-offset-4 hover:underline"
-                    >
-                      {activity.targets[0].device.name}
-                    </Link>
-                  ) : (
-                    `${activity.targets.length} dispositivi`
-                  )}
-                </span>
-                <ActivityStatus targets={activity.targets} />
-              </li>
-            ))}
-          </ul>
+                  <button
+                    type="button"
+                    onClick={() => setOpenId(activity.id)}
+                    className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-2 py-2 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
+                    <span className="flex items-baseline justify-between gap-4">
+                      <span className="truncate">
+                        <span className="font-medium">
+                          {ACTIVITY_TYPE[activity.type]}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {' · '}
+                          {single
+                            ? activity.targets[0].device.name
+                            : `${activity.targets.length} dispositivi`}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                        <DateTime value={activity.createdAt} />
+                      </span>
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {actor(activity)} ·{' '}
+                      <span className={TONE_TEXT[outcome.tone]}>
+                        {outcome.label}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
         )}
       </CardContent>
+      <ActivitySheet
+        activity={data.find((activity) => activity.id === openId)}
+        onClose={() => setOpenId(undefined)}
+      />
     </Card>
   );
 }

@@ -6,7 +6,12 @@ import {
   useUpdate,
 } from '@refinedev/core';
 import { useTable } from '@refinedev/react-table';
-import type { ColumnDef, FilterFn, Row } from '@tanstack/react-table';
+import type {
+  ColumnDef,
+  FilterFn,
+  Row,
+  SortingFn,
+} from '@tanstack/react-table';
 import {
   Building2,
   Check,
@@ -30,7 +35,7 @@ import { type GroupAction, GroupTree } from '@/components/groups';
 import { groupPath, subtree } from '@/lib/groups';
 import { DataTable } from '@/components/refine-ui/data-table/data-table';
 import {
-  DataTableFilter,
+  DataTableFilters,
   DataTableReset,
   DataTableSearch,
 } from '@/components/refine-ui/data-table/data-table-toolbar';
@@ -56,6 +61,11 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { Status } from '@/components/status';
 import {
   ADOPTABLE,
@@ -126,10 +136,20 @@ export function LastSeen({ device }: { device: DeviceSummary }) {
   return device.lastSeenAt ? <DateTime value={device.lastSeenAt} /> : '—';
 }
 
+// Names and addresses as people read them: case-insensitive, numbers by value (TC-2 before TC-10).
+const byText: SortingFn<DeviceSummary> = (a, b, id) =>
+  String(a.getValue(id)).localeCompare(String(b.getValue(id)), 'it', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+
 const nameColumn: ColumnDef<DeviceSummary> = {
   id: 'name',
+  accessorKey: 'name',
+  sortingFn: byText,
   header: 'Nome',
   size: 180,
+  enableHiding: false,
   cell: ({ row }) => {
     const { id, name, hostname } = row.original;
     return (
@@ -149,23 +169,40 @@ const nameColumn: ColumnDef<DeviceSummary> = {
 };
 const presenceColumn: ColumnDef<DeviceSummary> = {
   id: 'presence',
+  // Online first, then offline, then never seen.
+  accessorFn: (device) => Object.keys(PRESENCE).indexOf(device.presence),
   header: 'Stato',
-  size: 140,
-  // Last contact below, when the device is not connected now.
+  size: 120,
+  // The last contact on hover or focus, when the device is not connected now.
   cell: ({ row }) => {
     const { presence, lastSeenAt } = row.original;
+    if (presence === 'online' || !lastSeenAt) {
+      return <PresenceLabel presence={presence} />;
+    }
     return (
-      <PresenceLabel
-        presence={presence}
-        detail={
-          presence !== 'online' && lastSeenAt && <DateTime value={lastSeenAt} />
-        }
-      />
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            tabIndex={0}
+            className="inline-flex max-w-full rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <PresenceLabel presence={presence} />
+            <span className="sr-only">
+              , ultimo contatto <DateTime value={lastSeenAt} />
+            </span>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>
+          Ultimo contatto <DateTime value={lastSeenAt} />
+        </TooltipContent>
+      </Tooltip>
     );
   },
 };
 const addressColumn: ColumnDef<DeviceSummary> = {
   id: 'addresses',
+  accessorFn: (device) => device.addresses[0] ?? '',
+  sortingFn: byText,
   header: 'IP',
   size: 120,
   // Last reported: they can be stale while the device is offline (UI.md §5.3).
@@ -177,6 +214,7 @@ const actionsColumn: ColumnDef<DeviceSummary> = {
   id: 'actions',
   header: () => <span className="sr-only">Azioni</span>,
   size: 52,
+  enableSorting: false,
   cell: ({ row, table }) => (
     <DeviceActions
       device={row.original}
@@ -185,6 +223,7 @@ const actionsColumn: ColumnDef<DeviceSummary> = {
   ),
 };
 // The two tabs share one request; each keeps its own rows with a client-side filter on this column.
+const LIFECYCLE = Object.keys(ENROLLMENT);
 const isPending = (row: Row<DeviceSummary>, _: string, pending: boolean) =>
   (row.original.enrollment === 'pending') === pending;
 
@@ -321,13 +360,16 @@ export function Devices() {
 
   const deviceColumns = useMemo<ColumnDef<DeviceSummary>[]>(
     () => [
-      nameColumn,
       presenceColumn,
+      nameColumn,
       addressColumn,
       {
         id: 'enrollment',
         accessorKey: 'enrollment',
         filterFn: isPending,
+        sortingFn: (a, b) =>
+          LIFECYCLE.indexOf(a.original.enrollment) -
+          LIFECYCLE.indexOf(b.original.enrollment),
         header: 'Adozione',
         size: 190,
         // Adopted: the configuration state below (UI.md §6.2), a separate domain from the lifecycle.
@@ -355,6 +397,10 @@ export function Devices() {
       },
       {
         id: 'group',
+        // Sorted by group name: the columns follow the groups (filters are client-side, so nothing resets).
+        accessorFn: (device) =>
+          groups.find((group) => group.id === device.groupId)?.name ?? '',
+        sortingFn: byText,
         header: 'Gruppo e profilo',
         cell: ({ row, table }) => (
           <div className="flex flex-col">
@@ -371,15 +417,17 @@ export function Devices() {
       },
       actionsColumn,
     ],
-    [],
+    [groups],
   );
   const requestColumns = useMemo<ColumnDef<DeviceSummary>[]>(
     () => [
-      nameColumn,
       presenceColumn,
+      nameColumn,
       addressColumn,
       {
         id: 'osName',
+        accessorFn: (device) => device.osName ?? '',
+        sortingFn: byText,
         header: 'Sistema · agent',
         size: 220,
         cell: ({ row }) =>
@@ -387,6 +435,7 @@ export function Devices() {
       },
       {
         id: 'id',
+        accessorKey: 'id',
         header: 'Identificativo',
         size: 300,
         cell: ({ row }) => (
@@ -397,10 +446,16 @@ export function Devices() {
       },
       {
         id: 'createdAt',
+        accessorKey: 'createdAt',
         header: 'Richiesta',
         cell: ({ row }) => <DateTime value={row.original.createdAt} />,
       },
-      { id: 'enrollment', accessorKey: 'enrollment', filterFn: isPending },
+      {
+        id: 'enrollment',
+        accessorKey: 'enrollment',
+        filterFn: isPending,
+        enableHiding: false,
+      },
       actionsColumn,
     ],
     [],
@@ -408,11 +463,11 @@ export function Devices() {
   // The whole fleet in one response, as the server sends it.
   const tableProps = {
     meta: actions,
-    enableSorting: false,
     refineCoreProps: {
       resource: 'devices',
       pagination: { mode: 'off' },
       filters: { mode: 'off' },
+      sorters: { mode: 'off' },
       syncWithLocation: false,
     },
   } as const;
@@ -590,6 +645,7 @@ export function Devices() {
             </TabsList>
             <TabsContent value="devices">
               <DataTable
+                id="devices"
                 table={devices}
                 paginated={false}
                 toolbar={
@@ -603,17 +659,17 @@ export function Devices() {
                         setParam('q', event.target.value || undefined);
                       }}
                     />
-                    {FACETS.map((facet) => (
-                      <DataTableFilter
-                        key={facet}
-                        title={FACET_TITLES[facet]}
-                        options={options(facet)}
-                        selected={scope.facets[facet]}
-                        onChange={(values) =>
-                          setParam(facet, values.join(',') || undefined)
-                        }
-                      />
-                    ))}
+                    <DataTableFilters
+                      filters={FACETS.map((facet) => ({
+                        id: facet,
+                        title: FACET_TITLES[facet],
+                        options: options(facet),
+                        selected: scope.facets[facet],
+                      }))}
+                      onChange={(facet, values) =>
+                        setParam(facet, values.join(',') || undefined)
+                      }
+                    />
                     {filtering && (
                       <DataTableReset
                         onClick={() => {
@@ -639,6 +695,7 @@ export function Devices() {
             </TabsContent>
             <TabsContent value="requests">
               <DataTable
+                id="device-requests"
                 table={requests}
                 paginated={false}
                 empty="Nessuna richiesta in attesa. Per aggiungere un dispositivo esegui su Ubuntu il comando di Aggiungi dispositivo."
