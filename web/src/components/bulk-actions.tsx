@@ -151,22 +151,24 @@ export function BulkActionsDialog({
   onDone: () => void;
   onClose: () => void;
 }) {
-  // Only what the role allows and at least one selected device can receive now (live: presence changes it).
-  const actions = (Object.keys(ACTIONS) as Action[]).filter(
-    (a) =>
-      (a === 'move' || a === 'remove' ? canEdit : canCommand) &&
-      devices.some((d) => !exclusion(d, a)),
-  );
-  const [chosen, setAction] = useState<Action>();
-  const action = chosen && actions.includes(chosen) ? chosen : actions[0];
-  const [target, setTarget] = useState<string>();
   const command = useCustomMutation<BulkActivityRef>();
-  const move = useConfigSave(`groups/${target}/devices`, onDone);
   const remove = useUpdate<DeviceSummary, HttpError>();
   const { open } = useNotification();
   const [removing, setRemoving] = useState(false);
   // Per device, the outcome the server confirmed: removed, or why not (to retry those only).
   const [removed, setRemoved] = useState<Record<string, string | null>>({});
+  const failed = Object.values(removed).some(Boolean);
+  // Only what the role allows and at least one selected device can receive now (live: presence changes it); after a
+  // partial removal Rimuovi stays, to show each outcome.
+  const actions = (Object.keys(ACTIONS) as Action[]).filter(
+    (a) =>
+      (a === 'move' || a === 'remove' ? canEdit : canCommand) &&
+      (devices.some((d) => !exclusion(d, a)) || (a === 'remove' && failed)),
+  );
+  const [chosen, setAction] = useState<Action>();
+  const action = chosen && actions.includes(chosen) ? chosen : actions[0];
+  const [target, setTarget] = useState<string>();
+  const move = useConfigSave(`groups/${target}/devices`, onDone);
   if (!action) {
     return (
       <FormDialog

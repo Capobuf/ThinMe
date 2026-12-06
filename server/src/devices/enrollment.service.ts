@@ -123,7 +123,7 @@ export class EnrollmentService {
       }
       if (!['rejected', 'revoked', 'removed'].includes(previous.enrollment)) {
         throw new ConflictException(
-          `Questo PC è ancora registrato come ${previous.name}: rimuovilo dalla console prima di registrarlo di nuovo. Nulla è stato modificato.`,
+          `Questo PC è ancora registrato come ${previous.name}: rimuovilo dalla console (o rifiuta la sua richiesta) prima di registrarlo di nuovo. Nulla è stato modificato.`,
         );
       }
     }
