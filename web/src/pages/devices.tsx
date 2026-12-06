@@ -789,7 +789,7 @@ export function Devices() {
         <BulkActionsDialog
           devices={chosen}
           groups={groups}
-          canMove={!!canEdit?.can}
+          canEdit={!!canEdit?.can}
           canCommand={!!canPower?.can}
           onDone={() => {
             devices.reactTable.resetRowSelection();

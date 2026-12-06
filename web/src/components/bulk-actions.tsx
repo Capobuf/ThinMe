@@ -1,4 +1,8 @@
-import { type HttpError, useCustomMutation } from '@refinedev/core';
+import {
+  type HttpError,
+  useCustomMutation,
+  useUpdateMany,
+} from '@refinedev/core';
 import { Monitor } from 'lucide-react';
 import { useState } from 'react';
 import { FormField } from '@/components/form-field';
@@ -24,7 +28,7 @@ import type {
 import type { GroupSummary } from '../../../server/src/config/config.types';
 import type { DeviceSummary } from '../../../server/src/devices/devices.types';
 
-type Action = 'move' | BulkType;
+type Action = 'move' | BulkType | 'remove';
 
 const ACTIONS: Record<
   Action,
@@ -77,6 +81,13 @@ const ACTIONS: Record<
     warning:
       'I dispositivi si spengono subito: la sessione dell’account operativo e la connessione RDP si interrompono e il lavoro non salvato va perso. Si riaccendono solo sul posto.',
   },
+  remove: {
+    title: 'Rimuovi',
+    description: 'Non più gestiti; lo storico resta.',
+    verb: 'Rimuovi',
+    warning:
+      'Non saranno più gestiti da ThinMe: le loro credenziali smettono di funzionare e spariscono dalla lista; lo storico resta. Sui PC non viene cancellato nulla. Per gestirne uno di nuovo serve una nuova installazione da adottare.',
+  },
 };
 
 const count = (n: number) => `${n} ${n === 1 ? 'dispositivo' : 'dispositivi'}`;
@@ -89,6 +100,13 @@ function exclusion(
 ): string | undefined {
   if (action === 'move') {
     return device.groupId === target ? 'già nel gruppo' : undefined;
+  }
+  // A device in use is not removed: only the ones not connected now.
+  if (action === 'remove') {
+    if (![...MANAGED, 'revoked'].includes(device.enrollment)) {
+      return ADOPTION[adoption(device.enrollment)].label.toLowerCase();
+    }
+    return device.presence === 'online' ? 'online' : undefined;
   }
   if (device.enrollment !== 'adopted') {
     // Taken in charge shows as Adottato: what it lacks is the prepared workstation.
@@ -109,30 +127,53 @@ function exclusion(
 export function BulkActionsDialog({
   devices,
   groups,
-  canMove,
+  canEdit,
   canCommand,
   onDone,
   onClose,
 }: {
   devices: DeviceSummary[];
   groups: GroupSummary[];
-  /** Admins: Sposta. */
-  canMove: boolean;
+  /** Admins: Sposta and Rimuovi. */
+  canEdit: boolean;
   /** Admins and technicians: the commands. */
   canCommand: boolean;
   /** After a request the server accepted: the selection is cleared. */
   onDone: () => void;
   onClose: () => void;
 }) {
-  const actions = (Object.keys(ACTIONS) as Action[]).filter((a) =>
-    a === 'move' ? canMove : canCommand,
+  // Only what the role allows and at least one selected device can receive now (live: presence changes it).
+  const actions = (Object.keys(ACTIONS) as Action[]).filter(
+    (a) =>
+      (a === 'move' || a === 'remove' ? canEdit : canCommand) &&
+      devices.some((d) => !exclusion(d, a)),
   );
-  const [action, setAction] = useState(actions[0]!);
+  const [chosen, setAction] = useState<Action>();
+  const action = chosen && actions.includes(chosen) ? chosen : actions[0];
   const [target, setTarget] = useState<string>();
-  const copy = ACTIONS[action];
-  const ready = devices.filter((d) => !exclusion(d, action, target));
   const command = useCustomMutation<BulkActivityRef>();
   const move = useConfigSave(`groups/${target}/devices`, onDone);
+  const remove = useUpdateMany<DeviceSummary, HttpError>();
+  if (!action) {
+    return (
+      <FormDialog
+        title="Azioni sui dispositivi selezionati"
+        action="Nessuna azione"
+        pending={false}
+        disabled
+        onSubmit={onClose}
+        onClose={onClose}
+      >
+        <p className="text-sm text-muted-foreground">
+          Nessuna azione disponibile per i dispositivi selezionati: i comandi
+          richiedono un dispositivo adottato e online, la rimozione uno non
+          collegato.
+        </p>
+      </FormDialog>
+    );
+  }
+  const copy = ACTIONS[action];
+  const ready = devices.filter((d) => !exclusion(d, action, target));
   const groupName = (id: string) => groups.find((g) => g.id === id)?.name;
 
   return (
@@ -142,16 +183,38 @@ export function BulkActionsDialog({
         description="Un’azione, applicata a ogni dispositivo dell’elenco che può riceverla."
         action={`${copy.verb} ${count(ready.length)}`}
         destructive={!!copy.warning}
-        pending={action === 'move' ? move.pending : command.mutation.isPending}
+        pending={
+          move.pending ||
+          command.mutation.isPending ||
+          remove.mutation.isPending
+        }
         disabled={ready.length === 0 || (action === 'move' && !target)}
         error={
           action === 'move'
             ? move.error
-            : (command.mutation.error as HttpError | null)
+            : action === 'remove'
+              ? remove.mutation.error
+              : (command.mutation.error as HttpError | null)
         }
         onSubmit={() => {
           const deviceIds = ready.map((d) => d.id);
           if (action === 'move') return void move.save({ deviceIds });
+          // One request per device, as from its row: the list (SSE) shows each one gone.
+          if (action === 'remove') {
+            return remove.mutate(
+              {
+                resource: 'devices',
+                ids: deviceIds,
+                values: { enrollment: 'removed' },
+                successNotification: {
+                  type: 'success',
+                  message: `${count(deviceIds.length)} rimoss${deviceIds.length === 1 ? 'o' : 'i'}`,
+                },
+                errorNotification: false,
+              },
+              { onSuccess: onDone },
+            );
+          }
           command.mutate(
             {
               url: '/api/activities',
