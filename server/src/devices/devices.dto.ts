@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -9,12 +10,21 @@ import {
   IsString,
   IsUUID,
   Length,
+  Matches,
+  ValidateNested,
 } from 'class-validator';
 
-/** Lifecycle changes an admin can make: approve or reject a pending request, revoke a device. */
+/**
+ * Lifecycle changes an admin can make: approve or reject a pending request, revoke or remove a device (Rimuovi,
+ * also a revoked one). Approving with `replaces` reassociates: the request takes the place of that offline device.
+ */
 export class UpdateDeviceDto {
-  @IsIn(['registered', 'rejected', 'revoked'])
-  enrollment: 'registered' | 'rejected' | 'revoked';
+  @IsIn(['registered', 'rejected', 'revoked', 'removed'])
+  enrollment: 'registered' | 'rejected' | 'revoked' | 'removed';
+
+  @IsOptional()
+  @IsUUID()
+  replaces?: string;
 }
 
 /** Adotta: the device's name and destination, confirmed together with the destructive conversion. */
@@ -51,6 +61,24 @@ export class ConfigureDeviceDto {
   revision?: number;
 }
 
+/** Firmware identity (devices.types Hardware); the agent already drops placeholders. */
+export class HardwareDto {
+  // Any SMBIOS UUID: firmware does not follow the RFC 4122 version and variant bits.
+  @IsOptional()
+  @Matches(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/)
+  uuid: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Length(1, 200)
+  vendor: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Length(1, 200)
+  serial: string | null;
+}
+
 /** Sent by the agent at install time; the same facts then arrive with every hello. */
 export class EnrollDto {
   /** From the console's install command. */
@@ -78,4 +106,10 @@ export class EnrollDto {
   @IsString()
   @Length(1, 64)
   agentVersion: string;
+
+  /** Absent from agents before 0.9. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => HardwareDto)
+  hardware?: HardwareDto;
 }

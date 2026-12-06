@@ -102,7 +102,19 @@ export type Enrollment =
   | 'adopted'
   | 'failed'
   | 'rejected'
-  | 'revoked';
+  | 'revoked'
+  | 'removed';
+
+/**
+ * Firmware identity reported by the agent (enrollment, hello): stable across reinstallations of Ubuntu, unlike
+ * the installation's UUID. null = missing or a known placeholder. It only proposes a match, never authenticates.
+ */
+export type Hardware = {
+  /** SMBIOS system UUID, lower case. */
+  uuid: string | null;
+  vendor: string | null;
+  serial: string | null;
+};
 
 // Response shapes, shared with the web app; `!` because the web build checks property initialization.
 export class DeviceSummary {
@@ -141,6 +153,15 @@ export class DeviceSummary {
   /** Latest inventory snapshot, with the server time it arrived; null = none yet (agents before 0.6). */
   inventory!: (Inventory & { receivedAt: string }) | null;
   assist!: AssistSummary;
+  /** null = none reported (agents before 0.9 until the backfill from their inventory). */
+  hardware!: Hardware | null;
+  /** The installation this one replaced (Riassocia): removed, with its history. */
+  replacesId!: string | null;
+  /**
+   * List only: a new installation waiting for approval, recognised as this offline device by its hardware. It is
+   * shown in this device's row instead of a row of its own; null elsewhere.
+   */
+  replacement!: DeviceSummary | null;
 }
 
 /** Remote assistance (SPEC 07.5) on one device. */

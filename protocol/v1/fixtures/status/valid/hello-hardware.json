@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "messageId": "0b8e2f6c-3f1d-4a52-9d7e-2c4b8a1e5f30",
+  "type": "status.hello",
+  "timestamp": "2026-12-04T18:00:00Z",
+  "payload": {
+    "agentVersion": "0.9.0",
+    "bootId": "6f1c9e2a-8b3d-4e7f-a1c5-9d2e4b6f8a01",
+    "sessionId": "c4a7e9b2-1d3f-4c6a-8e5b-7f9a2c4e6d18",
+    "hostname": "tc-01",
+    "osName": "Ubuntu 26.04 LTS",
+    "addresses": ["192.0.2.10", "2001:db8::10"],
+    "capabilities": [],
+    "hardware": {
+      "uuid": "420eb8f2-3ffb-5103-37a3-67be0bdcb9a9",
+      "vendor": "VMware, Inc.",
+      "serial": "VMware-42 0e b8 f2 3f fb 51 03-37 a3 67 be 0b dc b9 a9"
+    }
+  }
+}

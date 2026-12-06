@@ -232,6 +232,12 @@ export class ConfigService {
         if (!tree.groups.has(id)) {
           throw new NotFoundException('Gruppo non trovato.');
         }
+        // Rejected requests and removed devices are not in the list, so nobody could move them: the root keeps
+        // their history. Undone with the transaction if the group cannot go.
+        await tx.device.updateMany({
+          where: { groupId: id, enrollment: { in: ['rejected', 'removed'] } },
+          data: { groupId: ROOT_GROUP_ID },
+        });
         const used =
           id === ROOT_GROUP_ID ||
           [...tree.groups.values()].some((group) => group.parentId === id) ||

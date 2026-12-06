@@ -23,6 +23,38 @@ type facts struct {
 	Hostname  string   `json:"hostname"`
 	OSName    string   `json:"osName"`
 	Addresses []string `json:"addresses"`
+	Hardware  hardware `json:"hardware"`
+}
+
+// hardware is the firmware's identity, which survives a reinstallation of Ubuntu: the server only uses it to
+// propose a reassociation to an admin. MAC addresses, hostname and machine-id are left out on purpose.
+type hardware struct {
+	UUID   *string `json:"uuid"`
+	Vendor *string `json:"vendor"`
+	Serial *string `json:"serial"`
+}
+
+func collectHardware() hardware {
+	read := func(name string) (string, bool) {
+		data, err := os.ReadFile("/sys/class/dmi/id/" + name)
+		return string(data), err == nil
+	}
+	return hardware{
+		UUID:   smbiosUUID(read("product_uuid")),
+		Vendor: dmiValue(read("sys_vendor")),
+		Serial: dmiValue(read("product_serial")),
+	}
+}
+
+// smbiosUUID drops what firmware writes instead of a real UUID: all zeros, all ones and a filler shared by
+// many boards.
+func smbiosUUID(s string, ok bool) *string {
+	v := strings.ToLower(strings.TrimSpace(s))
+	if !ok || !uuidPattern.MatchString(v) || strings.Trim(v, "0-") == "" || strings.Trim(v, "f-") == "" ||
+		v == "03000200-0400-0500-0006-000700080009" {
+		return nil
+	}
+	return &v
 }
 
 func collectFacts() (facts, error) {
@@ -52,6 +84,7 @@ func collectFacts() (facts, error) {
 			f.Addresses = append(f.Addresses, ip.IP.String())
 		}
 	}
+	f.Hardware = collectHardware()
 	return f, nil
 }
 
