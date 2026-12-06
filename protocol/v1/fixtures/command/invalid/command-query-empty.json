@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "messageId": "6f2b8d4c-3e5a-4c7b-9f0d-2a4b6c8e0f13",
+  "type": "command.query",
+  "commandId": "7a3c9e5d-4f6b-4d8c-8a1e-3b5c7d9f1a24",
+  "timestamp": "2026-12-06T18:00:02Z",
+  "expiresAt": "2026-12-06T18:01:02Z",
+  "payload": { "commandIds": [] }
+}

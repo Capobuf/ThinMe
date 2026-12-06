@@ -115,7 +115,7 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 	logger := d.logger
 	statusTopic := "thinme/v1/devices/" + d.id + "/status"
 	commandTopic := "thinme/v1/devices/" + d.id + "/command"
-	capabilities := []string{"inventory_refresh"}
+	capabilities := []string{"inventory_refresh", "command_query"}
 	if err := checkHost(); err != nil {
 		logger.Printf("adoption not available: %v", err)
 	} else {
@@ -129,6 +129,7 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 	}
 	d.resume()
 	go d.work(ctx)
+	go d.answer(ctx)
 	var sessionID string // one per connection, written and read on the connection goroutine
 	cm, err := autopaho.NewConnection(ctx, autopaho.ClientConfig{
 		ServerUrls: []*url.URL{broker},

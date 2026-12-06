@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ThinMe v1 message on thinme/v1/devices/{deviceId}/result",
-  "description": "The agent's answer to a command, QoS 1. accepted = received and checked, never 'done'; only succeeded reports a verified result.",
+  "description": "The agent's answers, QoS 1. command.result: the state of a command; accepted = received and checked, never 'done'; only succeeded reports a verified result. A final result (succeeded, failed, expired) is kept by the agent and sent again, unchanged, until the manager's result.ack. command.status: the answer to a command.query, with the query's commandId.",
   "type": "object",
   "required": [
     "schemaVersion",
@@ -14,19 +14,74 @@
   "properties": {
     "schemaVersion": { "const": 1 },
     "messageId": { "type": "string", "format": "uuid" },
-    "type": { "const": "command.result" },
+    "type": { "enum": ["command.result", "command.status"] },
     "commandId": { "type": "string", "format": "uuid" },
     "timestamp": { "type": "string", "format": "date-time" },
-    "payload": { "$ref": "#/$defs/payload" }
+    "payload": { "type": "object" }
   },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "command.result" } } },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/payload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "command.status" } } },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/status" } } }
+    }
+  ],
   "$defs": {
     "payload": {
       "type": "object",
-      "required": ["state"],
+      "$ref": "#/$defs/fields",
       "properties": {
         "state": {
           "enum": ["accepted", "running", "succeeded", "failed", "expired"]
+        }
+      }
+    },
+    "status": {
+      "type": "object",
+      "required": ["bootId", "commands"],
+      "properties": {
+        "bootId": {
+          "description": "The boot the agent runs in now.",
+          "type": "string",
+          "format": "uuid"
         },
+        "commands": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/known" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "known": {
+      "description": "What the agent knows of one queried command; a final state carries the result it keeps for the command.",
+      "type": "object",
+      "$ref": "#/$defs/fields",
+      "required": ["commandId"],
+      "properties": {
+        "commandId": { "type": "string", "format": "uuid" },
+        "state": {
+          "description": "unknown: the agent has no record of it (not received yet, never received, or its records were lost): it never means 'not run'. queued: received, waiting to start.",
+          "enum": [
+            "unknown",
+            "queued",
+            "accepted",
+            "running",
+            "succeeded",
+            "failed",
+            "expired"
+          ]
+        }
+      }
+    },
+    "fields": {
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": {},
         "phase": {
           "description": "Adoption: preflight, accounts, cleanup (irreversible), reboot, verify. Configuration: apply, verify. Power: reboot, shutdown, restart (the agent service).",
           "enum": [
@@ -53,6 +108,7 @@
           "required": ["code", "message"],
           "properties": {
             "code": {
+              "description": "busy: refused without starting anything (an incompatible command runs, or too many final results wait for the manager's result.ack).",
               "enum": [
                 "invalid",
                 "already_adopted",
@@ -61,7 +117,8 @@
                 "preflight",
                 "interrupted",
                 "apply",
-                "verify"
+                "verify",
+                "busy"
               ]
             },
             "message": { "type": "string", "minLength": 1, "maxLength": 500 }

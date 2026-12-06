@@ -78,6 +78,7 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
   // MQTT events are applied one at a time, in arrival order.
   private queue = Promise.resolve();
   private resync?: ReturnType<typeof setTimeout>;
+  private redelivery?: ReturnType<typeof setTimeout>;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -88,28 +89,39 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     const { client } = this.mqtt;
-    client.on('connect', () => this.enqueue('sync', () => this.sync()));
+    client.on('connect', () => void this.sync());
     client.on('close', () => {
       if (!client.disconnecting) {
-        this.enqueue('mark unknown', () => this.markUnknown());
+        void this.enqueue('mark unknown', () => this.markUnknown());
       }
     });
     client.on('message', (topic, payload, packet) => {
       const [, deviceId, kind] = DEVICE_TOPIC.exec(topic) ?? [];
       if (kind === 'status') {
-        this.enqueue('status', () =>
+        void this.enqueue('status', () =>
           this.applyStatus(deviceId!, payload, packet.retain),
-        );
-      } else if (kind === 'result') {
-        this.enqueue('result', () =>
-          this.activities.applyResult(deviceId!, payload),
         );
       }
     });
+    // MQTT.js sends the PUBACK of a message once this calls back (SPEC 12.6): a result is acknowledged to the broker
+    // only after it is saved, otherwise the broker sends it again on the next connection of this session. The receive
+    // loop waits meanwhile, so nothing in a result's task may wait for an MQTT answer (PUBACK, dynsec).
+    client.handleMessage = (packet, done) => {
+      const [, deviceId, kind] = DEVICE_TOPIC.exec(packet.topic) ?? [];
+      if (kind !== 'result') return done();
+      void this.enqueue('result', () =>
+        this.activities.applyResult(deviceId!, packet.payload as Buffer),
+      ).then((saved) => {
+        if (saved) return done();
+        done(new Error('result not saved'));
+        this.redeliver();
+      });
+    };
   }
 
   onModuleDestroy(): Promise<void> {
     clearTimeout(this.resync);
+    clearTimeout(this.redelivery);
     return this.queue;
   }
 
@@ -220,33 +232,79 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     this.events.next({ type: 'device.changed', data: id ? { id } : {} });
   }
 
-  private enqueue(name: string, task: () => Promise<void>): void {
-    this.queue = this.queue.then(task).catch((error: unknown) => {
-      this.logger.error(`Presence ${name} failed: ${String(error)}`);
-      // A lost write would stay wrong until the device reconnects: resync from the broker instead.
-      if (!this.resync && this.mqtt.connected) {
-        this.resync = setTimeout(() => {
-          this.resync = undefined;
-          this.enqueue('sync', () => this.sync());
-        }, RESYNC_DELAY_MS);
-      }
-    });
+  /** Runs the task after the earlier ones; false if it failed. */
+  private enqueue(name: string, task: () => Promise<void>): Promise<boolean> {
+    const run = this.queue.then(task).then(
+      () => true,
+      (error: unknown) => {
+        this.logger.error(`Presence ${name} failed: ${String(error)}`);
+        // A lost write would stay wrong until the device reconnects: resync from the broker instead. A result that was not
+        // saved comes again from the broker (redeliver).
+        if (name !== 'result') this.resyncLater();
+        return false;
+      },
+    );
+    this.queue = run.then(() => undefined);
+    return run;
   }
 
+  private resyncLater(): void {
+    if (this.resync || !this.mqtt.connected) return;
+    this.resync = setTimeout(() => {
+      this.resync = undefined;
+      void this.sync();
+    }, RESYNC_DELAY_MS);
+  }
+
+  /**
+   * A result that could not be saved (e.g. the database is down) has no PUBACK: the broker sends it again only on a new
+   * connection of the session, so the connection is dropped after a pause and MQTT.js reconnects to the same session.
+   */
+  private redeliver(): void {
+    if (this.redelivery) return;
+    const { stream } = this.mqtt.client;
+    this.redelivery = setTimeout(() => {
+      this.redelivery = undefined;
+      if (this.mqtt.client.stream === stream) stream.destroy();
+    }, RESYNC_DELAY_MS);
+  }
+
+  /**
+   * After every connection: subscriptions, roles, presence from the broker, then pending pushes and checks of open
+   * commands. Not in the queue: its dynsec answers come through the receive loop, which a result's task may hold.
+   */
   private async sync(): Promise<void> {
-    await this.mqtt.client.subscribeAsync(
-      [
-        'thinme/v1/devices/+/status',
-        'thinme/v1/devices/+/result',
-        DYNSEC_RESPONSE_TOPIC,
-      ],
-      { qos: 1 },
-    );
-    // Given the manager role just now: the broker is closing this connection, and the reconnection syncs.
-    if (await ensureRoles(this.mqtt.client)) return;
-    await this.reconcile();
-    // Changes saved while the server or the broker was away.
-    await this.activities.realign(null);
+    const { client } = this.mqtt;
+    try {
+      await client.subscribeAsync(
+        [
+          'thinme/v1/devices/+/status',
+          'thinme/v1/devices/+/result',
+          DYNSEC_RESPONSE_TOPIC,
+        ],
+        { qos: 1 },
+      );
+      // Given the manager role just now: the broker is closing this connection, and the reconnection syncs.
+      if (await ensureRoles(client)) return;
+      const listedAt = new Date();
+      const { clients } = await dynsec<{ clients: BrokerClient[] }>(client, {
+        command: 'listClients',
+        verbose: true,
+      });
+      if (
+        !(await this.enqueue('reconcile', () =>
+          this.reconcile(clients, listedAt),
+        ))
+      )
+        return;
+    } catch (error) {
+      this.logger.error(`Presence sync failed: ${String(error)}`);
+      this.resyncLater();
+      return;
+    }
+    // Changes saved while the server or the broker was away, and answers that may have been lost meanwhile.
+    void this.activities.realign(null);
+    void this.activities.recover();
   }
 
   private async applyStatus(
@@ -331,7 +389,11 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     }
     if (agentState) await this.activities.booted(deviceId, hello.bootId);
     this.changed(deviceId);
-    if (agentState) await this.activities.realign(null, [deviceId]);
+    // Not awaited: they publish, and the queue must never wait for an MQTT answer (handleMessage).
+    if (agentState) {
+      void this.activities.realign(null, [deviceId]);
+      void this.activities.query(deviceId);
+    }
     if (!hello) await this.activities.disconnected(deviceId);
   }
 
@@ -441,11 +503,14 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     if (count > 0) this.changed(deviceId);
   }
 
-  private async reconcile(): Promise<void> {
-    const { clients } = await dynsec<{ clients: BrokerClient[] }>(
-      this.mqtt.client,
-      { command: 'listClients', verbose: true },
-    );
+  /**
+   * Presence from the broker's client list taken at `listedAt`: a device whose presence changed after it (a live hello
+   * or will processed meanwhile) keeps the newer one.
+   */
+  private async reconcile(
+    clients: BrokerClient[],
+    listedAt: Date,
+  ): Promise<void> {
     const online = clients
       .filter(
         (c) =>
@@ -456,9 +521,14 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       )
       .map((c) => c.username);
     const presenceChangedAt = new Date();
+    const before = { lt: listedAt };
     const changed = await this.prisma.$transaction([
       this.prisma.device.updateMany({
-        where: { id: { in: online }, presence: { not: 'online' } },
+        where: {
+          id: { in: online },
+          presence: { not: 'online' },
+          presenceChangedAt: before,
+        },
         data: {
           presence: 'online',
           presenceChangedAt,
@@ -466,7 +536,11 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
         },
       }),
       this.prisma.device.updateMany({
-        where: { id: { notIn: online }, presence: { not: 'offline' } },
+        where: {
+          id: { notIn: online },
+          presence: { not: 'offline' },
+          presenceChangedAt: before,
+        },
         data: { presence: 'offline', presenceChangedAt },
       }),
     ]);

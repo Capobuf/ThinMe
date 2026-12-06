@@ -73,21 +73,37 @@ export type CommandMessage =
   | (Command<
       'assist.open',
       { viewOnly: boolean; username: string; password: string }
-    > & { revision?: never });
+    > & { revision?: never })
+  // Control messages (capability command_query): commandId is the acknowledged command, or the query's own id.
+  | (Command<'result.ack', Record<string, never>> & { revision?: never })
+  | (Command<'command.query', { commandIds: string[] }> & {
+      revision?: never;
+    });
 
 export type ResultState =
   'accepted' | 'running' | 'succeeded' | 'failed' | 'expired';
 
-export type ResultMessage = Envelope<
-  'command.result',
-  {
-    state: ResultState;
-    phase?: string;
-    pendingReboot?: boolean;
-    pendingLogout?: boolean;
-    error?: { code: string; message: string };
-  }
-> & { commandId: string };
+type ResultFields<State> = {
+  state: State;
+  phase?: string;
+  pendingReboot?: boolean;
+  pendingLogout?: boolean;
+  error?: { code: string; message: string };
+};
+export type ResultPayload = ResultFields<ResultState>;
+/** What an agent knows of a queried command: `unknown` never means it did not run. */
+export type KnownCommand = ResultFields<ResultState | 'unknown' | 'queued'> & {
+  commandId: string;
+};
+
+export type ResultMessage =
+  | (Envelope<'command.result', ResultPayload> & { commandId: string })
+  | (Envelope<
+      'command.status',
+      { bootId: string; commands: KnownCommand[] }
+    > & {
+      commandId: string;
+    });
 
 const ajv = new Ajv2020({ allErrors: true });
 addFormats.default(ajv);

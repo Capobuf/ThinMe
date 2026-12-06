@@ -24,7 +24,7 @@ import { PrismaService } from '../prisma.service.js';
 import {
   type CommandMessage,
   type Credentials,
-  type ResultMessage,
+  type ResultPayload,
   type ResultState,
   validateResultMessage,
 } from '../protocol.js';
@@ -46,9 +46,10 @@ const COMMAND_TTL_S = 60;
 const ANSWER_GRACE_MS = 30_000;
 const MAX_RESULT_BYTES = 16 * 1024;
 const OPEN: TargetState[] = ['queued', 'dispatched', 'accepted', 'running'];
+const FINAL: string[] = ['succeeded', 'failed', 'expired'];
 /**
- * States only move forward, so duplicate and late answers change nothing. The server's own timeout
- * (expired) is a guess: an answer from the agent proving it started wins over it.
+ * States only move forward, so duplicate and late answers change nothing. The server's own conclusions (expired,
+ * unconfirmed) are guesses: an answer from the agent proving more wins over them.
  */
 const RANK: Record<TargetState, number> = {
   queued: 0,
@@ -56,9 +57,21 @@ const RANK: Record<TargetState, number> = {
   expired: 2,
   accepted: 3,
   running: 4,
-  succeeded: 5,
-  failed: 5,
+  unconfirmed: 5,
+  succeeded: 6,
+  failed: 6,
 };
+/** Agents that keep their final results until result.ack and answer command.query (SPEC 12.6). */
+const QUERY = 'command_query';
+/** Control messages (result.ack, command.query) are useful only now: the broker drops them after this. */
+const CONTROL_TTL_S = 60;
+/** A command accepted and not finished is checked with a query after this, then after twice as long, up to the cap. */
+const PROGRESS_CHECK_MS = 2 * 60_000;
+const PROGRESS_CHECK_MAX_MS = 30 * 60_000;
+/** One query per device in this interval: reconnects, hellos and timers do not add up to a burst. */
+const QUERY_GAP_MS = 10_000;
+const UNCONFIRMED =
+  'L’agent non ha traccia di questo comando (stato locale perso): esito non confermabile. Verifica il dispositivo prima di ripetere l’operazione.';
 const MESSAGE_TYPE = {
   adopt: 'device.adopt',
   config_apply: 'config.apply',
@@ -91,7 +104,7 @@ const ASSIST = 'il comando di assistenza';
 const assistMode = (config: Prisma.JsonValue | null) =>
   (config as ConfigValues | null)?.['assist.mode'] ?? 'disabled';
 /** Failure codes of an assist.open the agent refused before changing anything on the device. */
-const UNTOUCHED = ['preflight', 'not_adopted', 'invalid'];
+const UNTOUCHED = ['preflight', 'not_adopted', 'invalid', 'busy'];
 /** Nobody uses a sharing without its viewer: one that does not connect in time ends it. */
 const VIEWER_CONNECT_MS = 60_000;
 /** Simple timeout of a remote assistance, from its opening. */
@@ -126,6 +139,12 @@ export class ActivitiesService
 {
   private readonly logger = new Logger(ActivitiesService.name);
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+  /** The progress check of each command accepted and not finished, by target id. */
+  private readonly checks = new Map<string, ReturnType<typeof setTimeout>>();
+  /** When each device was last queried. */
+  private readonly queried = new Map<string, number>();
+  /** Commands past their deadline whose agent was asked before expiring them. */
+  private readonly asked = new Set<string>();
   /** The open viewer tunnel of each remote session (AssistTunnel): called with a message, it closes. */
   readonly viewers = new Map<string, (message: string) => void>();
   // Pushes and syncs run one at a time: a device never gets two commands at once.
@@ -155,7 +174,9 @@ export class ActivitiesService
   }
 
   onModuleDestroy(): void {
-    for (const timer of this.timers) clearTimeout(timer);
+    for (const timer of [...this.timers, ...this.checks.values()]) {
+      clearTimeout(timer);
+    }
   }
 
   /** Saves one target per device in the caller's transaction; dispatch() them after it commits. */
@@ -631,7 +652,11 @@ export class ActivitiesService
     if (count > 0) this.changed(deviceId);
   }
 
-  /** An answer on a device's own result topic: `deviceId` comes from the topic, never from the payload. */
+  /**
+   * An answer on a device's own result topic: `deviceId` comes from the topic, never from the payload. Resolves once
+   * the answer and its effects are saved (DevicesService sends the PUBACK then); what follows (result.ack, pushes)
+   * is not awaited, since it publishes.
+   */
   async applyResult(deviceId: string, payload: Buffer): Promise<void> {
     let message: unknown;
     try {
@@ -647,8 +672,32 @@ export class ActivitiesService
       );
       return;
     }
-    const { commandId } = message;
-    let result = message.payload;
+    if (message.type === 'command.result') {
+      await this.settle(deviceId, message.commandId, message.payload);
+      return;
+    }
+    for (const known of message.payload.commands) {
+      const { commandId, state, ...rest } = known;
+      if (state === 'unknown') {
+        await this.unknown(deviceId, commandId);
+      } else if (FINAL.includes(state)) {
+        await this.settle(deviceId, commandId, {
+          ...rest,
+          state,
+        } as ResultPayload);
+      }
+      // queued, accepted, running: still in progress on the device; its progress check asks again later.
+      else this.checkLater(commandId, PROGRESS_CHECK_MS);
+    }
+  }
+
+  /** One state of a command reported by its agent: a final one is acknowledged once saved (result.ack). */
+  private async settle(
+    deviceId: string,
+    commandId: string,
+    reported: ResultPayload,
+  ): Promise<void> {
+    let result = reported;
     const target = await this.prisma.activityTarget.findFirst({
       where: { id: commandId, deviceId },
       include: {
@@ -656,10 +705,18 @@ export class ActivitiesService
         device: { select: { bootId: true, sessionId: true } },
       },
     });
+    const final = FINAL.includes(result.state);
     if (!target) {
       this.logger.warn(
         `Result for unknown command ${commandId} of ${deviceId}`,
       );
+      // Only for a device of this server: another server on the same broker must not acknowledge its results.
+      if (
+        final &&
+        (await this.prisma.device.count({ where: { id: deviceId } }))
+      ) {
+        this.ack(deviceId, commandId);
+      }
       return;
     }
     // The agent reports a reboot from the next boot and an agent restart from the new process, after the hello
@@ -690,25 +747,191 @@ export class ActivitiesService
       this.logger.log(
         `Ignored ${state} of command ${commandId}: already ${target.state}`,
       );
+      if (final) this.ack(deviceId, commandId);
       return;
     }
     const now = new Date();
-    const done = state !== 'accepted' && state !== 'running';
-    await this.prisma.activityTarget.update({
-      where: { id: commandId },
+    const { count } = await this.prisma.activityTarget.updateMany({
+      // Only from the state read above: expire() and the progress checks run outside the result queue.
+      where: { id: commandId, state: target.state },
       data: {
         state,
         phase: result.phase ?? target.phase,
         error: result.error?.message ?? null,
         acceptedAt: target.acceptedAt ?? (state === 'expired' ? null : now),
-        finishedAt: done ? now : null,
+        finishedAt: final ? now : null,
       },
     });
+    if (count === 0) {
+      await this.settle(deviceId, commandId, reported);
+      return;
+    }
     await this.updateDevice(target, state, result);
     await this.endSession(target, result);
     this.changed(deviceId);
+    if (!final) {
+      this.checkLater(commandId, PROGRESS_CHECK_MS);
+      return;
+    }
+    this.ack(deviceId, commandId);
+    this.stopCheck(commandId);
     // Not after the agent's own `expired` (e.g. its clock is ahead): the same push would expire again at once.
-    if (done && state !== 'expired') await this.realign(null, [deviceId]);
+    if (state !== 'expired') void this.realign(null, [deviceId]);
+  }
+
+  /**
+   * The agent has no record of a command: never proof that it did not run. One accepted is closed as unconfirmed,
+   * since the agent records a command before accepting it, so its records are lost; one not started after its
+   * deadline will never start (the agent checks it), so it expired. Anything else waits.
+   */
+  private async unknown(deviceId: string, commandId: string): Promise<void> {
+    const target = await this.prisma.activityTarget.findFirst({
+      where: { id: commandId, deviceId },
+      include: { activity: true },
+    });
+    if (!target) return;
+    if (target.state === 'queued' || target.state === 'dispatched') {
+      if (target.expiresAt.getTime() < Date.now()) {
+        await this.markExpired(target.id);
+      }
+      return;
+    }
+    if (target.state !== 'accepted' && target.state !== 'running') return;
+    const { count } = await this.prisma.activityTarget.updateMany({
+      where: { id: commandId, state: target.state },
+      data: {
+        state: 'unconfirmed',
+        finishedAt: new Date(),
+        error: UNCONFIRMED,
+      },
+    });
+    if (count === 0) return;
+    this.stopCheck(commandId);
+    const lost: ResultPayload = {
+      state: 'failed',
+      error: { code: 'interrupted', message: UNCONFIRMED },
+    };
+    // Adoption is retried from the console; an opening sharing may have started, so it is closed.
+    if (target.activity.type === 'adopt') {
+      await this.updateDevice(target, 'failed', lost);
+    }
+    await this.endSession(target, lost);
+    this.changed(deviceId);
+    void this.realign(null, [deviceId]);
+  }
+
+  /**
+   * Asks an online agent that can answer (capability command_query) what it knows of the device's open commands:
+   * final results it kept come back and are saved like any result. Read only on the agent: nothing runs again.
+   */
+  async query(deviceId: string): Promise<void> {
+    const last = this.queried.get(deviceId);
+    if (last !== undefined && Date.now() - last < QUERY_GAP_MS) return;
+    try {
+      const targets = await this.prisma.activityTarget.findMany({
+        where: {
+          deviceId,
+          state: { in: OPEN },
+          device: { presence: 'online', capabilities: { has: QUERY } },
+        },
+        orderBy: { updatedAt: 'asc' },
+        take: 50,
+        select: { id: true },
+      });
+      if (targets.length === 0) return;
+      this.queried.set(deviceId, Date.now());
+      await this.control(deviceId, 'command.query', randomUUID(), {
+        commandIds: targets.map((target) => target.id),
+      });
+    } catch (error) {
+      this.logger.error(`Query to ${deviceId} failed: ${String(error)}`);
+    }
+  }
+
+  /**
+   * After every connection to the broker, also when the agents stay connected: answers published while the server was
+   * away and not kept by the broker (session expired or lost) are asked again.
+   */
+  async recover(): Promise<void> {
+    const devices = await this.prisma.device
+      .findMany({
+        where: {
+          presence: 'online',
+          capabilities: { has: QUERY },
+          targets: { some: { state: { in: OPEN } } },
+        },
+        select: { id: true },
+      })
+      .catch((error: unknown) => {
+        this.logger.error(`Recovery failed: ${String(error)}`);
+        return [];
+      });
+    for (const { id } of devices) await this.query(id);
+  }
+
+  /** result.ack: the final result of the command is saved, the agent may forget it. Never awaited (see applyResult). */
+  private ack(deviceId: string, commandId: string): void {
+    void this.prisma.device
+      .count({ where: { id: deviceId, capabilities: { has: QUERY } } })
+      .then((capable) =>
+        capable
+          ? this.control(deviceId, 'result.ack', commandId, {})
+          : undefined,
+      )
+      .catch((error: unknown) =>
+        this.logger.warn(`Ack of ${commandId} not sent: ${String(error)}`),
+      );
+  }
+
+  private async control(
+    deviceId: string,
+    type: 'result.ack' | 'command.query',
+    commandId: string,
+    payload: Record<string, never> | { commandIds: string[] },
+  ): Promise<void> {
+    const now = Date.now();
+    const message = {
+      schemaVersion: 1,
+      messageId: randomUUID(),
+      type,
+      commandId,
+      timestamp: new Date(now).toISOString(),
+      expiresAt: new Date(now + CONTROL_TTL_S * 1000).toISOString(),
+      payload,
+    } as CommandMessage;
+    await this.mqtt.client.publishAsync(
+      `thinme/v1/devices/${deviceId}/command`,
+      JSON.stringify(message),
+      { qos: 1, properties: { messageExpiryInterval: CONTROL_TTL_S } },
+    );
+  }
+
+  /** Checks a command still in progress later, each time after twice as long (bounded): no fleet-wide polling. */
+  private checkLater(targetId: string, ms: number): void {
+    if (this.checks.has(targetId)) return;
+    const timer = setTimeout(() => {
+      this.checks.delete(targetId);
+      void this.prisma.activityTarget
+        .findUnique({
+          where: { id: targetId },
+          select: { deviceId: true, state: true },
+        })
+        .then(async (target) => {
+          if (!target || !['accepted', 'running'].includes(target.state))
+            return;
+          await this.query(target.deviceId);
+          this.checkLater(targetId, Math.min(ms * 2, PROGRESS_CHECK_MAX_MS));
+        })
+        .catch((error: unknown) =>
+          this.logger.error(`Check of ${targetId} failed: ${String(error)}`),
+        );
+    }, ms);
+    this.checks.set(targetId, timer);
+  }
+
+  private stopCheck(targetId: string): void {
+    clearTimeout(this.checks.get(targetId));
+    this.checks.delete(targetId);
   }
 
   async list(
@@ -827,7 +1050,11 @@ export class ActivitiesService
     return { viewOnly, username: ASSIST_USER, password };
   }
 
-  private watch({ id, expiresAt }: { id: string; expiresAt: Date }): void {
+  /** Expires the command `ANSWER_GRACE_MS` after its deadline, or after `from`. */
+  private watch(
+    { id, expiresAt }: { id: string; expiresAt: Date },
+    from = expiresAt.getTime(),
+  ): void {
     const timer = setTimeout(
       () => {
         this.timers.delete(timer);
@@ -835,13 +1062,38 @@ export class ActivitiesService
           this.logger.error(`Expiry of command ${id}: ${String(error)}`),
         );
       },
-      Math.max(0, expiresAt.getTime() + ANSWER_GRACE_MS - Date.now()),
+      Math.max(0, from + ANSWER_GRACE_MS - Date.now()),
     );
     this.timers.add(timer);
   }
 
-  /** Not accepted in time: the agent will not start it either, it checks the same deadline. */
+  /**
+   * Not accepted in time: the agent will not start it either, it checks the same deadline. An agent that can answer is
+   * asked first, once: its acceptance may have been lost, and its answer settles the command (unknown() expires it).
+   */
   private async expire(id: string): Promise<void> {
+    if (!this.asked.has(id)) {
+      const target = await this.prisma.activityTarget.findFirst({
+        where: {
+          id,
+          state: { in: ['queued', 'dispatched'] },
+          device: { presence: 'online', capabilities: { has: QUERY } },
+        },
+        select: { deviceId: true, expiresAt: true },
+      });
+      if (target) {
+        this.asked.add(id);
+        this.queried.delete(target.deviceId);
+        await this.query(target.deviceId);
+        this.watch({ id, expiresAt: target.expiresAt }, Date.now());
+        return;
+      }
+    }
+    await this.markExpired(id);
+  }
+
+  private async markExpired(id: string): Promise<void> {
+    this.asked.delete(id);
     const { count } = await this.prisma.activityTarget.updateMany({
       where: { id, state: { in: ['queued', 'dispatched'] } },
       data: {
@@ -858,8 +1110,9 @@ export class ActivitiesService
     await this.updateDevice(target, 'expired', { state: 'expired' });
     await this.endSession(target, { state: 'expired' });
     this.changed(target.deviceId);
-    // The push was lost (e.g. the link dropped before the broker noticed): the device may be back by now.
-    await this.realign(null, [target.deviceId]);
+    // The push was lost (e.g. the link dropped before the broker noticed): the device may be back by now. Not awaited:
+    // unknown() runs in the result queue.
+    void this.realign(null, [target.deviceId]);
   }
 
   /**
@@ -869,7 +1122,7 @@ export class ActivitiesService
   private async updateDevice(
     target: Target,
     state: ResultState,
-    result: ResultMessage['payload'],
+    result: ResultPayload,
   ): Promise<void> {
     const { deviceId: id, revision } = target;
     if (revision === null) return;
@@ -929,10 +1182,7 @@ export class ActivitiesService
    * A session ends when its opening fails or expires, or once the agent closed the assistance. An opened one
    * waits for its viewer and has a maximum duration.
    */
-  private async endSession(
-    target: Target,
-    { state, error }: ResultMessage['payload'],
-  ) {
+  private async endSession(target: Target, { state, error }: ResultPayload) {
     const { type } = target.activity;
     if (
       type === 'assist_open' &&
