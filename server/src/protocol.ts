@@ -63,7 +63,8 @@ export type CommandMessage =
       | 'agent.restart'
       | 'assist.close'
       | 'inventory.refresh'
-      | 'logs.read',
+      | 'logs.read'
+      | 'logs.follow',
       Record<string, never>
     > & { revision?: never })
   | (Command<

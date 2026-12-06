@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -138,4 +139,63 @@ func TestLogsReadWithoutBroker(t *testing.T) {
 	if s := saved(t, d); len(s.Done) != 1 || s.Done[0].Result.State != "failed" || s.Done[0].Result.Error.Code != "apply" || s.Running != "" {
 		t.Errorf("unexpected state %+v", s)
 	}
+}
+
+func TestLastCursor(t *testing.T) {
+	line := func(cursor string) string {
+		data, _ := json.Marshal(map[string]string{"__CURSOR": cursor, "MESSAGE": "connected"})
+		return string(data) + "\n"
+	}
+	for out, want := range map[string]string{
+		line("s=1;i=2") + line("s=ab12;i=3f;b=9c;m=1a;t=64;x=7e"): "s=ab12;i=3f;b=9c;m=1a;t=64;x=7e",
+		line("s=1 --unit=ssh.service"):                            "",
+		"":                                                        "",
+	} {
+		if got := lastCursor([]byte(out)); got != want {
+			t.Errorf("lastCursor = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestFollowJournal(t *testing.T) {
+	t.Run("sends new events in batches, filtered, from the cursor", func(t *testing.T) {
+		dir := t.TempDir()
+		fakeJournalctl(t, fmt.Sprintf("echo \"$*\" > %s/args\ncat <<'EOF'\n%s%sEOF\nsleep 30", dir,
+			agentLine("connected"), agentLine("assist: password Xy7kQ2")))
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		var sent []logsPayload
+		err := followJournal(ctx, "s=ab;i=1", func(p logsPayload) error { sent = append(sent, p); cancel(); return nil })
+		args, _ := os.ReadFile(filepath.Join(dir, "args"))
+		if err != nil || strings.TrimSpace(string(args)) != "--unit=thinme-agent.service --no-pager --output=json --follow --after-cursor=s=ab;i=1" {
+			t.Fatalf("%v, args %q", err, args)
+		}
+		if len(sent) != 1 || !sent[0].Follow || len(sent[0].Entries) != 1 || sent[0].Entries[0].Message != "connected" || sent[0].Omitted != 1 {
+			t.Errorf("unexpected batches %+v", sent)
+		}
+	})
+	t.Run("without a cursor only new events, and a failed send ends it", func(t *testing.T) {
+		dir := t.TempDir()
+		fakeJournalctl(t, fmt.Sprintf("echo \"$*\" > %s/args\necho '%s'\nsleep 30", dir, strings.TrimSpace(agentLine("connected"))))
+		err := followJournal(t.Context(), "", func(logsPayload) error { return errors.New("non connesso al broker") })
+		args, _ := os.ReadFile(filepath.Join(dir, "args"))
+		if err == nil || !strings.HasSuffix(strings.TrimSpace(string(args)), "--follow --lines=0") {
+			t.Errorf("%v, args %q", err, args)
+		}
+	})
+	t.Run("the lease ends it", func(t *testing.T) {
+		fakeJournalctl(t, "exec sleep 30")
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		if err := followJournal(ctx, "", func(logsPayload) error { return nil }); err != nil || time.Since(start) > 2*time.Second {
+			t.Errorf("%v after %v", err, time.Since(start))
+		}
+	})
+	t.Run("journalctl ending is reported", func(t *testing.T) {
+		fakeJournalctl(t, "exit 0")
+		if err := followJournal(t.Context(), "", func(logsPayload) error { return nil }); err == nil {
+			t.Error("expected an error")
+		}
+	})
 }

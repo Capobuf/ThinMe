@@ -40,6 +40,12 @@ const MAX_STATUS_BYTES = 64 * 1024;
 const RESYNC_DELAY_MS = 5_000;
 // Budget of a log snapshot's entries, as JSON (status.logs).
 const MAX_LOG_BYTES = 32 * 1024;
+const MAX_LOG_ENTRIES = 100;
+const LOG_TYPES = ['logs_read', 'logs_follow'] as const;
+// How long the agent sends new events after a logs.follow (protocol/v1/command.schema.json).
+const FOLLOW_MS = 5 * 60_000;
+const entryBytes = (entry: LogEntry) =>
+  Buffer.byteLength(JSON.stringify(entry)) + 1;
 // The device's assistance session not ended yet, for its summary.
 const WITH_SESSION = {
   remoteSessions: {
@@ -129,16 +135,17 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       select: {
         logs: true,
         targets: {
-          where: { activity: { type: 'logs_read' } },
+          where: { activity: { type: { in: [...LOG_TYPES] } } },
           orderBy: { activity: { createdAt: 'desc' } },
           take: 1,
-          include: { activity: { select: { createdAt: true } } },
+          include: { activity: { select: { createdAt: true, type: true } } },
         },
       },
     });
     if (!device) throw new NotFoundException('Dispositivo non trovato.');
     const { logs, targets } = device;
     const request = targets[0];
+    const follow = request?.activity.type === 'logs_follow';
     return {
       snapshot: logs && {
         requestedAt: logs.requestedAt.toISOString(),
@@ -149,9 +156,17 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       },
       request: request
         ? {
+            activityId: request.activityId,
             state: request.state,
             error: request.error,
             createdAt: request.activity.createdAt.toISOString(),
+            follow,
+            followUntil:
+              follow && !['failed', 'expired'].includes(request.state)
+                ? new Date(
+                    request.activity.createdAt.getTime() + FOLLOW_MS,
+                  ).toISOString()
+                : null,
           }
         : null,
     };
@@ -316,15 +331,18 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * A snapshot counts only as the answer to a logs.read of this device; the answer to an older request never
-   * replaces a newer one. Its content is never logged or sent with console events.
+   * A snapshot counts only as the answer to a logs.read or logs.follow of this device; the answer to an older request
+   * never replaces a newer one, and a follow's new events only extend its own snapshot. Its content is never logged
+   * or sent with console events.
    */
   private async applyLogs(deviceId: string, logs: StatusLogs): Promise<void> {
     const target = await this.prisma.activityTarget.findFirst({
       where: {
         id: logs.commandId,
         deviceId,
-        activity: { type: 'logs_read' },
+        activity: {
+          type: logs.follow ? 'logs_follow' : { in: [...LOG_TYPES] },
+        },
       },
       include: { activity: { select: { createdAt: true } } },
     });
@@ -334,6 +352,10 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     }
     if (Buffer.byteLength(JSON.stringify(logs.entries)) > MAX_LOG_BYTES) {
       this.logger.warn(`Rejected logs from ${deviceId}: over the budget`);
+      return;
+    }
+    if (logs.follow) {
+      await this.followLogs(deviceId, target.id, logs);
       return;
     }
     const requestedAt = target.activity.createdAt;
@@ -356,6 +378,35 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
         skipDuplicates: true,
       }));
     }
+    if (count > 0) this.changed(deviceId);
+  }
+
+  /** Newest first, the oldest events leave once the snapshot is over its limits. */
+  private async followLogs(
+    deviceId: string,
+    targetId: string,
+    logs: StatusLogs,
+  ): Promise<void> {
+    const current = await this.prisma.deviceLogs.findUnique({
+      where: { deviceId },
+    });
+    if (current?.targetId !== targetId) return; // a newer request replaced it
+    const entries = [...logs.entries, ...(current.entries as LogEntry[])];
+    let size = 1 + entries.reduce((sum, e) => sum + entryBytes(e), 0);
+    let truncated = current.truncated || logs.truncated;
+    while (entries.length > MAX_LOG_ENTRIES || size > MAX_LOG_BYTES) {
+      size -= entryBytes(entries.pop()!);
+      truncated = true;
+    }
+    const { count } = await this.prisma.deviceLogs.updateMany({
+      where: { deviceId, targetId },
+      data: {
+        entries,
+        truncated,
+        omitted: current.omitted + logs.omitted,
+        receivedAt: new Date(),
+      },
+    });
     if (count > 0) this.changed(deviceId);
   }
 

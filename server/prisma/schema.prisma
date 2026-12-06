@@ -241,6 +241,8 @@ enum ActivityType {
   inventory_refresh
   /// logs.read
   logs_read
+  /// logs.follow
+  logs_follow
 }
 
 /// Delivery and outcome of one command on one device (SPEC 12.3); only succeeded means verified.
@@ -295,7 +297,8 @@ model ActivityTarget {
   @@index([deviceId])
 }
 
-/// Latest log snapshot of a device (logs.read): replaced by an answer to a newer request, never accumulated.
+/// Latest log snapshot of a device (logs.read, logs.follow): replaced by an answer to a newer request; the events a
+/// follow sends are added to its own snapshot within the same limits (100 events, 32 KiB), never accumulated.
 /// Diagnostic content: read by admins and technicians only, never in console events, audit or the server's log.
 model DeviceLogs {
   deviceId    String   @id @db.Uuid

@@ -71,6 +71,10 @@ const POWER = {
     name: 'l’aggiornamento dell’inventario',
   },
   logs_read: { message: 'logs.read', name: 'la lettura dei log' },
+  logs_follow: {
+    message: 'logs.follow',
+    name: 'la lettura dei log in tempo reale',
+  },
 } as const;
 type PowerType = keyof typeof POWER;
 const isPower = (type: ActivityType): type is PowerType => type in POWER;

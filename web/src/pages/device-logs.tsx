@@ -1,8 +1,17 @@
 import { type HttpError, useCustomMutation, useOne } from '@refinedev/core';
 import { Check, Copy, RefreshCw } from 'lucide-react';
-import { useRef, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import type {
   ActivityRef,
@@ -16,35 +25,40 @@ import type {
 import { DateTime } from './devices';
 
 const OPEN: TargetState[] = ['queued', 'dispatched', 'accepted', 'running'];
+// The agent sends new events for 5 minutes after a logs.follow: renew it before, on this browser's own clock.
+const RENEW_MS = 4.5 * 60_000;
 // Syslog priorities as journald records them.
-const LEVEL = [
-  'critico',
-  'critico',
-  'critico',
-  'errore',
-  'avviso',
-  'nota',
-  'info',
-  'debug',
+const LEVEL: {
+  label: string;
+  variant?: 'destructive';
+  className?: string;
+}[] = [
+  { label: 'CRITICO', variant: 'destructive' },
+  { label: 'CRITICO', variant: 'destructive' },
+  { label: 'CRITICO', variant: 'destructive' },
+  { label: 'ERRORE', variant: 'destructive' },
+  { label: 'AVVISO', className: 'border-warning/40 text-warning' },
+  { label: 'NOTA' },
+  { label: 'INFO' },
+  { label: 'DEBUG', className: 'text-muted-foreground' },
 ];
-const time = new Intl.DateTimeFormat('it-IT', {
-  day: '2-digit',
-  month: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-});
+const pad = (n: number, width = 2) => String(n).padStart(width, '0');
+const stamp = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+};
 const line = (e: LogEntry) =>
   [
-    time.format(new Date(e.time)),
+    stamp(e.time),
+    e.priority === undefined ? '' : LEVEL[e.priority]!.label,
     e.source,
-    e.priority === undefined ? '' : LEVEL[e.priority],
     e.message,
   ].join('\t');
 
 /**
- * Log (issue #41): the latest snapshot of the agent service's journal, as the agent exported it (known events,
- * redacted), read on request with Aggiorna. Admins and technicians only; nothing live or kept as history.
+ * Log (issue #41): the agent service's journal as the agent exports it (known events, redacted), oldest first.
+ * With Segui, while this tab is open, the device sends its new events and the list stays at the newest; without it,
+ * the list stays as it is and Aggiorna reads it again. Admins and technicians only; no history is kept.
  */
 export function DeviceLogs({ device }: { device: DeviceSummary }) {
   // Under the devices resource so the console's device events refresh it.
@@ -53,8 +67,14 @@ export function DeviceLogs({ device }: { device: DeviceSummary }) {
     id: `${device.id}/logs`,
   });
   const { mutate, mutation } = useCustomMutation<ActivityRef>();
+  const canFollow = device.capabilities.includes('logs_follow');
+  const [following, setFollowing] = useState(canFollow);
+  // What Segui showed when it was turned off.
+  const [frozen, setFrozen] = useState<LogEntry[] | null>(null);
+  const [renewAt, setRenewAt] = useState(0);
+  const [ownActivity, setOwnActivity] = useState<string>();
   const [copied, setCopied] = useState(false);
-  const listRef = useRef<HTMLOListElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const online = device.presence === 'online';
   const logs = query.data?.data;
   const snapshot = logs?.snapshot;
@@ -65,9 +85,61 @@ export function DeviceLogs({ device }: { device: DeviceSummary }) {
     !!request &&
     !pending &&
     (!snapshot || request.createdAt > snapshot.requestedAt);
+  // A follow this tab asked for failed: it is not asked again by itself.
+  const followFailed = failed && request?.activityId === ownActivity;
+  const entries = [...(frozen ?? snapshot?.entries ?? [])].reverse();
+  const live = following && !frozen && online && !followFailed;
+
+  const send = (path: 'logs-read' | 'logs-follow') => {
+    setCopied(false);
+    mutate(
+      {
+        url: `/api/devices/${device.id}/${path}`,
+        method: 'post',
+        values: {},
+        successNotification: false,
+        errorNotification: (error?: HttpError) => ({
+          type: 'error',
+          message: 'Lettura dei log non avviata',
+          description: error?.message,
+        }),
+      },
+      {
+        onSuccess: ({ data }) => {
+          setOwnActivity(data.activityId);
+          if (path === 'logs-follow') setRenewAt(Date.now() + RENEW_MS);
+        },
+      },
+    );
+  };
+  const follow = useEffectEvent(() => send('logs-follow'));
+
+  // Segui: keeps a logs.follow running on the device while this tab is open; it ends by itself when the tab closes.
+  useEffect(() => {
+    if (!live || !logs || pending || mutation.isPending || mutation.isError) {
+      return;
+    }
+    const timer = setTimeout(follow, Math.max(0, renewAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [live, logs, pending, mutation.isPending, mutation.isError, renewAt]);
+
+  useLayoutEffect(() => {
+    if (live && listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
+  }, [live, snapshot]);
+
+  const toggle = (on: boolean) => {
+    setFollowing(on);
+    setFrozen(on ? null : (snapshot?.entries ?? null));
+    if (on) {
+      mutation.reset();
+      setRenewAt(0);
+    }
+  };
 
   const copy = async () => {
-    const text = snapshot!.entries.map(line).join('\n');
+    const text = entries.map(line).join('\n');
     // The Clipboard API exists only in secure contexts; a console on plain HTTP copies the selection.
     if (navigator.clipboard) await navigator.clipboard.writeText(text);
     else {
@@ -94,49 +166,49 @@ export function DeviceLogs({ device }: { device: DeviceSummary }) {
   if (!logs) return <Skeleton className="h-64" />;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <span className="text-muted-foreground" role="status">
-          {pending ? (
-            'Lettura dei log in corso…'
-          ) : snapshot ? (
-            <>
-              Ultima lettura <DateTime value={snapshot.receivedAt} />
-              {!online && ' · dati non attuali: il dispositivo è offline'}
-            </>
-          ) : (
-            'Nessun log letto: usa Aggiorna per leggerli dal dispositivo.'
-          )}
+          {!online
+            ? 'Il dispositivo è offline: i log mostrati non sono attuali.'
+            : pending && !snapshot
+              ? 'Lettura dei log in corso…'
+              : snapshot
+                ? 'Eventi del servizio ThinMe, dal più vecchio al più recente.'
+                : 'Nessun log letto.'}
         </span>
-        <div className="flex gap-2">
-          {snapshot && snapshot.entries.length > 0 && (
+        <div className="flex items-center gap-2">
+          {canFollow && (
+            <div className="mr-2 flex items-center gap-2">
+              <Switch
+                id="logs-follow"
+                checked={following}
+                disabled={!online}
+                onCheckedChange={toggle}
+              />
+              <Label htmlFor="logs-follow">Segui</Label>
+            </div>
+          )}
+          {entries.length > 0 && (
             <Button variant="outline" onClick={() => void copy()}>
               {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
               {copied ? 'Copiati' : 'Copia'}
             </Button>
           )}
-          <Button
-            variant="outline"
-            disabled={!online || pending || mutation.isPending}
-            title={online ? undefined : 'Il dispositivo è offline.'}
-            onClick={() => {
-              setCopied(false);
-              mutate({
-                url: `/api/devices/${device.id}/logs-read`,
-                method: 'post',
-                values: {},
-                successNotification: false,
-                errorNotification: (error?: HttpError) => ({
-                  type: 'error',
-                  message: 'Lettura dei log non avviata',
-                  description: error?.message,
-                }),
-              });
-            }}
-          >
-            <RefreshCw aria-hidden />
-            Aggiorna
-          </Button>
+          {!live && (
+            <Button
+              variant="outline"
+              disabled={!online || pending || mutation.isPending}
+              title={online ? undefined : 'Il dispositivo è offline.'}
+              onClick={() => {
+                setFrozen(null);
+                send('logs-read');
+              }}
+            >
+              <RefreshCw aria-hidden />
+              Aggiorna
+            </Button>
+          )}
         </div>
       </div>
       {failed && (
@@ -149,56 +221,78 @@ export function DeviceLogs({ device }: { device: DeviceSummary }) {
         </p>
       )}
       {snapshot && (
-        <div className="rounded-lg border">
-          {snapshot.entries.length === 0 ? (
+        <div className="overflow-hidden rounded-lg border bg-card">
+          {entries.length === 0 ? (
             <p className="px-4 py-3 text-sm text-muted-foreground">
               Nessun evento esportabile negli ultimi 100 del servizio.
             </p>
           ) : (
-            <ol
+            <div
               ref={listRef}
-              aria-label="Eventi del servizio ThinMe, dal più recente"
-              className="max-h-[32rem] overflow-auto py-1 font-mono text-xs"
+              role="log"
+              aria-label="Eventi del servizio ThinMe"
+              className="max-h-[32rem] divide-y overflow-auto font-mono text-xs"
             >
-              {snapshot.entries.map((e, i) => (
-                <li
-                  key={i}
-                  className="grid grid-cols-[auto_auto_4.5rem_1fr] gap-x-3 px-4 py-0.5 hover:bg-muted/50"
-                >
-                  <time dateTime={e.time} className="text-muted-foreground">
-                    {time.format(new Date(e.time))}
-                  </time>
-                  <span className="text-muted-foreground">{e.source}</span>
-                  <span
-                    className={cn(
-                      'text-muted-foreground',
-                      e.priority !== undefined &&
-                        e.priority <= 3 &&
-                        'text-destructive',
-                      e.priority === 4 && 'text-warning',
-                    )}
+              {entries.map((e, i) => {
+                const level =
+                  e.priority === undefined ? undefined : LEVEL[e.priority];
+                return (
+                  <div
+                    key={i}
+                    className="grid grid-cols-[11.5rem_5.5rem_7rem_1fr] items-start gap-x-3 px-4 py-2 hover:bg-muted/50"
                   >
-                    {e.priority === undefined ? '' : LEVEL[e.priority]}
-                  </span>
-                  <span className="break-words whitespace-pre-wrap">
-                    {e.message}
-                  </span>
-                </li>
-              ))}
-            </ol>
+                    <time dateTime={e.time} className="text-muted-foreground">
+                      {stamp(e.time)}
+                    </time>
+                    <span>
+                      {level && (
+                        <Badge
+                          variant={level.variant ?? 'outline'}
+                          className={cn(
+                            'font-mono text-[10px]',
+                            level.className,
+                          )}
+                        >
+                          {level.label}
+                        </Badge>
+                      )}
+                    </span>
+                    <span className="truncate text-muted-foreground">
+                      {e.source}
+                    </span>
+                    <span className="break-words whitespace-pre-wrap">
+                      {e.message}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           )}
-          {(snapshot.truncated || snapshot.omitted > 0) && (
-            <p className="border-t px-4 py-2 text-xs text-muted-foreground">
-              {[
-                snapshot.truncated &&
-                  'Eventi più vecchi esclusi per il limite di 32 KiB.',
-                snapshot.omitted > 0 &&
-                  `${snapshot.omitted} eventi non esportati (altre sorgenti o contenuto non sicuro).`,
-              ]
-                .filter(Boolean)
-                .join(' ')}
-            </p>
-          )}
+          <div className="flex flex-wrap items-center gap-x-2 border-t px-4 py-2 font-mono text-xs text-muted-foreground">
+            <span
+              aria-hidden
+              className={cn(
+                'size-1.5 rounded-full',
+                live ? 'animate-pulse bg-success' : 'bg-muted-foreground/50',
+              )}
+            />
+            <span>
+              {live ? 'In tempo reale' : frozen ? 'In pausa' : 'Lettura'} ·{' '}
+              {entries.length} eventi · aggiornati{' '}
+              <DateTime value={snapshot.receivedAt} />
+            </span>
+            {snapshot.truncated && (
+              <span>
+                · eventi più vecchi esclusi (limite 100 eventi o 32 KiB)
+              </span>
+            )}
+            {snapshot.omitted > 0 && (
+              <span>
+                · {snapshot.omitted} non esportati (altre sorgenti o contenuto
+                non sicuro)
+              </span>
+            )}
+          </div>
         </div>
       )}
     </div>
