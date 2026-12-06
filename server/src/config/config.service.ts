@@ -16,6 +16,7 @@ import type {
 } from '../devices/devices.dto.js';
 import { type Device, Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma.service.js';
+import { EDITABLE } from '../devices/devices.types.js';
 import type { Credentials } from '../protocol.js';
 import type {
   CreateGroupDto,
@@ -233,10 +234,13 @@ export class ConfigService {
         if (!tree.groups.has(id)) {
           throw new NotFoundException('Gruppo non trovato.');
         }
-        // Rejected requests and removed devices are not in the list, so nobody could move them: the root keeps
-        // their history. Undone with the transaction if the group cannot go.
+        // Rejected, revoked and removed devices cannot move: the root keeps their history. Undone with the
+        // transaction if the group cannot go.
         await tx.device.updateMany({
-          where: { groupId: id, enrollment: { in: ['rejected', 'removed'] } },
+          where: {
+            groupId: id,
+            enrollment: { in: ['rejected', 'revoked', 'removed'] },
+          },
           data: { groupId: ROOT_GROUP_ID },
         });
         const used =
@@ -521,13 +525,18 @@ export class ConfigService {
         if (groupId && !tree.groups.has(groupId)) {
           throw invalid({ groupId: 'Gruppo non trovato.' });
         }
-        // Any device can move, also a revoked one: otherwise its group could never be emptied.
         const { count } = await tx.device.updateMany({
-          where: { id },
+          where: { id, enrollment: { in: EDITABLE } },
           data: { groupId, overrides },
         });
-        if (count === 0)
-          throw new NotFoundException('Dispositivo non trovato.');
+        if (count === 0) {
+          if (!(await tx.device.findUnique({ where: { id } }))) {
+            throw new NotFoundException('Dispositivo non trovato.');
+          }
+          throw new ConflictException(
+            'Il dispositivo non si può spostare né personalizzare nello stato attuale.',
+          );
+        }
       },
     );
   }
@@ -562,13 +571,14 @@ export class ConfigService {
         if (!tree.groups.has(groupId)) {
           throw new NotFoundException('Gruppo non trovato.');
         }
+        // All or nothing: the selection confirmed in the console, checked again here.
         const { count } = await tx.device.updateMany({
-          where: { id: { in: deviceIds } },
+          where: { id: { in: deviceIds }, enrollment: { in: EDITABLE } },
           data: { groupId },
         });
         if (count !== deviceIds.length) {
-          throw new NotFoundException(
-            'Uno dei dispositivi selezionati non esiste più.',
+          throw new ConflictException(
+            'Uno dei dispositivi selezionati non esiste più o non si può spostare nello stato attuale: aggiorna e riprova.',
           );
         }
       },

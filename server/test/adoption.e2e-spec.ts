@@ -1464,7 +1464,7 @@ describe('adoption, commands and configuration push', () => {
     await save(
       `groups/${group}/devices`,
       { deviceIds: [a, randomUUID()] },
-      404,
+      409,
     );
     expect((await device(a)).groupId).toBe(ROOT_GROUP_ID);
     await save(`groups/${group}/devices`, { deviceIds: ids }, 204);
@@ -1478,5 +1478,92 @@ describe('adoption, commands and configuration push', () => {
     for (const id of ids) {
       await setEnrollment(app, admin, id, 'revoked').expect(200);
     }
+  });
+
+  it('renames, moves, customises and removes only in the states that allow it (#101)', async () => {
+    const token = await enrollmentToken(app, admin);
+    const [ready, twin, preparing, waiting] = [
+      await enroll(app, token),
+      await enroll(app, token),
+      await enroll(app, token),
+      await enroll(app, token),
+    ];
+    for (const { deviceId } of [ready, twin, preparing]) {
+      await setEnrollment(app, admin, deviceId, 'registered').expect(200);
+    }
+    await prisma.device.update({
+      where: { id: preparing.deviceId },
+      data: { enrollment: 'adopting' },
+    });
+    await send('post', 'groups', {
+      name: 'Gruppo 101',
+      parentId: ROOT_GROUP_ID,
+    }).expect(204);
+    const { id: group } = await prisma.group.findFirstOrThrow({
+      where: { name: 'Gruppo 101' },
+    });
+    const rename = (id: string, name: unknown, cookie = admin) =>
+      http()
+        .patch(`/api/devices/${id}/name`)
+        .set('Cookie', cookie)
+        .send({ name });
+    const stored = (id: string) =>
+      prisma.device.findUniqueOrThrow({ where: { id } });
+
+    // Rinomina: only the name shown in ThinMe, also online; trimmed, not unique, nothing sent, audited once.
+    const agent = await connectAgent(ready);
+    const before = await stored(ready.deviceId);
+    await rename(ready.deviceId, 'Cassa 1', technician).expect(403);
+    await rename(ready.deviceId, '   ').expect(400);
+    await rename(ready.deviceId, 'x'.repeat(101)).expect(400);
+    expect(
+      (await rename(ready.deviceId, '  Cassa 1 ').expect(200)).body,
+    ).toMatchObject({ name: 'Cassa 1', hostname: before.hostname });
+    await rename(ready.deviceId, 'Cassa 1').expect(200);
+    await rename(twin.deviceId, 'Cassa 1').expect(200);
+    const after = await stored(ready.deviceId);
+    expect(after).toMatchObject({
+      hostname: before.hostname,
+      groupId: before.groupId,
+      desiredRevision: before.desiredRevision,
+      overrides: before.overrides,
+    });
+    expect(
+      await prisma.auditEvent.count({
+        where: { action: 'device.rename', targetId: ready.deviceId },
+      }),
+    ).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(agent.commands).toEqual([]);
+
+    // A request or a device being prepared: no rename, move or override, also through the API.
+    for (const { deviceId } of [waiting, preparing]) {
+      await rename(deviceId, 'Altro').expect(409);
+      await save(`devices/${deviceId}/configuration`, { groupId: group }, 409);
+      await save(`devices/${deviceId}/configuration`, { overrides: {} }, 409);
+    }
+    // Sposta of a selection: all or nothing.
+    await save(
+      `groups/${group}/devices`,
+      { deviceIds: [ready.deviceId, preparing.deviceId] },
+      409,
+    );
+    expect((await stored(ready.deviceId)).groupId).toBe(ROOT_GROUP_ID);
+
+    // Rimuovi waits for the preparation's outcome; revoking it stays possible, then it is history only.
+    await setEnrollment(app, admin, preparing.deviceId, 'removed').expect(409);
+    await setEnrollment(app, admin, preparing.deviceId, 'revoked').expect(200);
+    await rename(preparing.deviceId, 'Altro').expect(409);
+    await setEnrollment(app, admin, preparing.deviceId, 'removed').expect(200);
+    await rename(preparing.deviceId, 'Altro').expect(409);
+    // An online device is removed too: disconnected, its record and name kept.
+    await setEnrollment(app, admin, ready.deviceId, 'removed').expect(200);
+    await vi.waitFor(() => expect(agent.client.connected).toBe(false));
+    expect(await stored(ready.deviceId)).toMatchObject({
+      enrollment: 'removed',
+      name: 'Cassa 1',
+    });
+    await setEnrollment(app, admin, twin.deviceId, 'revoked').expect(200);
+    await setEnrollment(app, admin, waiting.deviceId, 'rejected').expect(200);
   });
 });

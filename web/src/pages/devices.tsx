@@ -67,6 +67,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -79,7 +80,6 @@ import { useConfigSave } from '@/hooks/use-config';
 import {
   ADOPTABLE,
   ADOPTION,
-  MANAGED,
   type Adoption,
   adoption,
   CONFIG_STATE,
@@ -88,10 +88,12 @@ import {
   TONE_TEXT,
 } from '@/lib/presence';
 import type { GroupSummary } from '../../../server/src/config/config.types';
-import type {
-  DeviceSummary,
-  EnrollmentCommand,
-  Presence,
+import {
+  type DeviceSummary,
+  EDITABLE,
+  type EnrollmentCommand,
+  type Presence,
+  REMOVABLE,
 } from '../../../server/src/devices/devices.types';
 import { useLiveDevices } from '../hooks/use-live-devices';
 
@@ -194,8 +196,8 @@ const nameColumn: ColumnDef<DeviceSummary> = {
     const device = row.original;
     const { id, name, hostname } = device;
     const actions = table.options.meta as RowActions;
-    // Adopted devices only; the row menu's Sposta in… is the keyboard alternative.
-    const movable = actions.canEdit && device.enrollment !== 'pending';
+    // As the row menu's Sposta in…, its keyboard alternative.
+    const movable = actions.canEdit && EDITABLE.includes(device.enrollment);
     return (
       <div className="flex min-w-0 items-center gap-1">
         {movable && (
@@ -373,6 +375,7 @@ export function Devices() {
     group: GroupSummary;
   }>();
   const [moving, setMoving] = useState<DeviceSummary>();
+  const [renaming, setRenaming] = useState<DeviceSummary>();
   const [preparing, setPreparing] = useState<DeviceSummary>();
   const [reassociating, setReassociating] = useState<Reassociation>();
   const [dragged, setDragged] = useState<DeviceSummary>();
@@ -423,6 +426,7 @@ export function Devices() {
     canEdit: !!canEdit?.can,
     groupName: (id) => groups.find((group) => group.id === id)?.name ?? '—',
     move: setMoving,
+    rename: setRenaming,
     prepare: setPreparing,
     drag: (device) => {
       if (device) dropMove.reset();
@@ -784,6 +788,12 @@ export function Devices() {
           onClose={() => setMoving(undefined)}
         />
       )}
+      {renaming && (
+        <RenameDialog
+          device={renaming}
+          onClose={() => setRenaming(undefined)}
+        />
+      )}
       {dropMove.dialog}
       {bulk && chosen.length > 0 && (
         <BulkActionsDialog
@@ -809,7 +819,7 @@ export function Devices() {
         <ReassociateDialog
           {...reassociating}
           candidates={fleet.filter(
-            (d) => MANAGED.includes(d.enrollment) && d.presence === 'offline',
+            (d) => EDITABLE.includes(d.enrollment) && d.presence === 'offline',
           )}
           groupName={actions.groupName}
           onClose={() => setReassociating(undefined)}
@@ -829,6 +839,7 @@ type RowActions = {
   canEdit: boolean;
   groupName: (id: string) => string;
   move: (device: DeviceSummary) => void;
+  rename: (device: DeviceSummary) => void;
   prepare: (device: DeviceSummary) => void;
   drag: (device?: DeviceSummary) => void;
   confirm: (confirmation: Confirmation) => void;
@@ -934,8 +945,13 @@ function DeviceActions({
   actions: RowActions;
 }) {
   const { mutate } = useUpdate<DeviceSummary, HttpError>();
-  if (!actions.canEdit) return null;
-  const { replacement } = device;
+  const { replacement, enrollment } = device;
+  const editable = EDITABLE.includes(enrollment);
+  const removable = REMOVABLE.includes(enrollment);
+  // While the workstation is being prepared there is nothing to do from here.
+  if (!actions.canEdit || (enrollment !== 'pending' && !removable)) {
+    return null;
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -1011,15 +1027,23 @@ function DeviceActions({
                 <DropdownMenuSeparator />
               </>
             )}
+            {editable && (
+              <>
+                <DropdownMenuItem onSelect={() => actions.rename(device)}>
+                  Rinomina…
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => actions.move(device)}>
+                  Sposta in…
+                </DropdownMenuItem>
+              </>
+            )}
             {/* Only with an effective profile; the dialog shows what else is missing. */}
-            {ADOPTABLE.includes(device.enrollment) && device.profile && (
+            {ADOPTABLE.includes(enrollment) && device.profile && (
               <DropdownMenuItem onSelect={() => actions.prepare(device)}>
                 Configura postazione
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onSelect={() => actions.move(device)}>
-              Sposta in…
-            </DropdownMenuItem>
+            {editable && <DropdownMenuSeparator />}
             <DropdownMenuItem
               variant="destructive"
               onSelect={() =>
@@ -1046,7 +1070,7 @@ const CONFIRMATIONS = {
   removed: {
     title: (name: string) => `Rimuovere ${name}?`,
     description:
-      'Non sarà più gestito da ThinMe: viene disconnesso, le sue credenziali smettono di funzionare e sparisce dalla lista; lo storico resta. Configurazioni e dati sul PC non vengono cancellati. Per gestirlo di nuovo elimina /var/lib/thinme/credentials.json sul PC, esegui un nuovo comando di installazione e adotta la richiesta.',
+      'ThinMe smette di gestirlo: l’agent viene disconnesso e le sue credenziali smettono di funzionare, niente più comandi, configurazione né assistenza. Il PC non viene spento né ripristinato: la sessione in corso, l’ultima configurazione applicata e i dati restano. Sparisce dalla lista, lo storico resta. Per gestirlo di nuovo esegui sul PC il comando di Aggiungi dispositivo con --nuova-registrazione in fondo e adotta la richiesta.',
     action: 'Rimuovi',
     done: 'Dispositivo rimosso',
   },
@@ -1156,7 +1180,8 @@ function AddDevice() {
               Su Ubuntu Desktop 26.04 LTS apri un terminale con un account che
               può usare sudo ed esegui il comando. Il dispositivo compare nella
               lista come In attesa di adozione: nulla viene cancellato finché
-              non configuri la postazione.
+              non configuri la postazione. Per un PC rimosso dalla console
+              aggiungi --nuova-registrazione in fondo al comando.
             </DialogDescription>
           </DialogHeader>
           {error ? (
@@ -1209,6 +1234,51 @@ function AddDevice() {
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+/** Rinomina (#101): only the name shown in ThinMe; the list (SSE) shows the new one. */
+export function RenameDialog({
+  device,
+  onClose,
+}: {
+  device: DeviceSummary;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(device.name);
+  const { mutate, mutation } = useCustomMutation<DeviceSummary>();
+  return (
+    <FormDialog
+      title={`Rinomina ${device.name}`}
+      description="Cambia solo il nome mostrato in ThinMe: hostname, gruppo e configurazione del PC restano invariati."
+      action="Salva"
+      pending={mutation.isPending}
+      disabled={!name.trim() || name.trim() === device.name}
+      error={mutation.error as HttpError | null}
+      onSubmit={() =>
+        mutate(
+          {
+            url: `/api/devices/${device.id}/name`,
+            method: 'patch',
+            values: { name: name.trim() },
+            successNotification: false,
+            errorNotification: false,
+          },
+          { onSuccess: onClose },
+        )
+      }
+      onClose={onClose}
+    >
+      <FormField id="device-name" label="Nome">
+        <Input
+          id="device-name"
+          autoComplete="off"
+          maxLength={100}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </FormField>
+    </FormDialog>
   );
 }
 

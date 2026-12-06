@@ -441,4 +441,96 @@ describe('device enrollment', () => {
       'device.removed',
     ]);
   });
+
+  it('lets one of two concurrent decisions win, with the broker in step', async () => {
+    const token = await enrollmentToken(app, admin);
+    const request = await enrolled(token);
+    const decisions = await Promise.all([
+      setEnrollment(app, admin, request.deviceId, 'registered'),
+      setEnrollment(app, admin, request.deviceId, 'rejected'),
+    ]);
+    expect(decisions.map((r) => r.status).sort((a, b) => a - b)).toEqual([
+      200, 409,
+    ]);
+    if (decisions[0]!.status === 200) {
+      const device = await connect(request);
+      await device.publishAsync(topic(request.deviceId, 'events'), '{}', {
+        qos: 1,
+      });
+      await setEnrollment(app, admin, request.deviceId, 'revoked').expect(200);
+    } else {
+      await expect(connect(request)).rejects.toThrow();
+    }
+
+    // The same reassociation sent twice: one replaces the device, the other changes nothing.
+    const hardware: Hardware = {
+      uuid: crypto.randomUUID(),
+      vendor: 'ThinMe test',
+      serial: crypto.randomUUID(),
+    };
+    const old = await enrolled(token, undefined, hardware);
+    await setEnrollment(app, admin, old.deviceId, 'registered').expect(200);
+    const reinstalled = await enrolled(token, undefined, hardware);
+    const twice = await Promise.all(
+      [1, 2].map(() =>
+        setEnrollment(
+          app,
+          admin,
+          reinstalled.deviceId,
+          'registered',
+          old.deviceId,
+        ),
+      ),
+    );
+    expect(twice.map((r) => r.status).sort((a, b) => a - b)).toEqual([
+      200, 409,
+    ]);
+    const approved = await connect(reinstalled);
+    await approved.publishAsync(topic(reinstalled.deviceId, 'events'), '{}', {
+      qos: 1,
+    });
+    await expect(connect(old)).rejects.toThrow();
+  });
+
+  it('registers a removed PC again only with an explicit new identity', async () => {
+    const prisma = app.get(PrismaService);
+    const token = await enrollmentToken(app, admin);
+    const pc = await enrolled(token);
+    await setEnrollment(app, admin, pc.deviceId, 'registered').expect(200);
+    const again = (previousId: string, deviceId = crypto.randomUUID()) =>
+      request(app.getHttpServer()).post('/api/enrollments').send({
+        token,
+        deviceId,
+        previousId,
+        hostname: 'tc-101',
+        osName: 'Ubuntu 26.04 LTS',
+        addresses: [],
+        agentVersion: '0.10.0',
+      });
+    // Still managed, or unknown here: nothing changes.
+    await again(pc.deviceId).expect(409);
+    await again(crypto.randomUUID()).expect(409);
+    expect(await prisma.device.count({ where: { hostname: 'tc-101' } })).toBe(
+      0,
+    );
+
+    await setEnrollment(app, admin, pc.deviceId, 'removed').expect(200);
+    const next = crypto.randomUUID();
+    created.push(next);
+    const { password } = (await again(pc.deviceId, next).expect(201)).body as {
+      password: string;
+    };
+    // A request like any other: only its presence until an admin adopts it; the old identity stays removed.
+    expect((await devices()).find((d) => d.id === next)).toMatchObject({
+      enrollment: 'pending',
+    });
+    const pending = await connect({ deviceId: next, password });
+    await expect(
+      pending.publishAsync(topic(next, 'events'), '{}', { qos: 1 }),
+    ).rejects.toThrow();
+    await expect(connect(pc)).rejects.toThrow();
+    await expect(
+      prisma.device.findUniqueOrThrow({ where: { id: pc.deviceId } }),
+    ).resolves.toMatchObject({ enrollment: 'removed' });
+  });
 });

@@ -41,7 +41,7 @@ Gli altri account li crea un amministratore da Impostazioni › Utenti. Se nessu
 docker compose -f deploy/compose.dev.yaml exec server npm run -s cli -w server -- admin <email>
 ```
 
-I dispositivi si aggiungono dalla console, Dispositivi › Aggiungi dispositivo (solo amministratori): il comando mostrato si esegue su Ubuntu Desktop 26.04 LTS e installa l'agent, che compare nella lista come In attesa di adozione finché non viene adottato. Il pacchetto che il server offre (`agent/dist/`, `AGENT_DIST_DIR`) lo costruisce il servizio `agent-package` a ogni `up`; per ricostruirlo a mano:
+I dispositivi si aggiungono dalla console, Dispositivi › Aggiungi dispositivo (solo amministratori): il comando mostrato si esegue su Ubuntu Desktop 26.04 LTS e installa l'agent, che compare nella lista come In attesa di adozione finché non viene adottato. Rieseguirlo sullo stesso PC aggiorna l'agent e conserva l'identità; per registrare di nuovo un PC rimosso, rifiutato o revocato dalla console si aggiunge `--nuova-registrazione` in fondo al comando (il server la rifiuta finché il PC è ancora gestito). Il pacchetto che il server offre (`agent/dist/`, `AGENT_DIST_DIR`) lo costruisce il servizio `agent-package` a ogni `up`; per ricostruirlo a mano:
 
 ```bash
 docker compose -f deploy/compose.dev.yaml run --rm agent-package

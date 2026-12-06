@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayNotEmpty,
@@ -27,6 +27,16 @@ export class UpdateDeviceDto {
   @IsOptional()
   @IsUUID()
   replaces?: string;
+}
+
+/** Rinomina: the name shown in ThinMe, not unique (the identity is the id), trimmed. */
+export class RenameDeviceDto {
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @Length(1, 100)
+  name: string;
 }
 
 /** Adotta: the device's name and destination, confirmed together with the destructive conversion. */
@@ -128,4 +138,12 @@ export class EnrollDto {
   @ValidateNested()
   @Type(() => HardwareDto)
   hardware?: HardwareDto;
+
+  /**
+   * Nuova registrazione (installer --nuova-registrazione): the identity this installation had. It is replaced by
+   * `deviceId` only if the admin already took it out of management (rejected, revoked or removed).
+   */
+  @IsOptional()
+  @IsUUID()
+  previousId?: string;
 }
