@@ -1307,4 +1307,68 @@ describe('adoption, commands and configuration push', () => {
       followUntil: null,
     });
   });
+
+  it('takes a device in charge without commands, and moves it without preparing it', async () => {
+    // The root has a profile: adopting must not apply it, prepare the device or send it anything.
+    await save(
+      `groups/${ROOT_GROUP_ID}`,
+      { policyMode: 'ASSIGN', profileId },
+      204,
+    );
+    await send('post', 'groups', {
+      name: 'Senza profilo 96',
+      parentId: ROOT_GROUP_ID,
+    }).expect(204);
+    const { id: bare } = await prisma.group.findFirstOrThrow({
+      where: { name: 'Senza profilo 96' },
+    });
+    await save(`groups/${bare}`, { policyMode: 'NONE' }, 204);
+    const third = await enroll(app, await enrollmentToken(app, admin));
+    const { deviceId } = third;
+
+    await setEnrollment(app, technician, deviceId, 'registered').expect(403);
+    await setEnrollment(app, admin, deviceId, 'registered').expect(200);
+    // A second Adotta, e.g. from another console, changes nothing.
+    await setEnrollment(app, admin, deviceId, 'registered').expect(409);
+    const adopted = await device(deviceId);
+    expect(adopted).toMatchObject({
+      enrollment: 'registered',
+      groupId: ROOT_GROUP_ID,
+      name: `tc-${deviceId.slice(0, 8)}`,
+      profile: { id: profileId },
+      appliedRevision: 0,
+    });
+    const agent = await connectAgent(third);
+
+    // Root → group without a profile → root, as the row menu and a drop both do.
+    const move = (groupId: string, cookie = admin) =>
+      http()
+        .post(`/api/devices/${deviceId}/configuration/preview`)
+        .set('Cookie', cookie)
+        .send({ groupId });
+    await move(bare, technician).expect(403);
+    await save(`devices/${deviceId}/configuration`, { groupId: bare }, 204);
+    expect(await device(deviceId)).toMatchObject({
+      groupId: bare,
+      profile: null,
+      enrollment: 'registered',
+    });
+    await save(
+      `devices/${deviceId}/configuration`,
+      { groupId: ROOT_GROUP_ID },
+      204,
+    );
+    expect(await device(deviceId)).toMatchObject({
+      groupId: ROOT_GROUP_ID,
+      profile: { id: profileId },
+      enrollment: 'registered',
+      appliedRevision: 0,
+    });
+
+    // Nothing reached the device: no device.adopt, no config.apply, no activity.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(agent.commands).toEqual([]);
+    expect(await prisma.activityTarget.count({ where: { deviceId } })).toBe(0);
+    await setEnrollment(app, admin, deviceId, 'revoked').expect(200);
+  });
 });

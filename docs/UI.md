@@ -158,7 +158,7 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 | `/setup` | Setup iniziale (solo finché non è completato) | pubblica, con token |
 | `/login` | Accesso | pubblica |
 | `/` | Panoramica | A/T/L |
-| `/devices` | Dispositivi (tab Dispositivi e Richieste) | A/T/L; Aggiungi, approva, rifiuta, revoca solo A |
+| `/devices` | Dispositivi: lista unica, in attesa di adozione compresi (#96) | A/T/L; Aggiungi, adotta, rifiuta, configura postazione, sposta, revoca solo A |
 | `/devices/:id` | Dettaglio dispositivo: tab Riepilogo, Configurazione, Attività (`?tab=configuration`, `?tab=activities`) | A/T/L; Sposta e override solo A |
 | `/profiles` | Profili | A/T/L; Nuovo ed Elimina solo A |
 | `/profiles/new`, `/profiles/:id` | Editor profilo | modifica A; T/L in sola lettura |
@@ -292,7 +292,7 @@ I requisiti delle schermate di seguito integrano questi target; le descrizioni s
 
 - Dashboard operativa, non analytics. In alto 3–4 contatori cliccabili verso la lista filtrata: Online; Offline/Sconosciuti distinguibili; Da adottare; Configurazioni con problemi/riavvio richiesto. Stati sovrapposti mai sommati in un totale.
 - **Stato (TM-06)**: landing con i soli contatori che il server già sostiene (Online, Offline, Sconosciuto, aggiornati via SSE, senza totale); portano alla lista Dispositivi, non ancora filtrata. Senza dispositivi uno stato vuoto rimanda al README. Da adottare, configurazioni e coda dei problemi arrivano con le loro slice.
-- **Stato (#81)**: metriche cliccabili Dispositivi gestiti (registrati, in adozione, adottati, adozione non riuscita), Da adottare, Richieste, Configurazioni con errore; presenza come barra nella metrica Dispositivi gestiti; Richiede attenzione a tutta larghezza (adozioni non riuscite, configurazioni con errore o azioni richieste, richieste di registrazione); ultime 6 attività come timeline, ognuna apre il dettaglio. Supera la riga TM-06.
+- **Stato (#81)**: metriche cliccabili Dispositivi gestiti (registrati, in adozione, adottati, adozione non riuscita), Da adottare, Richieste, Configurazioni con errore; presenza come barra nella metrica Dispositivi gestiti; Richiede attenzione a tutta larghezza (adozioni non riuscite, configurazioni con errore o azioni richieste, richieste di registrazione); ultime 6 attività come timeline, ognuna apre il dettaglio. Supera la riga TM-06. Con #96: Da configurare (adottati con profilo effettivo da preparare e preparazioni non riuscite, `config=unprepared,prepare_failed`) e Da adottare (`enrollment=pending`) al posto di Da adottare e Richieste.
 - Coda dei problemi che richiedono intervento, ultimi job falliti/in corso, richieste di assistenza, aggiornamenti/riavvii da gestire; righe con dispositivo, motivo, data/ora, link a filtro o dettaglio.
 - Niente grafici decorativi, storico CPU/RAM continuo, trend fittizi, percentuali di salute non definite. Dati live con indicazione di stale; vuota, aiuta l'adozione iniziale.
 
@@ -307,6 +307,7 @@ I requisiti delle schermate di seguito integrano questi target; le descrizioni s
 - **Stato (slice 04, #4)**: la colonna Adozione mostra anche Adozione in corso, Adottato e Adozione non riuscita (in rosso); sotto Adottato, in piccolo, lo stato della configurazione (Applicata, In corso, In attesa di connessione, Riavvio richiesto, Errore, Senza profilo). Menu di riga (A): Adotta per i registrati e le adozioni non riuscite, Sposta, Revoca per tutti i non revocati.
 - **Stato (slice 06, #6)**: lo stato della configurazione comprende anche Nuovo accesso richiesto e Agent da aggiornare (agent senza la funzione desktop).
 - **Stato (#81)**: pannello gruppi 256 px con ricerca, icone cartella, linee e menu al passaggio; intestazione del gruppo con percorso e profilo effettivo; tab Dispositivi/Richieste con conteggi (`tab=requests`); colonna Stato per prima con l'ultimo contatto nel tooltip, colonne ordinabili; toolbar con ricerca e pulsante Filtri (Stato, Adozione, Configurazione, Profilo) nei query params (`presence`, `enrollment`, `config`, `profile`), Reimposta. Nessuna selezione massiva.
+- **Stato (#96)**: una sola lista, senza tab Richieste: i dispositivi in attesa di adozione compaiono via SSE nella radice (anche con i sottogruppi inclusi) con le altre righe; `?tab=requests` diventa `?enrollment=pending`. Colonna Adozione: In attesa di adozione con il pulsante Adotta (A) nella cella, poi In adozione con spinner finché il server non risponde, poi Adottato; sotto, lo stato della configurazione (Da configurare, Senza profilo, Configurazione postazione in corso o non riuscita, poi gli stati di configurazione). Ogni cambio di stato reale entra con una dissolvenza (`duration-normal`), ferma con reduced motion; un errore resta nella riga con Riprova; nessuna navigazione. Filtri: Adozione (In attesa, Adottato, Rifiutato, Revocato) e Configurazione con i nuovi valori. Colonna Sistema · agent nascosta di default. Menu di riga (A): Rifiuta per i dispositivi in attesa; Configura postazione (con profilo effettivo), Sposta in…, Revoca per gli altri. **Trascinamento**: maniglia accanto al nome (A, non per i dispositivi in attesa), il gruppo valido sotto il puntatore si evidenzia, il gruppo attuale non accetta il rilascio, Esc annulla; il rilascio usa lo stesso salvataggio di Sposta in… (anteprima, conferma dell'impatto, errore sopra la lista). Gruppi non trascinabili, nessuna selezione multipla. Supera "Niente drag-drop" dell'albero per i soli dispositivi.
   - **Dialog** (A): nome per nuovo gruppo e rinomina; Sposta con selettore ad albero (per un gruppo non offre sé stesso né i suoi sottogruppi); Configura con la scelta Eredita / Assegna un profilo / Nessun profilo e, sotto, l'editor condiviso in modalità override con i valori che il server calcola per la scelta in corso; Elimina con conferma. Errori del server nel dialog.
 - **Ruoli**: tutti consultano. T: sincronizzazione, inventario, diagnostica, riavvio agent/PC, spegnimento, WoL, aggiornamenti già consentiti dalla policy. A: anche gruppi, spostamenti, profili, adozione, rimozione/revoca.
 
@@ -317,6 +318,7 @@ I requisiti delle schermate di seguito integrano questi target; le descrizioni s
 - **Tab "In attesa di adozione (N)"** in Dispositivi: pending separati dagli adottati e dalla connettività. Colonne: hostname, IP/MAC, modello se noto, versione OS/agent, identificativo, richiesta/ultimo contatto. Azioni Adotta, Rifiuta.
 - **Aggiungi dispositivo** (`Dialog`/`Sheet`): URL effettivo del manager, comando bootstrap generato con Copia, breve istruzione standard Ubuntu/sudo, stato di attesa; token a scadenza, mai nei log. Nessun download di ISO (02).
 - **Adotta**: nome, destinazione (radice o gruppo), profilo effettivo e anteprima essenziale; avviso esplicito che account e dati locali precedenti saranno eliminati e non recuperabili tramite ThinMe; conferma distruttiva una tantum. Nessuna pulizia prima di approvazione e validazione del profilo; senza profilo valido niente conversione distruttiva (03). Poi avanzamento e risultato; retry sicuro, senza ripetere fasi distruttive (02). Un dispositivo solo registrato non è "aggiunto".
+- **Stato (#96)**: Adotta è la presa in carico dalla riga (§5.3); il dialog descritto sotto si chiama **Configura postazione** (menu di riga per i dispositivi con profilo effettivo, azione primaria nel dettaglio) e dopo l'invio resta sulla pagina: l'avanzamento compare nello stato del dispositivo. Aggiungi dispositivo dice che il dispositivo compare nella lista.
 - **Stato (slice 04, #4)**: Adotta è un `Dialog` aperto dal menu di riga o dal dettaglio. Contiene Nome, Destinazione (`GroupSelect`), l'anteprima del profilo effettivo per la destinazione scelta (nome, gruppo che lo assegna, password impostate o no, campi in sola lettura con l'origine), i motivi che impediscono l'adozione (offline, agent senza la funzione, destinazione senza profilo, password mancanti), l'avviso distruttivo e la casella "Ho capito: account e dati locali saranno eliminati". Il pulsante Adotta (stile distruttivo) si attiva solo senza impedimenti e con la casella spuntata. Dopo l'invio, toast "Adozione richiesta" e apertura del dettaglio, dove l'avanzamento reale arriva via SSE; un errore del server resta nel dialog.
 
 ### 5.5 Dettaglio dispositivo (11.6) — TM-16; tab da TM-07/08/11/13/15
@@ -449,7 +451,7 @@ Pagina a larghezza leggibile, navigazione per sezioni verticali o `Tabs`, mai fo
 - Italiano senza stringhe inglesi mescolate; termini tecnici (RDP, MQTT, DEBUG) col loro significato. Etichette brevi e uniformi.
 - Vietati: testi di circostanza, welcome, "gestisci facilmente…", spiegazioni banali, descrizioni ripetute, placeholder promozionali, testo che ripete ciò che il controllo fa.
 - Errori comprensibili con dettagli tecnici espandibili (code, correlation ID). Messaggi e label centralizzati, senza framework i18n complesso finché la lingua è una.
-- Lessico: un dispositivo solo registrato è "In attesa di adozione", non "aggiunto"; una richiesta accodata non è "completata"; Offline non è "Errore" né "Spento".
+- Lessico: un dispositivo registrato e non ancora adottato è "In attesa di adozione", non "aggiunto"; "Adottato" vuol dire preso in carico, non configurato (#96); una richiesta accodata non è "completata"; Offline non è "Errore" né "Spento".
 - Avviso HTTP breve e solo dove pertinente (es. login, setup, endpoint). Data/ora nella timezone azienda o locale con valore assoluto accessibile; UTC in DB e protocollo (12.8).
 
 ### 6.2 Etichette di stato (Vincolante 11.2)
@@ -459,7 +461,8 @@ Stati separati per dominio, nessun campo di stato universale; management distint
 | Dominio | Etichette UI | Stati tecnici (12.3, indicativi) |
 |---|---|---|
 | Presenza | Online (verde), Offline (neutro), Sconosciuto (neutro) | `online`, `offline`, `unknown` |
-| Lifecycle | In attesa di approvazione (richiesta); In attesa di adozione (registrato, non convertito); Adozione in corso, Adottato, Rifiutato, Revocato (02) | `pending`, `registered` (slice 02), `adopting`, `adopted`, `rejected`, `failed`, `revoked` |
+| Adozione (#96) | In attesa di adozione; Adottato; Rifiutato, Revocato | `pending`; `registered`, `adopting`, `adopted`, `failed`; `rejected`, `revoked` |
+| Preparazione (#96, nella colonna Configurazione) | Da configurare (o Senza profilo), Configurazione postazione in corso, Configurazione postazione non riuscita | `registered`, `adopting`, `failed` |
 | Configurazione | Applicata, In corso, In attesa di connessione, Riavvio richiesto, Nuovo accesso richiesto (06), Agent da aggiornare (06), Errore, Non supportata/Non verificata; Senza profilo (03) | `applied`, `pending/applying`, `pending_connection`, `pending_restart` (`pendingReboot`, `pendingLogout`), `error`, `unsupported/not_verified`, `no_profile/invalid` |
 | Attività | In attesa, In esecuzione, Completata, Fallita, Scaduta/Annullata se supportato | `queued`, `dispatched`, `accepted`, `running`, `succeeded`, `failed`, `expired`, `skipped/cancelled`, `unknown/interrupted` |
 
@@ -488,7 +491,7 @@ Stati separati per dominio, nessun campo di stato universale; management distint
 6. Panoramica minima in TM-06 (§5.2), completata in TM-16; contatori da collegare alla lista filtrata quando la lista avrà i filtri. Paginazione 25/50/100 adottata.
 7. Etichette UI mancanti per stati di 12.3: adozione `failed`, attività `unknown/interrupted`, aggregato "completata con errori", conformità.
 8. Viewer di assistenza: GNOME Remote Desktop + guacd già integrati (#34–#37); limiti e prove residue in STATUS.md/#78. Nessuna riqualificazione del backend nella revisione UI.
-9. Enrollment (02, 12.4): deciso nella slice 02 (credenziale temporanea limitata, token riusabile 24 h); lo "stato di attesa" è la tab Richieste aggiornata via SSE.
+9. Enrollment (02, 12.4): deciso nella slice 02 (credenziale temporanea limitata, token riusabile 24 h); lo "stato di attesa" è la riga In attesa di adozione della lista, aggiornata via SSE (#96).
 10. Bozze/pubblicazione e rollback di configurazione (03.4) non introdotti salvo esigenza; duplicazione profili solo se confermata utile.
 11. Proposte da confermare: azione "Pulisci dati locali" da console (06, solo A); UI e permessi del server RDS alternativo (04); cambio password iniziale degli utenti console su richiesta admin (10).
 12. Mappa delle route: in §3.4, da estendere a ogni nuova schermata.

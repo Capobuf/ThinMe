@@ -65,13 +65,17 @@ export function GroupSelect({
 
 export type GroupAction = 'create' | 'rename' | 'move' | 'configure' | 'delete';
 
-/** The device tree (UI.md §5.3): the company at the root, counts including subgroups, search by name. */
+/**
+ * The device tree (UI.md §5.3): the company at the root, counts including subgroups, search by name, and the
+ * groups as drop targets while a device is dragged.
+ */
 export function GroupTree({
   groups,
   counts,
   selected,
   onSelect,
   onAction,
+  drop,
 }: {
   groups: GroupSummary[];
   /** Devices directly in each group. */
@@ -80,8 +84,11 @@ export function GroupTree({
   onSelect: (id: string) => void;
   /** Absent for roles that cannot change groups. */
   onAction?: (action: GroupAction, group: GroupSummary) => void;
+  /** While a device is dragged: its group, which is not a target, and what a drop does. */
+  drop?: { from: string; onDrop: (groupId: string) => void };
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [over, setOver] = useState<string>();
   const [search, setSearch] = useState('');
   const toggle = (id: string) =>
     setCollapsed((current) => {
@@ -123,6 +130,7 @@ export function GroupTree({
               : open && hasChildren
                 ? FolderOpen
                 : Folder;
+            const target = !!drop && drop.from !== group.id;
             return (
               <li
                 key={group.id}
@@ -135,7 +143,28 @@ export function GroupTree({
                   isSelected
                     ? 'bg-primary/10 font-medium text-primary'
                     : 'hover:bg-muted',
+                  target &&
+                    over === group.id &&
+                    'bg-primary/15 ring-2 ring-primary/50 ring-inset',
                 )}
+                // Only valid targets accept the drop; anywhere else the browser cancels it.
+                onDragOver={(event) => {
+                  if (!target) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                  setOver(group.id);
+                }}
+                onDragLeave={(event) => {
+                  if (
+                    !event.currentTarget.contains(event.relatedTarget as Node)
+                  )
+                    setOver(undefined);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setOver(undefined);
+                  if (target) drop.onDrop(group.id);
+                }}
               >
                 {/* One guide per ancestor, under its chevron. */}
                 {Array.from({ length: depth }, (_, level) => (

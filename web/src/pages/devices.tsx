@@ -6,24 +6,21 @@ import {
   useUpdate,
 } from '@refinedev/core';
 import { useTable } from '@refinedev/react-table';
-import type {
-  ColumnDef,
-  FilterFn,
-  Row,
-  SortingFn,
-} from '@tanstack/react-table';
+import type { ColumnDef, FilterFn, SortingFn } from '@tanstack/react-table';
 import {
   Building2,
   Check,
   Copy,
   FolderOpen,
+  GripVertical,
+  Loader2,
   MoreHorizontal,
   Plus,
   SlidersHorizontal,
   WifiOff,
 } from 'lucide-react';
 import { type ReactNode, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, Navigate, useSearchParams } from 'react-router';
 import { AdoptDialog } from '@/components/adopt-dialog';
 import {
   ConfigureGroupDialog,
@@ -60,18 +57,19 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { Status } from '@/components/status';
+import { useConfigSave } from '@/hooks/use-config';
 import {
   ADOPTABLE,
+  ADOPTION,
+  type Adoption,
+  adoption,
   CONFIG_STATE,
-  ENROLLMENT,
-  ENROLLMENT_TONE,
   PRESENCE,
   configStateKey,
   TONE_TEXT,
@@ -122,14 +120,6 @@ export function StaleNotice({ live }: { live: boolean }) {
   );
 }
 
-function TabCount({ value }: { value: number }) {
-  return (
-    <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
-      {value}
-    </span>
-  );
-}
-
 /** Online means connected now; otherwise the last time it was, if ever. */
 export function LastSeen({ device }: { device: DeviceSummary }) {
   if (device.presence === 'online') return 'Adesso';
@@ -150,19 +140,49 @@ const nameColumn: ColumnDef<DeviceSummary> = {
   header: 'Nome',
   size: 180,
   enableHiding: false,
-  cell: ({ row }) => {
-    const { id, name, hostname } = row.original;
+  cell: ({ row, table }) => {
+    const device = row.original;
+    const { id, name, hostname } = device;
+    const actions = table.options.meta as RowActions;
+    // Adopted devices only; the row menu's Sposta in… is the keyboard alternative.
+    const movable = actions.canEdit && device.enrollment !== 'pending';
     return (
-      <div className="flex flex-col">
-        <Link
-          to={`/devices/${id}`}
-          className="truncate font-medium underline-offset-4 hover:underline"
-        >
-          {name}
-        </Link>
-        {hostname && hostname !== name && (
-          <span className="text-xs text-muted-foreground">{hostname}</span>
+      <div className="flex min-w-0 items-center gap-1">
+        {movable && (
+          <span
+            draggable
+            aria-hidden
+            title="Trascina su un gruppo per spostarlo"
+            className="cursor-grab rounded-sm text-muted-foreground/50 transition-colors duration-fast hover:text-foreground active:cursor-grabbing"
+            onDragStart={(event) => {
+              event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.setData('text/plain', name);
+              // The ghost is the name, not the whole row.
+              event.dataTransfer.setDragImage(
+                event.currentTarget.parentElement!,
+                0,
+                0,
+              );
+              actions.drag(device);
+            }}
+            onDragEnd={() => actions.drag(undefined)}
+          >
+            <GripVertical className="size-4" />
+          </span>
         )}
+        {actions.canEdit && !movable && <span className="size-4 shrink-0" />}
+        <div className="flex min-w-0 flex-col">
+          <Link
+            to={`/devices/${id}`}
+            draggable={false}
+            className="truncate font-medium underline-offset-4 hover:underline"
+          >
+            {name}
+          </Link>
+          {hostname && hostname !== name && (
+            <span className="text-xs text-muted-foreground">{hostname}</span>
+          )}
+        </div>
       </div>
     );
   },
@@ -222,12 +242,18 @@ const actionsColumn: ColumnDef<DeviceSummary> = {
     />
   ),
 };
-// The two tabs share one request; each keeps its own rows with a client-side filter on this column.
-const LIFECYCLE = Object.keys(ENROLLMENT);
-const isPending = (row: Row<DeviceSummary>, _: string, pending: boolean) =>
-  (row.original.enrollment === 'pending') === pending;
+// Sorted by lifecycle: waiting for adoption first.
+const LIFECYCLE: DeviceSummary['enrollment'][] = [
+  'pending',
+  'registered',
+  'adopting',
+  'failed',
+  'adopted',
+  'rejected',
+  'revoked',
+];
 
-/** Filters of the Dispositivi tab, as URL parameters (comma-separated values). */
+/** Filters of the list, as URL parameters (comma-separated values); `enrollment` holds the adoption state. */
 const FACETS = ['presence', 'enrollment', 'config', 'profile'] as const;
 type Facet = (typeof FACETS)[number];
 
@@ -236,11 +262,9 @@ function facetValue(device: DeviceSummary, facet: Facet): string | undefined {
     case 'presence':
       return device.presence;
     case 'enrollment':
-      return device.enrollment;
+      return adoption(device.enrollment);
     case 'config':
-      return device.enrollment === 'adopted'
-        ? configStateKey(device)
-        : undefined;
+      return configStateKey(device);
     case 'profile':
       return device.profile?.id ?? 'none';
   }
@@ -256,7 +280,7 @@ const inGroupAndSearch = (device: DeviceSummary, { groups, q }: Scope) =>
   [device.name, device.hostname ?? '', ...device.addresses].some((text) =>
     text.toLowerCase().includes(q),
   );
-// The tree selection, the search box and the filters, applied to the rows of the Dispositivi tab.
+// The tree selection, the search box and the filters, applied to the rows.
 const inScope: FilterFn<DeviceSummary> = (row, _, scope: Scope) =>
   inGroupAndSearch(row.original, scope) &&
   FACETS.every(
@@ -281,7 +305,10 @@ function policySummary(group: GroupSummary): string {
   );
 }
 
-/** Dispositivi (UI.md §5.3–5.4): group tree, devices and pending enrollment requests, live via SSE. */
+/**
+ * Dispositivi (UI.md §5.3–5.4): group tree and one list of every device, waiting for adoption included, live via
+ * SSE; adoption from the row, moves from the row menu or by dragging a device onto a group.
+ */
 export function Devices() {
   const live = useLiveDevices();
   const { data: canEdit } = useCan({ resource: 'devices', action: 'edit' });
@@ -291,8 +318,10 @@ export function Devices() {
     group: GroupSummary;
   }>();
   const [moving, setMoving] = useState<DeviceSummary>();
-  const [adopting, setAdopting] = useState<DeviceSummary>();
-  const { mutate: update } = useUpdate<DeviceSummary>();
+  const [preparing, setPreparing] = useState<DeviceSummary>();
+  const [dragged, setDragged] = useState<DeviceSummary>();
+  // The same move as Sposta in…: preview, impact confirmation when needed, save at the previewed revision.
+  const dropMove = useConfigSave('devices');
 
   // Selected group, subgroups and search live in the URL: back from a device keeps them.
   const [params, setParams] = useSearchParams();
@@ -333,67 +362,35 @@ export function Devices() {
   const filtering = !!search || FACETS.some((f) => scope.facets[f].length);
   // The box keeps its own text: the URL lags a render behind fast typing.
   const [searchText, setSearchText] = useState(search);
-  // Local state answers the click at once; the URL keeps the tab for links and reloads.
-  const [tab, setTab] = useState(
-    params.get('tab') === 'requests' ? 'requests' : 'devices',
-  );
 
   const actions: RowActions = {
     canEdit: !!canEdit?.can,
     groupName: (id) => groups.find((group) => group.id === id)?.name ?? '—',
     move: setMoving,
-    adopt: setAdopting,
-    approve: (device) =>
-      update({
-        resource: 'devices',
-        id: device.id,
-        values: { enrollment: 'registered' },
-        successNotification: {
-          type: 'success',
-          message: `${device.name} approvato`,
-          description:
-            'Resta in attesa di adozione: sul dispositivo non è cambiato nulla.',
-        },
-      }),
+    prepare: setPreparing,
+    drag: (device) => {
+      if (device) dropMove.reset();
+      setDragged(device);
+    },
     confirm: setConfirming,
   };
 
-  const deviceColumns = useMemo<ColumnDef<DeviceSummary>[]>(
+  const columns = useMemo<ColumnDef<DeviceSummary>[]>(
     () => [
       presenceColumn,
       nameColumn,
       addressColumn,
       {
         id: 'enrollment',
-        accessorKey: 'enrollment',
-        filterFn: isPending,
-        sortingFn: (a, b) =>
-          LIFECYCLE.indexOf(a.original.enrollment) -
-          LIFECYCLE.indexOf(b.original.enrollment),
+        accessorFn: (device) => LIFECYCLE.indexOf(device.enrollment),
         header: 'Adozione',
-        size: 190,
-        // Adopted: the configuration state below (UI.md §6.2), a separate domain from the lifecycle.
-        cell: ({ row }) => {
-          const device = row.original;
-          const config =
-            device.enrollment === 'adopted' &&
-            CONFIG_STATE[configStateKey(device)];
-          return (
-            <Status
-              tone={ENROLLMENT_TONE[device.enrollment]}
-              detail={
-                config && (
-                  <span className={TONE_TEXT[config.tone]}>
-                    <span className="sr-only">Configurazione: </span>
-                    {config.label}
-                  </span>
-                )
-              }
-            >
-              {ENROLLMENT[device.enrollment]}
-            </Status>
-          );
-        },
+        size: 230,
+        cell: ({ row, table }) => (
+          <AdoptionCell
+            device={row.original}
+            canEdit={(table.options.meta as RowActions).canEdit}
+          />
+        ),
       },
       {
         id: 'group',
@@ -415,15 +412,6 @@ export function Devices() {
           </div>
         ),
       },
-      actionsColumn,
-    ],
-    [groups],
-  );
-  const requestColumns = useMemo<ColumnDef<DeviceSummary>[]>(
-    () => [
-      presenceColumn,
-      nameColumn,
-      addressColumn,
       {
         id: 'osName',
         accessorFn: (device) => device.osName ?? '',
@@ -433,35 +421,12 @@ export function Devices() {
         cell: ({ row }) =>
           `${row.original.osName ?? '—'} · ${row.original.agentVersion ?? '—'}`,
       },
-      {
-        id: 'id',
-        accessorKey: 'id',
-        header: 'Identificativo',
-        size: 300,
-        cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground">
-            {row.original.id}
-          </span>
-        ),
-      },
-      {
-        id: 'createdAt',
-        accessorKey: 'createdAt',
-        header: 'Richiesta',
-        cell: ({ row }) => <DateTime value={row.original.createdAt} />,
-      },
-      {
-        id: 'enrollment',
-        accessorKey: 'enrollment',
-        filterFn: isPending,
-        enableHiding: false,
-      },
       actionsColumn,
     ],
-    [],
+    [groups],
   );
   // The whole fleet in one response, as the server sends it.
-  const tableProps = {
+  const devices = useTable<DeviceSummary>({
     meta: actions,
     refineCoreProps: {
       resource: 'devices',
@@ -470,35 +435,20 @@ export function Devices() {
       sorters: { mode: 'off' },
       syncWithLocation: false,
     },
-  } as const;
-  const devices = useTable<DeviceSummary>({
-    ...tableProps,
-    columns: deviceColumns,
-    initialState: { columnFilters: [{ id: 'enrollment', value: false }] },
+    columns,
+    // Rows keep their identity across live updates: focus, a request in flight and the drag stay on their device.
+    getRowId: (device) => device.id,
+    initialState: { columnVisibility: { osName: false } },
     state: { globalFilter: scope },
     globalFilterFn: inScope,
     getColumnCanGlobalFilter: () => true,
   });
-  const requests = useTable<DeviceSummary>({
-    ...tableProps,
-    columns: requestColumns,
-    initialState: {
-      columnFilters: [{ id: 'enrollment', value: true }],
-      columnVisibility: { enrollment: false },
-    },
-  });
-  const pending = requests.reactTable.getFilteredRowModel().rows.length;
-  const fleet = (devices.refineCore.tableQuery.data?.data ?? []).filter(
-    (device) => device.enrollment !== 'pending',
-  );
-  // Per group, the devices the Dispositivi tab lists.
+  const fleet = devices.refineCore.tableQuery.data?.data ?? [];
+  // Per group, the devices the list shows.
   const counts = new Map<string, number>();
   for (const device of fleet) {
     counts.set(device.groupId, (counts.get(device.groupId) ?? 0) + 1);
   }
-  const inGroup = fleet.filter((device) =>
-    inGroupAndSearch(device, { ...scope, q: '' }),
-  ).length;
   // Options and counts within the group and the search; a value set in the URL stays listed, to remove it.
   const scoped = fleet.filter((device) => inGroupAndSearch(device, scope));
   const profiles = new Map(
@@ -506,13 +456,13 @@ export function Devices() {
   );
   const LABELS: Record<Facet, (value: string) => string | undefined> = {
     presence: (v) => PRESENCE[v as Presence]?.label,
-    enrollment: (v) => ENROLLMENT[v as keyof typeof ENROLLMENT],
+    enrollment: (v) => ADOPTION[v as Adoption]?.label,
     config: (v) => CONFIG_STATE[v as keyof typeof CONFIG_STATE]?.label,
     profile: (v) => (v === 'none' ? 'Senza profilo' : profiles.get(v)),
   };
   const ORDER: Record<Facet, string[]> = {
     presence: Object.keys(PRESENCE),
-    enrollment: Object.keys(ENROLLMENT),
+    enrollment: Object.keys(ADOPTION),
     config: Object.keys(CONFIG_STATE),
     profile: [...profiles.keys()].sort((a, b) =>
       (LABELS.profile(a) ?? '').localeCompare(LABELS.profile(b) ?? ''),
@@ -532,6 +482,14 @@ export function Devices() {
     config: 'Configurazione',
     profile: 'Profilo',
   };
+
+  // The former Richieste tab: the same list, filtered on the devices waiting for adoption.
+  if (params.get('tab') === 'requests') {
+    const next = new URLSearchParams(params);
+    next.delete('tab');
+    next.set('enrollment', 'pending');
+    return <Navigate replace to={`/devices?${next}`} />;
+  }
 
   return (
     <ListView>
@@ -573,6 +531,16 @@ export function Devices() {
                 canEdit?.can
                   ? (action, group) => setGroupDialog({ action, group })
                   : undefined
+              }
+              drop={
+                dragged && {
+                  from: dragged.groupId,
+                  onDrop: (groupId) =>
+                    void dropMove.save(
+                      { groupId },
+                      `devices/${dragged.id}/configuration`,
+                    ),
+                }
               }
             />
           )}
@@ -625,83 +593,60 @@ export function Devices() {
               </div>
             </div>
           )}
-          <Tabs
-            value={tab}
-            onValueChange={(next) => {
-              setTab(next);
-              setParam('tab', next === 'requests' ? next : undefined);
-            }}
-            className="gap-3"
-          >
-            <TabsList>
-              <TabsTrigger value="devices">
-                Dispositivi
-                <TabCount value={inGroup} />
-              </TabsTrigger>
-              <TabsTrigger value="requests">
-                Richieste
-                <TabCount value={pending} />
-              </TabsTrigger>
-            </TabsList>
-            <TabsContent value="devices">
-              <DataTable
-                id="devices"
-                table={devices}
-                paginated={false}
-                toolbar={
-                  <>
-                    <DataTableSearch
-                      aria-label="Cerca dispositivi"
-                      placeholder="Nome, hostname o IP"
-                      value={searchText}
-                      onChange={(event) => {
-                        setSearchText(event.target.value);
-                        setParam('q', event.target.value || undefined);
-                      }}
-                    />
-                    <DataTableFilters
-                      filters={FACETS.map((facet) => ({
-                        id: facet,
-                        title: FACET_TITLES[facet],
-                        options: options(facet),
-                        selected: scope.facets[facet],
-                      }))}
-                      onChange={(facet, values) =>
-                        setParam(facet, values.join(',') || undefined)
-                      }
-                    />
-                    {filtering && (
-                      <DataTableReset
-                        onClick={() => {
-                          const next = new URLSearchParams(
-                            window.location.search,
-                          );
-                          for (const key of ['q', ...FACETS]) next.delete(key);
-                          setParams(next, { replace: true });
-                          setSearchText('');
-                        }}
-                      />
-                    )}
-                  </>
-                }
-                empty={
-                  filtering
-                    ? 'Nessun dispositivo corrisponde alla ricerca o ai filtri.'
-                    : selected && selected !== root
-                      ? 'Nessun dispositivo in questo gruppo.'
-                      : 'Nessun dispositivo. Le richieste approvate compaiono qui.'
-                }
-              />
-            </TabsContent>
-            <TabsContent value="requests">
-              <DataTable
-                id="device-requests"
-                table={requests}
-                paginated={false}
-                empty="Nessuna richiesta in attesa. Per aggiungere un dispositivo esegui su Ubuntu il comando di Aggiungi dispositivo."
-              />
-            </TabsContent>
-          </Tabs>
+          {dropMove.error && (
+            <p
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+            >
+              Spostamento non riuscito: {dropMove.error.message}
+            </p>
+          )}
+          <DataTable
+            id="devices"
+            table={devices}
+            paginated={false}
+            toolbar={
+              <>
+                <DataTableSearch
+                  aria-label="Cerca dispositivi"
+                  placeholder="Nome, hostname o IP"
+                  value={searchText}
+                  onChange={(event) => {
+                    setSearchText(event.target.value);
+                    setParam('q', event.target.value || undefined);
+                  }}
+                />
+                <DataTableFilters
+                  filters={FACETS.map((facet) => ({
+                    id: facet,
+                    title: FACET_TITLES[facet],
+                    options: options(facet),
+                    selected: scope.facets[facet],
+                  }))}
+                  onChange={(facet, values) =>
+                    setParam(facet, values.join(',') || undefined)
+                  }
+                />
+                {filtering && (
+                  <DataTableReset
+                    onClick={() => {
+                      const next = new URLSearchParams(window.location.search);
+                      for (const key of ['q', ...FACETS]) next.delete(key);
+                      setParams(next, { replace: true });
+                      setSearchText('');
+                    }}
+                  />
+                )}
+              </>
+            }
+            empty={
+              filtering
+                ? 'Nessun dispositivo corrisponde alla ricerca o ai filtri.'
+                : selected && selected !== root
+                  ? 'Nessun dispositivo in questo gruppo.'
+                  : 'Nessun dispositivo. Per aggiungerne uno esegui su Ubuntu il comando di Aggiungi dispositivo.'
+            }
+          />
         </div>
       </div>
       <ConfirmDialog
@@ -753,11 +698,12 @@ export function Devices() {
           onClose={() => setMoving(undefined)}
         />
       )}
-      {adopting && (
+      {dropMove.dialog}
+      {preparing && (
         <AdoptDialog
-          device={adopting}
+          device={preparing}
           groups={groups}
-          onClose={() => setAdopting(undefined)}
+          onClose={() => setPreparing(undefined)}
         />
       )}
     </ListView>
@@ -772,10 +718,84 @@ type RowActions = {
   canEdit: boolean;
   groupName: (id: string) => string;
   move: (device: DeviceSummary) => void;
-  adopt: (device: DeviceSummary) => void;
-  approve: (device: DeviceSummary) => void;
+  prepare: (device: DeviceSummary) => void;
+  drag: (device?: DeviceSummary) => void;
   confirm: (confirmation: Confirmation) => void;
 };
+
+/**
+ * Adozione (#96): the adoption state with, below it, the configuration state; a device waiting for adoption has
+ * its Adotta here. Taking it in charge changes nothing on the device: no profile, no preparation, no command.
+ * Success only from the server's answer, then the list (SSE) shows the new state.
+ */
+function AdoptionCell({
+  device,
+  canEdit,
+}: {
+  device: DeviceSummary;
+  canEdit: boolean;
+}) {
+  const { mutate, mutation } = useUpdate<DeviceSummary, HttpError>();
+  // Sent, or answered and not yet back in the list: no second request.
+  const sending =
+    device.enrollment === 'pending' &&
+    (mutation.isPending || mutation.isSuccess);
+  const config = configStateKey(device);
+  const { label, tone } = ADOPTION[adoption(device.enrollment)];
+  return (
+    <div className="flex items-center justify-between gap-2">
+      {/* Keyed by state: each real change fades in once, nothing moves in between. */}
+      <span
+        key={sending ? 'sending' : `${device.enrollment}-${config}`}
+        className="min-w-0 animate-in duration-normal ease-enter fade-in"
+      >
+        {sending ? (
+          <span className="flex items-center gap-2 text-primary">
+            <Loader2 aria-hidden className="-ml-0.5 size-3 animate-spin" />
+            In adozione
+          </span>
+        ) : (
+          <Status
+            tone={tone}
+            detail={
+              mutation.isError ? (
+                <span role="alert" className="text-destructive">
+                  {mutation.error.message}
+                </span>
+              ) : (
+                config && (
+                  <span className={TONE_TEXT[CONFIG_STATE[config].tone]}>
+                    <span className="sr-only">Configurazione: </span>
+                    {CONFIG_STATE[config].label}
+                  </span>
+                )
+              )
+            }
+          >
+            {label}
+          </Status>
+        )}
+      </span>
+      {canEdit && device.enrollment === 'pending' && !sending && (
+        <Button
+          size="xs"
+          aria-label={`${mutation.isError ? 'Riprova adozione di' : 'Adotta'} ${device.name}`}
+          onClick={() =>
+            mutate({
+              resource: 'devices',
+              id: device.id,
+              values: { enrollment: 'registered' },
+              successNotification: false,
+              errorNotification: false,
+            })
+          }
+        >
+          {mutation.isError ? 'Riprova' : 'Adotta'}
+        </Button>
+      )}
+    </div>
+  );
+}
 
 function DeviceActions({
   device,
@@ -798,28 +818,22 @@ function DeviceActions({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {device.enrollment === 'pending' ? (
-          <>
-            <DropdownMenuItem onSelect={() => actions.approve(device)}>
-              Approva registrazione
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              variant="destructive"
-              onSelect={() =>
-                actions.confirm({ device, enrollment: 'rejected' })
-              }
-            >
-              Rifiuta
-            </DropdownMenuItem>
-          </>
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={() => actions.confirm({ device, enrollment: 'rejected' })}
+          >
+            Rifiuta
+          </DropdownMenuItem>
         ) : (
           <>
-            {ADOPTABLE.includes(device.enrollment) && (
-              <DropdownMenuItem onSelect={() => actions.adopt(device)}>
-                Adotta
+            {/* Only with an effective profile; the dialog shows what else is missing. */}
+            {ADOPTABLE.includes(device.enrollment) && device.profile && (
+              <DropdownMenuItem onSelect={() => actions.prepare(device)}>
+                Configura postazione
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={() => actions.move(device)}>
-              Sposta
+              Sposta in…
             </DropdownMenuItem>
             {device.enrollment !== 'revoked' && (
               <DropdownMenuItem
@@ -957,9 +971,9 @@ function AddDevice() {
             <DialogTitle>Aggiungi dispositivo</DialogTitle>
             <DialogDescription>
               Su Ubuntu Desktop 26.04 LTS apri un terminale con un account che
-              può usare sudo ed esegui il comando. La richiesta compare in
-              Richieste: nulla viene cancellato dal dispositivo finché non lo
-              adotti.
+              può usare sudo ed esegui il comando. Il dispositivo compare nella
+              lista come In attesa di adozione: nulla viene cancellato finché
+              non configuri la postazione.
             </DialogDescription>
           </DialogHeader>
           {error ? (

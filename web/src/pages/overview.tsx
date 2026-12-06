@@ -25,7 +25,6 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   ACTIVITY_TYPE,
-  ADOPTABLE,
   CONFIG_STATE,
   type ConfigState,
   PRESENCE,
@@ -74,13 +73,13 @@ function issues(devices: DeviceSummary[]): Issue[] {
     if (device.enrollment === 'failed') {
       found.push({
         device,
-        reason: 'Adozione non riuscita',
+        reason: 'Configurazione postazione non riuscita',
         tone: 'destructive',
         to: `/devices/${device.id}?tab=activities`,
       });
     } else if (device.enrollment === 'adopted') {
       const state = configStateKey(device);
-      if (NEEDS_ACTION.includes(state)) {
+      if (state && NEEDS_ACTION.includes(state)) {
         found.push({
           device,
           reason: `Configurazione: ${CONFIG_STATE[state].label.toLowerCase()}`,
@@ -92,10 +91,10 @@ function issues(devices: DeviceSummary[]): Issue[] {
     } else if (device.enrollment === 'pending') {
       found.push({
         device,
-        reason: 'Richiesta di registrazione',
+        reason: 'In attesa di adozione',
         detail: <DateTime value={device.createdAt} />,
         tone: 'primary',
-        to: '/devices?tab=requests',
+        to: '/devices?enrollment=pending',
       });
     }
   }
@@ -118,6 +117,10 @@ export function Overview() {
     managed.filter(test).length;
   const pending = data.filter((d) => d.enrollment === 'pending').length;
   const failed = count((d) => d.enrollment === 'failed');
+  // As the list's Configurazione filter counts them: a device without a profile is "Senza profilo".
+  const toPrepare = count((d) =>
+    ['unprepared', 'prepare_failed'].includes(configStateKey(d) ?? ''),
+  );
   const configErrors = count(
     (d) => d.enrollment === 'adopted' && configStateKey(d) === 'error',
   );
@@ -154,7 +157,7 @@ export function Overview() {
             <p className="font-medium">Nessun dispositivo gestito</p>
             <p className="text-sm text-muted-foreground">
               Installa l’agent su un PC Ubuntu con il comando di Aggiungi
-              dispositivo, poi approva e adotta la richiesta.
+              dispositivo, poi adottalo dalla lista Dispositivi.
             </p>
           </div>
           <Button asChild>
@@ -196,24 +199,24 @@ export function Overview() {
               </div>
             </Metric>
             <Metric
-              label="Da adottare"
+              label="Da configurare"
               icon={MonitorCog}
               loading={isLoading}
-              value={count((d) => ADOPTABLE.includes(d.enrollment))}
+              value={toPrepare}
               detail={
                 failed > 0
-                  ? `Di cui ${failed} con adozione non riuscita`
-                  : 'Approvati, non ancora adottati'
+                  ? `Di cui ${failed} con configurazione non riuscita`
+                  : 'Adottati, postazione non ancora configurata'
               }
-              to="/devices?enrollment=registered,failed"
+              to="/devices?config=unprepared,prepare_failed"
             />
             <Metric
-              label="Richieste"
+              label="Da adottare"
               icon={Inbox}
               loading={isLoading}
               value={pending}
-              detail="In attesa di approvazione"
-              to="/devices?tab=requests"
+              detail="In attesa di adozione"
+              to="/devices?enrollment=pending"
             />
             <Metric
               label="Configurazioni con errore"
