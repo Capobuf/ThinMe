@@ -6,6 +6,7 @@ import { verify } from 'unixcrypt';
 import type {
   ActivityRef,
   ActivitySummary,
+  BulkActivityRef,
 } from '../src/activities/activities.types.js';
 import { DEFAULT_CONFIG } from '../src/config/config-schema.js';
 import type { Preview, ProfileSummary } from '../src/config/config.types.js';
@@ -1370,5 +1371,112 @@ describe('adoption, commands and configuration push', () => {
     expect(agent.commands).toEqual([]);
     expect(await prisma.activityTarget.count({ where: { deviceId } })).toBe(0);
     await setEnrollment(app, admin, deviceId, 'revoked').expect(200);
+  });
+
+  it('sends one command to a selection, leaving out who cannot run it, and moves a selection in one change', async () => {
+    const token = await enrollmentToken(app, admin);
+    const selection = [
+      await enroll(app, token),
+      await enroll(app, token),
+      await enroll(app, token),
+    ];
+    const ids = selection.map(({ deviceId }) => deviceId);
+    const [a, b, c] = ids as [string, string, string];
+    for (const id of ids) {
+      await setEnrollment(app, admin, id, 'registered').expect(200);
+    }
+    await prisma.device.updateMany({
+      where: { id: { in: ids } },
+      data: { enrollment: 'adopted' },
+    });
+    const hello = async (id: string, capabilities: string[]) => ({
+      capabilities,
+      adopted: true,
+      appliedRevision: (await device(id)).desiredRevision,
+    });
+    // a can reboot, b only receives configuration, c stays offline.
+    const agentA = await connectAgent(
+      selection[0]!,
+      await hello(a, ['adoption', 'reboot']),
+    );
+    const agentB = await connectAgent(
+      selection[1]!,
+      await hello(b, ['adoption']),
+    );
+    const bulk = (body: object, cookie = technician) =>
+      http().post('/api/activities').set('Cookie', cookie).send(body);
+
+    const viewer = await login(app, 'viewer@example.test', password);
+    await bulk({ type: 'reboot', deviceIds: [a] }, viewer).expect(403);
+    await bulk({ type: 'logs_read', deviceIds: [a] }).expect(400);
+    await bulk({ type: 'reboot', deviceIds: [] }).expect(400);
+    await bulk({ type: 'reboot', deviceIds: [a, a] }).expect(400);
+
+    const reboot = (await bulk({ type: 'reboot', deviceIds: ids }).expect(202))
+      .body as BulkActivityRef;
+    expect(reboot.skipped).toEqual([
+      { deviceId: b, reason: expect.stringMatching(/agent/) as string },
+      { deviceId: c, reason: expect.stringMatching(/online/) as string },
+    ]);
+    await vi.waitFor(() => expect(agentA.commands).toHaveLength(1));
+    expect(agentA.commands[0]).toMatchObject({ type: 'device.reboot' });
+    const activity = (await get<ActivitySummary[]>('activities')).find(
+      ({ id }) => id === reboot.activityId,
+    )!;
+    expect(activity.targets.map((t) => t.device.id)).toEqual([a]);
+    // Nobody left who can: nothing is created.
+    expect(
+      (await bulk({ type: 'reboot', deviceIds: [a, c] }).expect(409)).body
+        .message,
+    ).toMatch(/Nessuno/);
+
+    // Sincronizza: a is busy with its reboot.
+    const sync = (
+      await bulk({ type: 'config_apply', deviceIds: [a, b] }).expect(202)
+    ).body as BulkActivityRef;
+    expect(sync.skipped).toEqual([
+      { deviceId: a, reason: expect.stringMatching(/in corso/) as string },
+    ]);
+    await vi.waitFor(() => expect(agentB.commands).toHaveLength(1));
+    expect(agentB.commands[0]).toMatchObject({ type: 'config.apply' });
+    expect(
+      await prisma.auditEvent.count({
+        where: {
+          action: { in: ['device.reboot', 'device.sync'] },
+          targetId: { in: ids },
+        },
+      }),
+    ).toBe(2);
+
+    // Sposta: one preview and one save for the whole selection, or nothing.
+    await send('post', 'groups', {
+      name: 'Selezione 64',
+      parentId: ROOT_GROUP_ID,
+    }).expect(204);
+    const { id: group } = await prisma.group.findFirstOrThrow({
+      where: { name: 'Selezione 64' },
+    });
+    await http()
+      .post(`/api/groups/${group}/devices/preview`)
+      .set('Cookie', technician)
+      .send({ deviceIds: ids })
+      .expect(403);
+    await save(
+      `groups/${group}/devices`,
+      { deviceIds: [a, randomUUID()] },
+      404,
+    );
+    expect((await device(a)).groupId).toBe(ROOT_GROUP_ID);
+    await save(`groups/${group}/devices`, { deviceIds: ids }, 204);
+    for (const id of ids) expect((await device(id)).groupId).toBe(group);
+    expect(
+      await prisma.auditEvent.count({
+        where: { action: 'device.configure', targetId: { in: ids } },
+      }),
+    ).toBe(3);
+
+    for (const id of ids) {
+      await setEnrollment(app, admin, id, 'revoked').expect(200);
+    }
   });
 });

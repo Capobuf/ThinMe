@@ -1,6 +1,8 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayNotEmpty,
+  ArrayUnique,
   IsArray,
   IsIn,
   IsInt,
@@ -54,6 +56,20 @@ export class ConfigureDeviceDto {
   @IsOptional()
   @IsObject()
   overrides?: Record<string, unknown>;
+
+  /** From the preview; required to save. */
+  @IsOptional()
+  @IsInt()
+  revision?: number;
+}
+
+/** Sposta (#64): the devices selected in the console, into one group; the device's own fields stay. */
+export class MoveDevicesDto {
+  @ArrayNotEmpty()
+  @ArrayMaxSize(1000)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  deviceIds: string[];
 
   /** From the preview; required to save. */
   @IsOptional()

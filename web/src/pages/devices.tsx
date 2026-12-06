@@ -22,6 +22,7 @@ import {
 import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router';
 import { AdoptDialog } from '@/components/adopt-dialog';
+import { BulkActionsDialog } from '@/components/bulk-actions';
 import {
   ConfigureGroupDialog,
   DeleteGroupDialog,
@@ -43,6 +44,7 @@ import {
   ListViewHeader,
 } from '@/components/refine-ui/views/list-view';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -144,6 +146,43 @@ const byText: SortingFn<DeviceSummary> = (a, b, id) =>
     sensitivity: 'base',
   });
 
+/** Azioni massive (#64): only the rows the list shows; a device waiting for adoption is adopted from its row. */
+const selectColumn: ColumnDef<DeviceSummary> = {
+  id: 'select',
+  size: 40,
+  enableSorting: false,
+  enableHiding: false,
+  header: ({ table }) => {
+    const rows = table.getRowModel().rows.filter((row) => row.getCanSelect());
+    const selected = rows.filter((row) => row.getIsSelected()).length;
+    return (
+      <Checkbox
+        aria-label="Seleziona tutti i dispositivi elencati"
+        disabled={rows.length === 0}
+        checked={
+          selected > 0 && selected === rows.length
+            ? true
+            : selected > 0 && 'indeterminate'
+        }
+        onCheckedChange={(on) =>
+          table.setRowSelection(
+            on === true
+              ? Object.fromEntries(rows.map((row) => [row.id, true]))
+              : {},
+          )
+        }
+      />
+    );
+  },
+  cell: ({ row }) =>
+    row.getCanSelect() && (
+      <Checkbox
+        aria-label={`Seleziona ${row.original.name}`}
+        checked={row.getIsSelected()}
+        onCheckedChange={(on) => row.toggleSelected(on === true)}
+      />
+    ),
+};
 const nameColumn: ColumnDef<DeviceSummary> = {
   id: 'name',
   accessorKey: 'name',
@@ -325,6 +364,9 @@ function policySummary(group: GroupSummary): string {
 export function Devices() {
   const live = useLiveDevices();
   const { data: canEdit } = useCan({ resource: 'devices', action: 'edit' });
+  const { data: canPower } = useCan({ resource: 'devices', action: 'power' });
+  const canSelect = !!canEdit?.can || !!canPower?.can;
+  const [bulk, setBulk] = useState(false);
   const [confirming, setConfirming] = useState<Confirmation>();
   const [groupDialog, setGroupDialog] = useState<{
     action: GroupAction;
@@ -392,6 +434,7 @@ export function Devices() {
 
   const columns = useMemo<ColumnDef<DeviceSummary>[]>(
     () => [
+      ...(canSelect ? [selectColumn] : []),
       presenceColumn,
       nameColumn,
       addressColumn,
@@ -438,7 +481,7 @@ export function Devices() {
       },
       actionsColumn,
     ],
-    [groups],
+    [groups, canSelect],
   );
   // The whole fleet in one response, as the server sends it.
   const devices = useTable<DeviceSummary>({
@@ -453,12 +496,21 @@ export function Devices() {
     columns,
     // Rows keep their identity across live updates: focus, a request in flight and the drag stay on their device.
     getRowId: (device) => device.id,
-    initialState: { columnVisibility: { osName: false } },
+    enableRowSelection: (row) => row.original.enrollment !== 'pending',
+    // First, whatever order the columns menu saved.
+    initialState: {
+      columnVisibility: { osName: false },
+      columnPinning: { left: ['select'] },
+    },
     state: { globalFilter: scope },
     globalFilterFn: inScope,
     getColumnCanGlobalFilter: () => true,
   });
   const fleet = devices.refineCore.tableQuery.data?.data ?? [];
+  // Selected and listed now: a selection hidden by the group, search or filters is never acted on.
+  const chosen = devices.reactTable
+    .getFilteredSelectedRowModel()
+    .rows.map((row) => row.original);
   // Per group, the devices the list shows.
   const counts = new Map<string, number>();
   for (const device of fleet) {
@@ -642,6 +694,25 @@ export function Devices() {
                     setParam(facet, values.join(',') || undefined)
                   }
                 />
+                {chosen.length > 0 && (
+                  <div className="ml-auto flex items-center gap-2 text-sm">
+                    <span className="text-muted-foreground tabular-nums">
+                      {chosen.length === 1
+                        ? '1 selezionato'
+                        : `${chosen.length} selezionati`}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => devices.reactTable.resetRowSelection()}
+                    >
+                      Deseleziona
+                    </Button>
+                    <Button size="sm" onClick={() => setBulk(true)}>
+                      Azioni…
+                    </Button>
+                  </div>
+                )}
                 {filtering && (
                   <DataTableReset
                     onClick={() => {
@@ -714,6 +785,19 @@ export function Devices() {
         />
       )}
       {dropMove.dialog}
+      {bulk && chosen.length > 0 && (
+        <BulkActionsDialog
+          devices={chosen}
+          groups={groups}
+          canMove={!!canEdit?.can}
+          canCommand={!!canPower?.can}
+          onDone={() => {
+            devices.reactTable.resetRowSelection();
+            setBulk(false);
+          }}
+          onClose={() => setBulk(false)}
+        />
+      )}
       {preparing && (
         <AdoptDialog
           device={preparing}
