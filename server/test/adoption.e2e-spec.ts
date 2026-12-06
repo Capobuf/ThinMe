@@ -677,7 +677,32 @@ describe('adoption, commands and configuration push', () => {
       ),
     ).toMatchObject({ payload: { viewOnly: false } });
     await vi.waitFor(async () =>
-      expect((await sessions()).at(-1)).toMatchObject({ password: null }),
+      expect((await sessions()).at(-1)).toMatchObject({
+        password: null,
+        endedAt: expect.any(Date),
+      }),
+    );
+    // Interrupted while the sharing was being set up (agent restart): GRD may be listening, so a close follows.
+    await assist().expect(202);
+    expect(
+      await answer(
+        { state: 'accepted' },
+        { state: 'running', phase: 'apply' },
+        {
+          state: 'failed',
+          error: { code: 'interrupted', message: 'comando interrotto' },
+        },
+      ),
+    ).toMatchObject({ type: 'assist.open' });
+    expect(await answer({ state: 'succeeded' })).toMatchObject({
+      type: 'assist.close',
+    });
+    await vi.waitFor(async () =>
+      expect((await sessions()).at(-1)).toMatchObject({
+        endReason: 'failed',
+        password: null,
+        endedAt: expect.any(Date),
+      }),
     );
     const lost = (await assist().expect(202)).body as ActivityRef;
     const { commandId: lostId } = await answer();
@@ -743,7 +768,7 @@ describe('adoption, commands and configuration push', () => {
       prisma.auditEvent.count({
         where: { action, targetId: first.deviceId },
       });
-    expect(await audits('assist.open')).toBe(5);
+    expect(await audits('assist.open')).toBe(6);
     expect(await audits('assist.close')).toBe(1);
   });
 

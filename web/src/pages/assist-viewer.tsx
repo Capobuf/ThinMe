@@ -28,6 +28,8 @@ const GUACD_ERRORS: Record<number, string> = {
   0x0301: 'Il dispositivo ha rifiutato la credenziale della sessione.',
   0x0303: 'Il dispositivo ha rifiutato la connessione.',
 };
+/** The codes of the ThinMe server's own messages (assist-tunnel.ts), already in Italian. */
+const SERVER_MESSAGES = [0x0204, 0x0206];
 const DISCONNECTED =
   'Connessione interrotta. La sessione dell’utente può essersi chiusa o lo schermo bloccato.';
 
@@ -93,7 +95,10 @@ export function AssistViewer() {
       setState('ended');
     };
     client.onerror = (status) =>
-      end(GUACD_ERRORS[status.code] ?? status.message ?? DISCONNECTED);
+      end(
+        (SERVER_MESSAGES.includes(status.code) && status.message) ||
+          (GUACD_ERRORS[status.code] ?? DISCONNECTED),
+      );
     tunnel.onerror = () => end(DISCONNECTED);
     client.onstatechange = (clientState) => {
       if (clientState === 3) {
@@ -266,8 +271,10 @@ export function AssistViewer() {
           onMouseDown={() => screen.current?.focus()}
         />
         {notice && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-neutral-950 p-6 text-center text-sm text-neutral-200">
-            <p role={failed ? 'alert' : 'status'}>{notice}</p>
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-neutral-950 p-6 text-center text-sm">
+            <p className="text-neutral-200" role={failed ? 'alert' : 'status'}>
+              {notice}
+            </p>
             {failed && (
               <Button variant="outline" asChild>
                 <Link to={back}>Torna al dispositivo</Link>

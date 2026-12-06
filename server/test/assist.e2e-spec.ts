@@ -323,7 +323,8 @@ describe('remote assistance viewer tunnel', () => {
     expect(await refused(viewer)).toBe(403);
     expect(await refused(operator, { query: 'width=1280' })).toBe(400);
     const none = tunnel(operator);
-    await ended(none, /Nessuna sessione di assistenza aperta/);
+    // Codes the viewer shows as they are (0x204, 0x206): guacd's own codes it translates.
+    await ended(none, /Nessuna sessione di assistenza aperta[^;]*,3\.516;/);
 
     await open();
     expect((await summary()).assist).toMatchObject({
@@ -377,7 +378,7 @@ describe('remote assistance viewer tunnel', () => {
       .post(`/api/devices/${device.deviceId}/assist/close`)
       .set('Cookie', operator)
       .expect(204);
-    await ended(second, /terminata/);
+    await ended(second, /terminata[^;]*,3\.518;/);
     await vi.waitFor(async () =>
       expect(await session()).toMatchObject({
         endReason: 'closed',
