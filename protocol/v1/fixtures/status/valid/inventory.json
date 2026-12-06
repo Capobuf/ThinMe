@@ -41,6 +41,16 @@
       }
     ],
     "gateway": "192.0.2.1",
-    "dns": ["192.0.2.1"]
+    "dns": ["192.0.2.1"],
+    "software": [
+      {
+        "name": "remmina",
+        "version": "1.4.43+dfsg-0ubuntu0.26.04.2"
+      },
+      {
+        "name": "zoom",
+        "version": null
+      }
+    ]
   }
 }

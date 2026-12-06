@@ -149,7 +149,7 @@ const CONFIGURED: Enrollment[] = [
   'failed',
 ];
 
-const TABS = ['summary', 'hardware', 'configuration', 'activities'];
+const TABS = ['summary', 'hardware', 'software', 'configuration', 'activities'];
 
 function Item({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -332,6 +332,7 @@ export function DeviceShow() {
             <TabsList>
               <TabsTrigger value="summary">Riepilogo</TabsTrigger>
               <TabsTrigger value="hardware">Hardware e rete</TabsTrigger>
+              <TabsTrigger value="software">Software</TabsTrigger>
               {configured && (
                 <TabsTrigger value="configuration">Configurazione</TabsTrigger>
               )}
@@ -341,7 +342,16 @@ export function DeviceShow() {
               <Summary device={device} />
             </TabsContent>
             <TabsContent value="hardware" className="mt-2">
-              <Inventory device={device} canRefresh={canPower} />
+              <Inventory device={device} canRefresh={canPower}>
+                {(inventory) => (
+                  <HardwareNetwork device={device} inv={inventory} />
+                )}
+              </Inventory>
+            </TabsContent>
+            <TabsContent value="software" className="mt-2">
+              <Inventory device={device} canRefresh={canPower}>
+                {(inventory) => <Software device={device} inv={inventory} />}
+              </Inventory>
             </TabsContent>
             {configured && (
               <TabsContent value="configuration" className="mt-2">
@@ -665,16 +675,21 @@ function NotDetected() {
   return <span className="text-muted-foreground">Non rilevato</span>;
 }
 
+type InventorySnapshot = NonNullable<DeviceSummary['inventory']>;
+
 /**
- * Hardware e rete (SPEC §07.3): the latest snapshot the agent sent, at connection or on Aggiorna inventario, with
- * the time it arrived. Fields the device did not report stay "Non rilevato"; nothing is live or kept as history.
+ * Hardware e rete and Software (SPEC §07.3): the latest snapshot the agent sent, at connection or on Aggiorna
+ * inventario, with the time it arrived. Fields the device did not report stay "Non rilevato"; nothing is live or
+ * kept as history.
  */
 function Inventory({
   device,
   canRefresh,
+  children,
 }: {
   device: DeviceSummary;
   canRefresh: boolean;
+  children: (inventory: InventorySnapshot) => ReactNode;
 }) {
   const { inventory: inv } = device;
   const { mutate, mutation } = useCustomMutation<ActivityRef>();
@@ -723,160 +738,234 @@ function Inventory({
           </Button>
         )}
       </div>
-      {inv && (
-        <div className="grid items-start gap-4 xl:grid-cols-2">
-          <Card size="sm">
-            <CardHeader>
-              <CardTitle>Riepilogo</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2">
-                <Item label="CPU">
-                  {inv.cpuModel ?? <NotDetected />}
-                  {(inv.cpuCores ?? inv.cpuThreads) !== null && (
-                    <span className="text-muted-foreground">
-                      {' · '}
-                      {[
-                        inv.cpuCores !== null && `${inv.cpuCores} core`,
-                        inv.cpuThreads !== null && `${inv.cpuThreads} thread`,
-                      ]
-                        .filter(Boolean)
-                        .join(', ')}
-                    </span>
-                  )}
-                </Item>
-                <Item label="RAM">
-                  {inv.memoryBytes !== null ? (
-                    gib(inv.memoryBytes)
-                  ) : (
-                    <NotDetected />
-                  )}
-                </Item>
-                <Item label="Disco di sistema">
-                  {inv.rootFilesystem ? (
-                    `${gib(inv.rootFilesystem.availableBytes)} liberi su ${gib(inv.rootFilesystem.sizeBytes)}`
-                  ) : (
-                    <NotDetected />
-                  )}
-                </Item>
-                <Item label="Dischi">
-                  {inv.disks === null ? (
-                    <NotDetected />
-                  ) : inv.disks.length === 0 ? (
-                    'Nessuno'
-                  ) : (
-                    <ul>
-                      {inv.disks.map((disk) => (
-                        <li key={disk.name}>
-                          {disk.name} · {gib(disk.sizeBytes)}
-                          <span className="text-muted-foreground">
-                            {[
-                              disk.model,
-                              disk.rotational === null
-                                ? null
-                                : disk.rotational
-                                  ? 'HDD'
-                                  : 'SSD',
-                              disk.transport?.toUpperCase(),
-                            ]
-                              .filter(Boolean)
-                              .map((part) => ` · ${part}`)
-                              .join('')}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Item>
-                <Item label="Uptime">
-                  {inv.bootedAt ? (
-                    <>
-                      {duration(inv.bootedAt, inv.receivedAt)}
+      {inv && children(inv)}
+    </div>
+  );
+}
+
+function HardwareNetwork({
+  device,
+  inv,
+}: {
+  device: DeviceSummary;
+  inv: InventorySnapshot;
+}) {
+  return (
+    <div className="grid items-start gap-4 xl:grid-cols-2">
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle>Riepilogo</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2">
+            <Item label="CPU">
+              {inv.cpuModel ?? <NotDetected />}
+              {(inv.cpuCores ?? inv.cpuThreads) !== null && (
+                <span className="text-muted-foreground">
+                  {' · '}
+                  {[
+                    inv.cpuCores !== null && `${inv.cpuCores} core`,
+                    inv.cpuThreads !== null && `${inv.cpuThreads} thread`,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                </span>
+              )}
+            </Item>
+            <Item label="RAM">
+              {inv.memoryBytes !== null ? (
+                gib(inv.memoryBytes)
+              ) : (
+                <NotDetected />
+              )}
+            </Item>
+            <Item label="Disco di sistema">
+              {inv.rootFilesystem ? (
+                `${gib(inv.rootFilesystem.availableBytes)} liberi su ${gib(inv.rootFilesystem.sizeBytes)}`
+              ) : (
+                <NotDetected />
+              )}
+            </Item>
+            <Item label="Dischi">
+              {inv.disks === null ? (
+                <NotDetected />
+              ) : inv.disks.length === 0 ? (
+                'Nessuno'
+              ) : (
+                <ul>
+                  {inv.disks.map((disk) => (
+                    <li key={disk.name}>
+                      {disk.name} · {gib(disk.sizeBytes)}
                       <span className="text-muted-foreground">
-                        {' · avvio '}
-                        <DateTime value={inv.bootedAt} />
+                        {[
+                          disk.model,
+                          disk.rotational === null
+                            ? null
+                            : disk.rotational
+                              ? 'HDD'
+                              : 'SSD',
+                          disk.transport?.toUpperCase(),
+                        ]
+                          .filter(Boolean)
+                          .map((part) => ` · ${part}`)
+                          .join('')}
                       </span>
-                    </>
-                  ) : (
-                    <NotDetected />
-                  )}
-                </Item>
-              </dl>
-            </CardContent>
-          </Card>
-          <Card size="sm">
-            <CardHeader>
-              <CardTitle>Identificazione</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2">
-                <Item label="Produttore">{inv.vendor ?? <NotDetected />}</Item>
-                <Item label="Modello">{inv.model ?? <NotDetected />}</Item>
-                <Item label="Numero di serie">
-                  {inv.serial ?? <NotDetected />}
-                </Item>
-                <Item label="Hostname">{device.hostname ?? '—'}</Item>
-                <Item label="Sistema operativo">{device.osName ?? '—'}</Item>
-                <Item label="Kernel">{inv.kernel ?? <NotDetected />}</Item>
-              </dl>
-            </CardContent>
-          </Card>
-          <Card size="sm" className="xl:col-span-2">
-            <CardHeader>
-              <CardTitle>Rete</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              {inv.interfaces === null ? (
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Item>
+            <Item label="Uptime">
+              {inv.bootedAt ? (
+                <>
+                  {duration(inv.bootedAt, inv.receivedAt)}
+                  <span className="text-muted-foreground">
+                    {' · avvio '}
+                    <DateTime value={inv.bootedAt} />
+                  </span>
+                </>
+              ) : (
+                <NotDetected />
+              )}
+            </Item>
+          </dl>
+        </CardContent>
+      </Card>
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle>Identificazione</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2">
+            <Item label="Produttore">{inv.vendor ?? <NotDetected />}</Item>
+            <Item label="Modello">{inv.model ?? <NotDetected />}</Item>
+            <Item label="Numero di serie">{inv.serial ?? <NotDetected />}</Item>
+            <Item label="Hostname">{device.hostname ?? '—'}</Item>
+            <Item label="Sistema operativo">{device.osName ?? '—'}</Item>
+            <Item label="Kernel">{inv.kernel ?? <NotDetected />}</Item>
+          </dl>
+        </CardContent>
+      </Card>
+      <Card size="sm" className="xl:col-span-2">
+        <CardHeader>
+          <CardTitle>Rete</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {inv.interfaces === null ? (
+            <NotDetected />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Interfaccia</TableHead>
+                  <TableHead>Stato</TableHead>
+                  <TableHead>Indirizzi</TableHead>
+                  <TableHead>MAC</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {inv.interfaces.map((iface) => (
+                  <TableRow key={iface.name}>
+                    <TableCell className="font-medium">{iface.name}</TableCell>
+                    <TableCell>
+                      {iface.state === null ? (
+                        <NotDetected />
+                      ) : (
+                        (INTERFACE_STATE[iface.state] ?? iface.state)
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
+                      {iface.addresses.join(', ') || '—'}
+                    </TableCell>
+                    <TableCell className="font-mono">
+                      {iface.mac ?? '—'}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+          <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2">
+            <Item label="Gateway">{inv.gateway ?? <NotDetected />}</Item>
+            <Item label="DNS">
+              {inv.dns === null ? (
                 <NotDetected />
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Interfaccia</TableHead>
-                      <TableHead>Stato</TableHead>
-                      <TableHead>Indirizzi</TableHead>
-                      <TableHead>MAC</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {inv.interfaces.map((iface) => (
-                      <TableRow key={iface.name}>
-                        <TableCell className="font-medium">
-                          {iface.name}
-                        </TableCell>
-                        <TableCell>
-                          {iface.state === null ? (
-                            <NotDetected />
-                          ) : (
-                            (INTERFACE_STATE[iface.state] ?? iface.state)
-                          )}
-                        </TableCell>
-                        <TableCell className="whitespace-normal">
-                          {iface.addresses.join(', ') || '—'}
-                        </TableCell>
-                        <TableCell className="font-mono">
-                          {iface.mac ?? '—'}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                inv.dns.join(', ') || 'Nessuno'
               )}
-              <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2">
-                <Item label="Gateway">{inv.gateway ?? <NotDetected />}</Item>
-                <Item label="DNS">
-                  {inv.dns === null ? (
-                    <NotDetected />
-                  ) : (
-                    inv.dns.join(', ') || 'Nessuno'
-                  )}
-                </Item>
-              </dl>
-            </CardContent>
-          </Card>
-        </div>
-      )}
+            </Item>
+          </dl>
+        </CardContent>
+      </Card>
     </div>
+  );
+}
+
+/** Labels of the managed packages the agent reports (agent: managedPackages). */
+const PACKAGES: Record<string, string> = {
+  remmina: 'Remmina',
+  'remmina-plugin-rdp': 'Plugin RDP di Remmina',
+  'libfreerdp3-3': 'FreeRDP',
+  'gnome-remote-desktop': 'GNOME Remote Desktop',
+  'gnome-shell': 'GNOME Shell',
+  'google-chrome-stable': 'Google Chrome',
+  zoom: 'Zoom',
+};
+
+/** Installed versions of the components ThinMe runs or configures; the agent's from its hello. */
+function Software({
+  device,
+  inv,
+}: {
+  device: DeviceSummary;
+  inv: InventorySnapshot;
+}) {
+  const rows = [
+    { name: 'thinme-agent', version: device.agentVersion },
+    ...(inv.software ?? []),
+  ];
+  return (
+    <Card size="sm">
+      <CardContent>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Componente</TableHead>
+              <TableHead>Pacchetto</TableHead>
+              <TableHead>Versione</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map(({ name, version }) => (
+              <TableRow key={name}>
+                <TableCell className="font-medium">
+                  {name === 'thinme-agent'
+                    ? 'Agent ThinMe'
+                    : (PACKAGES[name] ?? name)}
+                </TableCell>
+                <TableCell className="font-mono text-muted-foreground">
+                  {name}
+                </TableCell>
+                <TableCell>
+                  {version ?? (
+                    <span className="text-muted-foreground">
+                      Non installato
+                    </span>
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+            {!inv.software && (
+              <TableRow>
+                <TableCell colSpan={3}>
+                  <NotDetected />
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
   );
 }
 
