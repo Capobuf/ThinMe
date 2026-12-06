@@ -76,6 +76,8 @@ const ASSIST_USER = 'thinme';
 const ASSIST = 'il comando di assistenza';
 const assistMode = (config: Prisma.JsonValue | null) =>
   (config as ConfigValues | null)?.['assist.mode'] ?? 'disabled';
+/** Failure codes of an assist.open the agent refused before changing anything on the device. */
+const UNTOUCHED = ['preflight', 'not_adopted', 'invalid'];
 /** Nobody uses a sharing without its viewer: one that does not connect in time ends it. */
 const VIEWER_CONNECT_MS = 60_000;
 /** Simple timeout of a remote assistance, from its opening. */
@@ -632,7 +634,7 @@ export class ActivitiesService
       },
     });
     await this.updateDevice(target, state, result);
-    await this.endSession(target, state);
+    await this.endSession(target, result);
     this.changed(deviceId);
     // Not after the agent's own `expired` (e.g. its clock is ahead): the same push would expire again at once.
     if (done && state !== 'expired') await this.realign(null, [deviceId]);
@@ -783,7 +785,7 @@ export class ActivitiesService
       include: { activity: true },
     });
     await this.updateDevice(target, 'expired', { state: 'expired' });
-    await this.endSession(target, 'expired');
+    await this.endSession(target, { state: 'expired' });
     this.changed(target.deviceId);
     // The push was lost (e.g. the link dropped before the broker noticed): the device may be back by now.
     await this.realign(null, [target.deviceId]);
@@ -856,9 +858,22 @@ export class ActivitiesService
    * A session ends when its opening fails or expires, or once the agent closed the assistance. An opened one
    * waits for its viewer and has a maximum duration.
    */
-  private async endSession(target: Target, state: ResultState) {
+  private async endSession(
+    target: Target,
+    { state, error }: ResultMessage['payload'],
+  ) {
     const { type } = target.activity;
-    if (type === 'assist_open' && (state === 'failed' || state === 'expired')) {
+    if (
+      type === 'assist_open' &&
+      state === 'failed' &&
+      !UNTOUCHED.includes(error?.code ?? '')
+    ) {
+      // Failed or interrupted (agent restart) while sharing was being set up: GRD may be listening, a close follows.
+      await this.revoke({ targetId: target.id }, 'failed');
+    } else if (
+      type === 'assist_open' &&
+      (state === 'failed' || state === 'expired')
+    ) {
       await this.finishSessions({ targetId: target.id }, 'failed');
     } else if (type === 'assist_close' && state === 'succeeded') {
       await this.finishSessions({ deviceId: target.deviceId }, 'closed');

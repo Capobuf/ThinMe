@@ -26,9 +26,10 @@ const SILENT_MS = 15_000;
 const HANDSHAKE_MS = 20_000;
 /** A viewer that drops (reload, short network loss) may come back before its assistance ends. */
 const VIEWER_GRACE_MS = 10_000;
-// Guacamole status codes (protocol reference): the session ended; the request is not allowed.
-const SESSION_CLOSED = String(0x20b);
-const FORBIDDEN = String(0x303);
+// Guacamole status codes (protocol reference) for the tunnel's own Italian messages, distinct from those guacd
+// reports for RDP (e.g. 0x20B, 0x303), which the viewer translates: the assistance ended; nothing to connect to.
+const RESOURCE_CLOSED = String(0x206);
+const RESOURCE_NOT_FOUND = String(0x204);
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 
 /** One Guacamole instruction: each element as `length.value`, the length in Unicode code points. */
@@ -159,7 +160,7 @@ export class AssistTunnel implements OnApplicationBootstrap, OnModuleDestroy {
     size: string[],
   ): Promise<void> {
     const deny = (message: string) => {
-      ws.send(encodeInstruction('error', message, FORBIDDEN));
+      ws.send(encodeInstruction('error', message, RESOURCE_NOT_FOUND));
       ws.close();
     };
     const session = await this.prisma.remoteSession.findFirst({
@@ -195,7 +196,7 @@ export class AssistTunnel implements OnApplicationBootstrap, OnModuleDestroy {
       clearInterval(check);
       guacd?.destroy();
       if (message && ws.readyState === WebSocket.OPEN) {
-        ws.send(encodeInstruction('error', message, SESSION_CLOSED));
+        ws.send(encodeInstruction('error', message, RESOURCE_CLOSED));
       }
       ws.close();
       if (viewers.get(id) === close) viewers.delete(id);
