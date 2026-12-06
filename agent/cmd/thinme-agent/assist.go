@@ -184,9 +184,10 @@ func (d *device) stopAssist(ctx context.Context) result {
 	return result{State: "succeeded"}
 }
 
-// waitListening waits up to 10 s for the RDP port to be (or no longer be) in the listening state.
+// waitListening waits up to 30 s for the RDP port to be (or no longer be) in the listening state: without a GPU
+// GRD starts listening only after 10 s or more (lab VM: 11 s).
 func waitListening(ctx context.Context, want bool) error {
-	for range 20 {
+	for range 60 {
 		if listening(grdPort) == want {
 			return nil
 		}
