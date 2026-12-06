@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import {
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -27,11 +28,15 @@ import {
   type ResultState,
   validateResultMessage,
 } from '../protocol.js';
-import type { ListActivitiesQuery } from './activities.dto.js';
+import type {
+  CreateActivityDto,
+  ListActivitiesQuery,
+} from './activities.dto.js';
 import type {
   ActivityRef,
   ActivitySummary,
   ActivityType,
+  BulkActivityRef,
   TargetState,
 } from './activities.types.js';
 
@@ -247,26 +252,7 @@ export class ActivitiesService
     return this.inSerial(async () => {
       const { activityId, targetIds } = await this.prisma.$transaction(
         async (tx) => {
-          const device = await tx.device.findUnique({
-            where: { id: deviceId },
-            include: { targets: { where: { state: { in: OPEN } } } },
-          });
-          if (!device) throw new NotFoundException('Dispositivo non trovato.');
-          if (device.enrollment !== 'adopted') {
-            throw new ConflictException(
-              'Solo un dispositivo adottato riceve la configurazione.',
-            );
-          }
-          if (device.presence !== 'online') {
-            throw new ConflictException(
-              'Il dispositivo non è online: riceverà la configurazione quando si ricollega.',
-            );
-          }
-          if (device.targets.length > 0) {
-            throw new ConflictException(
-              'Un comando per questo dispositivo è già in corso.',
-            );
-          }
+          const device = await this.syncable(tx, deviceId);
           await tx.auditEvent.create({
             data: { actorId, action: 'device.sync', targetId: deviceId },
           });
@@ -275,6 +261,57 @@ export class ActivitiesService
       );
       await this.dispatch(targetIds);
       return { activityId };
+    });
+  }
+
+  /**
+   * Azioni massive (#64): one activity for the selected devices that can run the command now, with the checks of a
+   * single device; the others are left out with the reason. The list is the one the console confirmed.
+   */
+  bulk(
+    actorId: string,
+    { type, deviceIds }: CreateActivityDto,
+  ): Promise<BulkActivityRef> {
+    return this.inSerial(async () => {
+      const { activityId, targetIds, skipped } = await this.prisma.$transaction(
+        async (tx) => {
+          const ready = [];
+          const skipped: BulkActivityRef['skipped'] = [];
+          for (const deviceId of deviceIds) {
+            try {
+              ready.push(
+                type === 'config_apply'
+                  ? await this.syncable(tx, deviceId)
+                  : await this.ready(tx, deviceId, type, POWER[type].name),
+              );
+            } catch (error) {
+              if (!(error instanceof HttpException)) throw error;
+              skipped.push({ deviceId, reason: error.message });
+            }
+          }
+          if (ready.length === 0) {
+            throw new ConflictException(
+              skipped.length === 1
+                ? skipped[0]!.reason
+                : 'Nessuno dei dispositivi selezionati può riceverlo ora: offline, non adottati, con un comando in corso o con l’agent da aggiornare.',
+            );
+          }
+          await tx.auditEvent.createMany({
+            data: ready.map((device) => ({
+              actorId,
+              action:
+                type === 'config_apply' ? 'device.sync' : POWER[type].message,
+              targetId: device.id,
+            })),
+          });
+          return {
+            ...(await this.create(tx, type, actorId, ready)),
+            skipped,
+          };
+        },
+      );
+      await this.dispatch(targetIds);
+      return { activityId, skipped };
     });
   }
 
@@ -512,6 +549,31 @@ export class ActivitiesService
       this.create(tx, 'assist_close', null, [...devices.values()]),
     );
     await this.dispatch(targetIds);
+  }
+
+  /** An adopted, online device with no command in progress: Sincronizza. */
+  private async syncable(tx: Prisma.TransactionClient, deviceId: string) {
+    const device = await tx.device.findUnique({
+      where: { id: deviceId },
+      include: { targets: { where: { state: { in: OPEN } } } },
+    });
+    if (!device) throw new NotFoundException('Dispositivo non trovato.');
+    if (device.enrollment !== 'adopted') {
+      throw new ConflictException(
+        'Solo un dispositivo adottato riceve la configurazione.',
+      );
+    }
+    if (device.presence !== 'online') {
+      throw new ConflictException(
+        'Il dispositivo non è online: riceverà la configurazione quando si ricollega.',
+      );
+    }
+    if (device.targets.length > 0) {
+      throw new ConflictException(
+        'Un comando per questo dispositivo è già in corso.',
+      );
+    }
+    return device;
   }
 
   /** An adopted, online device whose agent announces the capability, with no command in progress. */

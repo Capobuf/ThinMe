@@ -12,6 +12,7 @@ import { ConsoleEvents } from '../events.js';
 import type {
   AdoptDeviceDto,
   ConfigureDeviceDto,
+  MoveDevicesDto,
 } from '../devices/devices.dto.js';
 import { type Device, Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma.service.js';
@@ -527,6 +528,49 @@ export class ConfigService {
         });
         if (count === 0)
           throw new NotFoundException('Dispositivo non trovato.');
+      },
+    );
+  }
+
+  /** Sposta (#64): the selected devices into one group, as one change with one preview. */
+  moveDevices(
+    actorId: string,
+    groupId: string,
+    { deviceIds, revision }: MoveDevicesDto,
+    dryRun: boolean,
+  ): Promise<Preview> {
+    return this.change(
+      {
+        actorId,
+        action: 'devices.move',
+        targetId: groupId,
+        previewed: true,
+        revision,
+        dryRun,
+        // Each device's history, as a move from its row.
+        afterSave: async (tx) => {
+          await tx.auditEvent.createMany({
+            data: deviceIds.map((targetId) => ({
+              actorId,
+              action: 'device.configure',
+              targetId,
+            })),
+          });
+        },
+      },
+      async (tx, tree) => {
+        if (!tree.groups.has(groupId)) {
+          throw new NotFoundException('Gruppo non trovato.');
+        }
+        const { count } = await tx.device.updateMany({
+          where: { id: { in: deviceIds } },
+          data: { groupId },
+        });
+        if (count !== deviceIds.length) {
+          throw new NotFoundException(
+            'Uno dei dispositivi selezionati non esiste più.',
+          );
+        }
       },
     );
   }

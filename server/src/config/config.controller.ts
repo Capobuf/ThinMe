@@ -19,6 +19,7 @@ import { Public, Roles } from '../auth/auth.guard.js';
 import {
   ConfigureDeviceDto,
   DeviceConfigurationQuery,
+  MoveDevicesDto,
 } from '../devices/devices.dto.js';
 import {
   CreateGroupDto,
@@ -104,6 +105,29 @@ export class ConfigController {
     @Body() dto: UpdateGroupDto,
   ): Promise<void> {
     await this.config.updateGroup(actor(request), id, dto, false);
+  }
+
+  @Roles('admin')
+  @Post('groups/:id/devices/preview')
+  @HttpCode(200)
+  previewMoveDevices(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: MoveDevicesDto,
+  ): Promise<Preview> {
+    return this.config.moveDevices(actor(request), id, dto, true);
+  }
+
+  /** Sposta (#64): the selected devices into this group. */
+  @Roles('admin')
+  @Patch('groups/:id/devices')
+  @HttpCode(204)
+  async moveDevices(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: MoveDevicesDto,
+  ): Promise<void> {
+    await this.config.moveDevices(actor(request), id, dto, false);
   }
 
   @Roles('admin')

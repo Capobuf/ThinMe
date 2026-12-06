@@ -49,3 +49,14 @@ export class ActivitySummary {
 export class ActivityRef {
   activityId!: string;
 }
+
+/** Commands the console sends to a selection: Sincronizza is a configuration apply. */
+export type BulkType = Extract<
+  ActivityType,
+  'config_apply' | 'inventory_refresh' | 'agent_restart' | 'reboot' | 'shutdown'
+>;
+
+/** One activity for the devices that could run the command; the others, left out, with the reason. */
+export class BulkActivityRef extends ActivityRef {
+  skipped!: { deviceId: string; reason: string }[];
+}
