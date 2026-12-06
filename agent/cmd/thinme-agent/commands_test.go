@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -388,4 +390,104 @@ func TestControlMessagesSkipTheCommandQueue(t *testing.T) {
 	if len(d.control) != 1 || len(d.queue) != cap(d.queue) {
 		t.Errorf("query not on the control queue: control %d, commands %d", len(d.control), len(d.queue))
 	}
+}
+
+func TestLanesMatchTheProtocol(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(protocolDir, "lanes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Lanes map[string]string `json:"lanes"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(file.Lanes, lanes) {
+		t.Errorf("lanes differ from protocol/v1/lanes.json:\nagent    %v\nprotocol %v", lanes, file.Lanes)
+	}
+}
+
+func TestLanes(t *testing.T) {
+	const other = "0c8e2b4d-6f1a-4c3e-9b5d-7a2f4e6c8b10"
+	claim := func(s state, commandType string) (state, bool) {
+		d := testDevice(t, s)
+		var c commandMessage
+		if err := json.Unmarshal(command(t, commandType, time.Now().Add(time.Minute)), &c); err != nil {
+			t.Fatal(err)
+		}
+		_, ok := d.claim(c)
+		return saved(t, d), ok
+	}
+	for _, tc := range []struct {
+		name    string
+		state   state
+		command string
+		ok      bool
+	}{
+		{"logs during a configuration", state{Running: other, RunningType: "config.apply"}, "logs.read", true},
+		{"inventory during an assistance opening", state{Running: other, RunningType: "assist.open"}, "inventory.refresh", true},
+		{"no logs during a reboot", state{Running: other, RunningType: "device.reboot"}, "logs.read", false},
+		{"no logs during an adoption", state{Running: other, RunningType: "device.adopt"}, "logs.follow", false},
+		{"no logs beside a command of an older agent", state{Running: other}, "logs.read", false},
+		{"no reboot during a log reading", state{Diagnostic: other}, "device.reboot", false},
+		{"a configuration during a log reading", state{Diagnostic: other}, "config.apply", true},
+		{"nothing else while a reboot waits", state{Running: other, RunningType: "device.reboot"}, "config.apply", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, ok := claim(tc.state, tc.command)
+			started := s.Running == "7d9b1f3a-5c2e-4a8d-b6f1-2e4a6c8d0f75" || s.Diagnostic == "7d9b1f3a-5c2e-4a8d-b6f1-2e4a6c8d0f75"
+			if ok != tc.ok || started != tc.ok {
+				t.Errorf("claim = %v, recorded %v, want %v (%+v)", ok, started, tc.ok, s)
+			}
+		})
+	}
+	t.Run("two workers never start conflicting commands", func(t *testing.T) {
+		for range 50 {
+			d := testDevice(t, state{Adopted: true})
+			var reboot, logs commandMessage
+			_ = json.Unmarshal(command(t, "device.reboot", time.Now().Add(time.Minute)), &reboot)
+			_ = json.Unmarshal(command(t, "logs.read", time.Now().Add(time.Minute)), &logs)
+			logs.CommandID = other
+			var wg sync.WaitGroup
+			var started [2]bool
+			for i, c := range []commandMessage{reboot, logs} {
+				wg.Go(func() { _, started[i] = d.claim(c) })
+			}
+			wg.Wait()
+			if started[0] == started[1] {
+				t.Fatalf("reboot started %v, logs started %v", started[0], started[1])
+			}
+		}
+	})
+	t.Run("a log reading cut by a crash is reported as interrupted", func(t *testing.T) {
+		d := testDevice(t, state{Diagnostic: other})
+		d.resume()
+		s := saved(t, d)
+		if s.Diagnostic != "" || len(s.Done) != 1 || s.Done[0].CommandID != other || s.Done[0].Result.Error.Code != "interrupted" {
+			t.Errorf("unexpected state %+v", s)
+		}
+		if k := d.known([]string{other}); k.Commands[0].State != "failed" {
+			t.Errorf("query answer %+v", k.Commands[0])
+		}
+	})
+	t.Run("after a reboot both open commands get their result", func(t *testing.T) {
+		const reboot = "5b7d9f1e-3a2c-4e6b-8d0f-1c3e5a7b9d21"
+		d := testDevice(t, state{Adopted: true, Diagnostic: other, Running: reboot, RunningType: "device.reboot", RebootFrom: "boot-1", Power: "device.reboot"})
+		d.resume()
+		s := saved(t, d)
+		k := d.known([]string{other, reboot})
+		if s.Running != "" || s.RunningType != "" || s.Diagnostic != "" || len(s.Done) != 2 ||
+			k.Commands[0].Error.Code != "interrupted" || k.Commands[1].State != "succeeded" {
+			t.Errorf("unexpected state %+v, answers %+v", s, k.Commands)
+		}
+	})
+	t.Run("diagnostic commands have their own worker", func(t *testing.T) {
+		d := testDevice(t, state{})
+		d.receive(command(t, "logs.read", time.Now().Add(time.Minute)))
+		d.receive(command(t, "config.apply", time.Now().Add(time.Minute)))
+		if len(d.diag) != 1 || len(d.queue) != 1 {
+			t.Errorf("diagnostic %d, others %d", len(d.diag), len(d.queue))
+		}
+	})
 }

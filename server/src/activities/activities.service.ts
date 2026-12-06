@@ -25,6 +25,7 @@ import {
   type CommandMessage,
   type Credentials,
   type ResultPayload,
+  LANES,
   type ResultState,
   validateResultMessage,
 } from '../protocol.js';
@@ -96,11 +97,49 @@ const POWER = {
 } as const;
 type PowerType = keyof typeof POWER;
 const isPower = (type: ActivityType): type is PowerType => type in POWER;
+const COMMANDS: Record<
+  ActivityType,
+  { message: CommandMessage['type']; name: string }
+> = {
+  ...POWER,
+  adopt: {
+    message: 'device.adopt',
+    name: 'la configurazione della postazione',
+  },
+  config_apply: {
+    message: 'config.apply',
+    name: 'l’applicazione della configurazione',
+  },
+  assist_open: { message: 'assist.open', name: 'l’apertura dell’assistenza' },
+  assist_close: {
+    message: 'assist.close',
+    name: 'la chiusura dell’assistenza',
+  },
+};
+/**
+ * The open commands a new one of `type` must wait for on its device (protocol/v1/lanes.json): same lane, or either
+ * exclusive. The others run together, e.g. log reading during a configuration or an assistance.
+ */
+const conflicting = (type: ActivityType): Prisma.ActivityTargetWhereInput => {
+  const lane = LANES[COMMANDS[type].message];
+  return {
+    state: { in: OPEN },
+    activity: {
+      type: {
+        in: (Object.keys(COMMANDS) as ActivityType[]).filter((other) => {
+          const theirs = LANES[COMMANDS[other].message];
+          return (
+            lane === 'exclusive' || theirs === 'exclusive' || theirs === lane
+          );
+        }),
+      },
+    },
+  };
+};
 const carriesConfig = (type: ActivityType) =>
   type === 'adopt' || type === 'config_apply';
 /** User name of the GNOME Remote Desktop credential; the password is generated for each session. */
 const ASSIST_USER = 'thinme';
-const ASSIST = 'il comando di assistenza';
 const assistMode = (config: Prisma.JsonValue | null) =>
   (config as ConfigValues | null)?.['assist.mode'] ?? 'disabled';
 /** Failure codes of an assist.open the agent refused before changing anything on the device. */
@@ -239,7 +278,7 @@ export class ActivitiesService
           id: deviceIds && { in: deviceIds },
           enrollment: 'adopted',
           presence: 'online',
-          targets: { none: { state: { in: OPEN } } },
+          targets: { none: conflicting('config_apply') },
         },
         select: {
           id: true,
@@ -303,7 +342,7 @@ export class ActivitiesService
               ready.push(
                 type === 'config_apply'
                   ? await this.syncable(tx, deviceId)
-                  : await this.ready(tx, deviceId, type, POWER[type].name),
+                  : await this.ready(tx, deviceId, type),
               );
             } catch (error) {
               if (!(error instanceof HttpException)) throw error;
@@ -314,7 +353,7 @@ export class ActivitiesService
             throw new ConflictException(
               skipped.length === 1
                 ? skipped[0]!.reason
-                : 'Nessuno dei dispositivi selezionati può riceverlo ora: offline, non adottati, con un comando in corso o con l’agent da aggiornare.',
+                : 'Nessuno dei dispositivi selezionati può riceverlo ora: offline, non adottati, con un comando incompatibile in corso o con l’agent da aggiornare.',
             );
           }
           await tx.auditEvent.createMany({
@@ -345,11 +384,11 @@ export class ActivitiesService
     deviceId: string,
     type: PowerType,
   ): Promise<ActivityRef> {
-    const { message, name } = POWER[type];
+    const { message } = POWER[type];
     return this.inSerial(async () => {
       const { activityId, targetIds } = await this.prisma.$transaction(
         async (tx) => {
-          const device = await this.ready(tx, deviceId, type, name);
+          const device = await this.ready(tx, deviceId, type);
           await tx.auditEvent.create({
             data: { actorId, action: message, targetId: deviceId },
           });
@@ -370,7 +409,12 @@ export class ActivitiesService
     return this.inSerial(async () => {
       const { activityId, targetIds } = await this.prisma.$transaction(
         async (tx) => {
-          const device = await this.ready(tx, deviceId, 'assist', ASSIST);
+          const device = await this.ready(
+            tx,
+            deviceId,
+            'assist_open',
+            'assist',
+          );
           const mode = assistMode(device.desiredConfig);
           if (mode === 'disabled') {
             throw new ForbiddenException(
@@ -428,7 +472,7 @@ export class ActivitiesService
     }
     await this.inSerial(async () => {
       const { targetIds } = await this.prisma.$transaction(async (tx) => {
-        const device = await this.ready(tx, deviceId, 'assist', ASSIST);
+        const device = await this.ready(tx, deviceId, 'assist_close', 'assist');
         await tx.auditEvent.create({
           data: { actorId, action: 'assist.close', targetId: deviceId },
         });
@@ -530,7 +574,7 @@ export class ActivitiesService
           enrollment: 'adopted',
           presence: 'online',
           capabilities: { has: 'assist' },
-          targets: { none: { state: { in: OPEN } } },
+          targets: { none: conflicting('assist_close') },
         },
       },
       select: {
@@ -572,11 +616,11 @@ export class ActivitiesService
     await this.dispatch(targetIds);
   }
 
-  /** An adopted, online device with no command in progress: Sincronizza. */
+  /** An adopted, online device with no conflicting command in progress: Sincronizza. */
   private async syncable(tx: Prisma.TransactionClient, deviceId: string) {
     const device = await tx.device.findUnique({
       where: { id: deviceId },
-      include: { targets: { where: { state: { in: OPEN } } } },
+      include: this.blocking('config_apply'),
     });
     if (!device) throw new NotFoundException('Dispositivo non trovato.');
     if (device.enrollment !== 'adopted') {
@@ -589,24 +633,24 @@ export class ActivitiesService
         'Il dispositivo non è online: riceverà la configurazione quando si ricollega.',
       );
     }
-    if (device.targets.length > 0) {
-      throw new ConflictException(
-        'Un comando per questo dispositivo è già in corso.',
-      );
-    }
+    this.assertFree(device.targets);
     return device;
   }
 
-  /** An adopted, online device whose agent announces the capability, with no command in progress. */
+  /**
+   * An adopted, online device whose agent announces the capability (by default the activity type), with no
+   * conflicting command in progress.
+   */
   private async ready(
     tx: Prisma.TransactionClient,
     deviceId: string,
-    capability: string,
-    name: string,
+    type: Exclude<ActivityType, 'adopt' | 'config_apply'>,
+    capability: string = type,
   ) {
+    const { name } = COMMANDS[type];
     const device = await tx.device.findUnique({
       where: { id: deviceId },
-      include: { targets: { where: { state: { in: OPEN } } } },
+      include: this.blocking(type),
     });
     if (!device) throw new NotFoundException('Dispositivo non trovato.');
     if (device.enrollment !== 'adopted') {
@@ -624,12 +668,31 @@ export class ActivitiesService
         `L’agent di questo dispositivo non supporta ${name}: va aggiornato.`,
       );
     }
-    if (device.targets.length > 0) {
-      throw new ConflictException(
-        'Un comando per questo dispositivo è già in corso.',
-      );
-    }
+    this.assertFree(device.targets);
     return device;
+  }
+
+  /** The device's oldest open command that conflicts with one of `type`. */
+  private blocking(type: ActivityType) {
+    return {
+      targets: {
+        where: conflicting(type),
+        orderBy: { activity: { createdAt: 'asc' } },
+        take: 1,
+        include: { activity: true },
+      },
+    } satisfies Prisma.DeviceInclude;
+  }
+
+  /** 409 naming the command in the way, with its activity for the console. */
+  private assertFree(targets: Target[]): void {
+    const [target] = targets;
+    if (!target) return;
+    const { name } = COMMANDS[target.activity.type];
+    throw new ConflictException({
+      message: `${name[0]!.toUpperCase()}${name.slice(1)} è già in corso su questo dispositivo: attendi il suo esito.`,
+      activityId: target.activityId,
+    });
   }
 
   /**

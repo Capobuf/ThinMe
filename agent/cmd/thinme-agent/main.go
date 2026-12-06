@@ -128,7 +128,8 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 		}
 	}
 	d.resume()
-	go d.work(ctx)
+	go d.work(ctx, d.queue)
+	go d.work(ctx, d.diag)
 	go d.answer(ctx)
 	var sessionID string // one per connection, written and read on the connection goroutine
 	cm, err := autopaho.NewConnection(ctx, autopaho.ClientConfig{
