@@ -4,11 +4,12 @@ import type {
   TargetState,
   TargetSummary,
 } from '../../../server/src/activities/activities.types';
-import type {
-  DeviceSummary,
-  Enrollment,
-  Presence,
-  RdpStatus,
+import {
+  compareVersions,
+  type DeviceSummary,
+  type Enrollment,
+  type Presence,
+  type RdpStatus,
 } from '../../../server/src/devices/devices.types';
 
 /** Tone of a state, shown as the colour of its dot (components/status). */
@@ -196,6 +197,7 @@ export const ACTIVITY_TYPE: Record<ActivityType, string> = {
   inventory_refresh: 'Aggiornamento inventario',
   logs_read: 'Lettura log',
   logs_follow: 'Log in tempo reale',
+  agent_update: 'Aggiornamento agent',
 };
 
 export const TARGET_STATE: Record<TargetState, string> = {
@@ -217,6 +219,8 @@ export const PHASE: Record<string, string> = {
   reboot: 'riavvio',
   shutdown: 'spegnimento',
   restart: 'riavvio dell’agent',
+  download: 'download',
+  install: 'installazione',
   apply: 'applicazione',
   verify: 'verifica',
 };
@@ -227,6 +231,52 @@ export const actor = (activity: ActivitySummary) =>
 
 const OPEN: TargetState[] = ['queued', 'dispatched', 'accepted', 'running'];
 export const isOpen = (target: TargetSummary) => OPEN.includes(target.state);
+
+/**
+ * The agent against the version the server offers (#50): updating, updated, failed, to update (remotely or by hand
+ * with the install command). null without a version to compare, or for an agent newer than the package.
+ */
+export function agentStatus(
+  device: DeviceSummary,
+  available: string | undefined,
+): { label: string; tone: Tone } | null {
+  const update = device.agentUpdate;
+  if (update && OPEN.includes(update.state)) {
+    return { label: `In aggiornamento a ${update.version}`, tone: 'primary' };
+  }
+  const order = available && compareVersions(device.agentVersion, available);
+  if (order === 0) return { label: 'Aggiornato', tone: 'success' };
+  if (typeof order !== 'number' || order > 0) return null;
+  if (update && update.version === available && update.state !== 'succeeded') {
+    return { label: 'Aggiornamento non riuscito', tone: 'destructive' };
+  }
+  return {
+    label: device.capabilities.includes('agent_update')
+      ? `Da aggiornare a ${available}`
+      : `Da aggiornare a ${available} con il comando di installazione`,
+    tone: 'warning',
+  };
+}
+
+/** Why Aggiorna agent leaves a device out (#50), as the bulk list says it; the server checks again. */
+export function updateExclusion(
+  device: DeviceSummary,
+  available: string | undefined,
+): string | undefined {
+  if (!available) return 'pacchetto non disponibile sul server';
+  if (!device.capabilities.includes('agent_update')) {
+    return 'da aggiornare con il comando di installazione';
+  }
+  const order = compareVersions(device.agentVersion, available);
+  if (order === 0) return 'già aggiornato';
+  if (order === null || order > 0)
+    return `agent ${device.agentVersion} più recente`;
+  if (device.assist.session) return 'assistenza in corso';
+}
+
+/** Agents without agent_update are updated once by hand (#50): the installer keeps identity and configuration. */
+export const MANUAL_UPDATE =
+  'Un agent che non si aggiorna da remoto si aggiorna una volta eseguendo sul PC il comando di Aggiungi dispositivo (pagina Dispositivi): conserva identità e configurazione.';
 
 export const targetTone = (target: TargetSummary): Tone =>
   target.state === 'failed' || target.state === 'expired'

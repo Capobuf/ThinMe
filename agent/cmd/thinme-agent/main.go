@@ -40,6 +40,7 @@ func main() {
 	manager := flag.String("manager", "", "manager URL, for example http://<server>:<port>")
 	enrollPath := flag.String("enroll", "", "enroll with the token read from stdin and save the credentials to this file")
 	again := flag.Bool("new-identity", false, "with -enroll: replace an identity the manager no longer manages (removed, revoked or rejected)")
+	updateID := flag.String("install-update", "", "internal, run by systemd-run for agent.update: install the package downloaded for this command, then restart the agent")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: thinme-agent -manager <url> <credentials.json>...\n       thinme-agent -manager <url> -enroll <credentials.json> [-new-identity] < token")
 		flag.PrintDefaults()
@@ -48,6 +49,9 @@ func main() {
 	if *showVersion {
 		fmt.Println(version)
 		return
+	}
+	if *updateID != "" {
+		os.Exit(installUpdate(*updateID))
 	}
 	if *manager == "" || (*enrollPath == "") == (flag.NArg() == 0) {
 		flag.Usage()
@@ -120,6 +124,11 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 		logger.Printf("adoption not available: %v", err)
 	} else {
 		capabilities = append(capabilities, "adoption", "desktop", "reboot", "shutdown", "agent_restart", "logs_read", "logs_follow")
+		if err := checkTools(updateTools); err != nil {
+			logger.Printf("remote update not available: %v", err)
+		} else {
+			capabilities = append(capabilities, "agent_update")
+		}
 		go d.watchRDP(ctx)
 		if err := checkTools(assistTools); err != nil {
 			logger.Printf("remote assistance not available: %v", err)

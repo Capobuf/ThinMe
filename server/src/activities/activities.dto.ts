@@ -22,6 +22,7 @@ const BULK_TYPES: BulkType[] = [
   'agent_restart',
   'reboot',
   'shutdown',
+  'agent_update',
 ];
 
 /** Azioni massive (#64): the devices the console listed when the action was confirmed. */

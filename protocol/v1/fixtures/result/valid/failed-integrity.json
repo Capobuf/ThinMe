@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "messageId": "2b4d6f8a-1c3e-4a5b-9d7f-0e2c4a6b8d91",
+  "type": "command.result",
+  "commandId": "8b0d2f4a-6c5e-4a7b-9d1f-3a5c7e9b1d42",
+  "timestamp": "2026-12-06T18:10:03Z",
+  "payload": {
+    "state": "failed",
+    "phase": "verify",
+    "error": {
+      "code": "integrity",
+      "message": "Il pacchetto scaricato non corrisponde alla richiesta (SHA-256): nulla è stato installato."
+    }
+  }
+}

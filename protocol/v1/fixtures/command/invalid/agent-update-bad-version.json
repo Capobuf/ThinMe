@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "messageId": "3d5f7a9c-1b2e-4c4d-8f6a-5b7c9d1e3f86",
+  "type": "agent.update",
+  "commandId": "8b0d2f4a-6c5e-4a7b-9d1f-3a5c7e9b1d42",
+  "timestamp": "2026-12-06T18:10:00Z",
+  "expiresAt": "2026-12-06T18:11:00Z",
+  "payload": {
+    "version": "0.13.0;reboot",
+    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  }
+}

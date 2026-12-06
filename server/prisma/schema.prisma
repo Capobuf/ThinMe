@@ -252,6 +252,8 @@ enum ActivityType {
   logs_read
   /// logs.follow
   logs_follow
+  /// agent.update
+  agent_update
 }
 
 /// Delivery and outcome of one command on one device (SPEC 12.3); only succeeded means verified.
@@ -273,11 +275,14 @@ enum TargetState {
 
 /// An action requested by a user (actorId) or by the server itself (null), e.g. a configuration push.
 model Activity {
-  id        String           @id @default(uuid()) @db.Uuid
-  type      ActivityType
-  actorId   String?          @db.Uuid
-  createdAt DateTime         @default(now())
-  targets   ActivityTarget[]
+  id             String           @id @default(uuid()) @db.Uuid
+  type           ActivityType
+  actorId        String?          @db.Uuid
+  createdAt      DateTime         @default(now())
+  targets        ActivityTarget[]
+  /// agent_update: the package every target gets, fixed for the whole rollout (agent/dist/thinme-agent.json).
+  packageVersion String?
+  packageSha256  String?
 
   @@index([createdAt])
 }

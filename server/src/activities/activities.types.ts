@@ -10,7 +10,8 @@ export type ActivityType =
   | 'assist_close'
   | 'inventory_refresh'
   | 'logs_read'
-  | 'logs_follow';
+  | 'logs_follow'
+  | 'agent_update';
 export type TargetState =
   | 'queued'
   | 'dispatched'
@@ -54,8 +55,21 @@ export class ActivityRef {
 /** Commands the console sends to a selection: Sincronizza is a configuration apply. */
 export type BulkType = Extract<
   ActivityType,
-  'config_apply' | 'inventory_refresh' | 'agent_restart' | 'reboot' | 'shutdown'
+  | 'config_apply'
+  | 'inventory_refresh'
+  | 'agent_restart'
+  | 'reboot'
+  | 'shutdown'
+  | 'agent_update'
 >;
+
+/** The agent package the manager serves (agent/package.sh): what Aggiorna agent installs (#50). */
+export class AgentPackage {
+  /** Debian version, from the package itself. */
+  version!: string;
+  /** Of the file the manager serves now. Integrity against that file, not proof of who built it. */
+  sha256!: string;
+}
 
 /** One activity for the devices that could run the command; the others, left out, with the reason. */
 export class BulkActivityRef extends ActivityRef {

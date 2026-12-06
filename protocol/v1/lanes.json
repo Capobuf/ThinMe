@@ -10,6 +10,7 @@
     "device.adopt": "exclusive",
     "device.reboot": "exclusive",
     "device.shutdown": "exclusive",
-    "agent.restart": "exclusive"
+    "agent.restart": "exclusive",
+    "agent.update": "exclusive"
   }
 }

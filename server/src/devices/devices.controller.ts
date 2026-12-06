@@ -5,6 +5,7 @@ import {
   HttpCode,
   Inject,
   MessageEvent,
+  NotFoundException,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -25,7 +26,7 @@ import {
   takeUntil,
 } from 'rxjs';
 import { ActivitiesService } from '../activities/activities.service.js';
-import { ActivityRef } from '../activities/activities.types.js';
+import { ActivityRef, AgentPackage } from '../activities/activities.types.js';
 import { AUTH, type Auth } from '../auth/auth.js';
 import { Public, Roles } from '../auth/auth.guard.js';
 import { ConfigService } from '../config/config.service.js';
@@ -149,6 +150,35 @@ export class DevicesController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<ActivityRef> {
     return this.activities.power(request.session!.user.id, id, 'agent_restart');
+  }
+
+  /**
+   * Aggiorna agent (#50): admins only, one adopted, online device with an older agent that can update itself;
+   * succeeded from the new agent process, which must announce the package's version.
+   */
+  @Roles('admin')
+  @Post('devices/:id/agent-update')
+  @HttpCode(202)
+  agentUpdate(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ActivityRef> {
+    return this.activities.bulk(request.session!.user.id, {
+      type: 'agent_update',
+      deviceIds: [id],
+    });
+  }
+
+  /** The agent version Aggiorna agent installs: the package the manager serves now. */
+  @Get('agent-package')
+  async agentPackage(): Promise<AgentPackage> {
+    const pkg = await this.activities.agentPackage();
+    if (!pkg) {
+      throw new NotFoundException(
+        'Pacchetto dell’agent non disponibile sul server.',
+      );
+    }
+    return pkg;
   }
 
   /** Aggiorna inventario: one adopted, online device; succeeded once the agent sent a new snapshot. */

@@ -83,7 +83,7 @@
       "properties": {
         "state": {},
         "phase": {
-          "description": "Adoption: preflight, accounts, cleanup (irreversible), reboot, verify. Configuration: apply, verify. Power: reboot, shutdown, restart (the agent service).",
+          "description": "Adoption: preflight, accounts, cleanup (irreversible), reboot, verify. Configuration: apply, verify. Power: reboot, shutdown, restart (the agent service). Agent update: preflight, download, verify (hash and DEB metadata), install (APT, then the restart).",
           "enum": [
             "preflight",
             "accounts",
@@ -91,6 +91,8 @@
             "reboot",
             "shutdown",
             "restart",
+            "download",
+            "install",
             "apply",
             "verify"
           ]
@@ -108,7 +110,7 @@
           "required": ["code", "message"],
           "properties": {
             "code": {
-              "description": "busy: refused without starting anything (an incompatible command runs, or too many final results wait for the manager's result.ack).",
+              "description": "busy: refused without starting anything (an incompatible command runs, or too many final results wait for the manager's result.ack). Agent update: download (package not received), integrity (SHA-256 or DEB metadata differ from the request: nothing installed), install (APT failed or the new version did not start).",
               "enum": [
                 "invalid",
                 "already_adopted",
@@ -118,7 +120,10 @@
                 "interrupted",
                 "apply",
                 "verify",
-                "busy"
+                "busy",
+                "download",
+                "integrity",
+                "install"
               ]
             },
             "message": { "type": "string", "minLength": 1, "maxLength": 500 }
