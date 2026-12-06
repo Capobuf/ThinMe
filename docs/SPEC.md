@@ -1691,6 +1691,8 @@ Stato: decisioni funzionali consolidate (03/12/2026), stack approvato (§09). **
 
 ### 07.7 — Logging centralizzato e debug live (baseline)
 
+- **Prima versione (#41), su richiesta**: comando `logs.read` (capability `logs_read`, admin/tecnico, Activity/Target come gli altri comandi senza configurazione). L'agent legge `journalctl --unit=thinme-agent.service --output=json -n 100` (timeout 5 s, output limitato prima del parsing) ed esporta solo i messaggi noti del proprio processo e quelli di systemd sull'unità, scartando quelli con parole o stringhe da segreto e i caratteri di controllo (fail-closed), entro 32 KiB; li invia con `status.logs` legato al `commandId`. Il server conserva solo l'ultimo snapshot per device (`DeviceLogs`), accettato solo per una richiesta `logs.read` di quel device e mai sostituito dalla risposta a una richiesta più vecchia; lo restituisce solo ad admin e tecnico (`GET /devices/:id/logs`), mai in eventi SSE, audit o log del server. Storico, live, livelli e debug restano #42/#43.
+
 - **Ambito**: log per device, livello, modulo, timestamp, correlation/job ID.
   - Agent, sessione, adozione, configurazione, rete, RDP, pacchetti, Chrome/GNOME, storage/USB, supporto, power.
   - Journal e stdout/stderr dei processi gestiti, non l'intero journal.

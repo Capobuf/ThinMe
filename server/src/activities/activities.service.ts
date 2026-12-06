@@ -70,6 +70,7 @@ const POWER = {
     message: 'inventory.refresh',
     name: 'l’aggiornamento dell’inventario',
   },
+  logs_read: { message: 'logs.read', name: 'la lettura dei log' },
 } as const;
 type PowerType = keyof typeof POWER;
 const isPower = (type: ActivityType): type is PowerType => type in POWER;
@@ -274,7 +275,7 @@ export class ActivitiesService
   }
 
   /**
-   * Riavvia, Spegni, Riavvia agent, Aggiorna inventario (SPEC 12.6): only an adopted, online device whose agent
+   * Riavvia, Spegni, Riavvia agent, Aggiorna inventario, Aggiorna log (SPEC 12.6): only an adopted, online device whose agent
    * can do it, with no command in progress. The configuration revisions and the lifecycle stay as they are.
    */
   power(

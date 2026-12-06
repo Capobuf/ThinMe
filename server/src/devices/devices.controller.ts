@@ -33,6 +33,7 @@ import { ConsoleEvents } from '../events.js';
 import { AdoptDeviceDto, EnrollDto, UpdateDeviceDto } from './devices.dto.js';
 import { DevicesService } from './devices.service.js';
 import {
+  DeviceLogsSummary,
   DeviceSummary,
   EnrollmentCommand,
   EnrollmentCredentials,
@@ -150,6 +151,24 @@ export class DevicesController {
       id,
       'inventory_refresh',
     );
+  }
+
+  /** Aggiorna log: one adopted, online device; succeeded once the agent sent the snapshot for this request. */
+  @Roles('admin', 'technician')
+  @Post('devices/:id/logs-read')
+  @HttpCode(202)
+  logsRead(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ActivityRef> {
+    return this.activities.power(request.session!.user.id, id, 'logs_read');
+  }
+
+  /** Log: diagnostic content, for admins and technicians only (viewers never read it). */
+  @Roles('admin', 'technician')
+  @Get('devices/:id/logs')
+  logs(@Param('id', ParseUUIDPipe) id: string): Promise<DeviceLogsSummary> {
+    return this.devices.logs(id);
   }
 
   /**

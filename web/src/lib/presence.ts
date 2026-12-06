@@ -161,6 +161,7 @@ export const ACTIVITY_TYPE: Record<ActivityType, string> = {
   assist_open: 'Apertura assistenza',
   assist_close: 'Chiusura assistenza',
   inventory_refresh: 'Aggiornamento inventario',
+  logs_read: 'Lettura log',
 };
 
 export const TARGET_STATE: Record<TargetState, string> = {

@@ -11,7 +11,8 @@
         "status.hello",
         "status.offline",
         "status.rdp",
-        "status.inventory"
+        "status.inventory",
+        "status.logs"
       ]
     },
     "timestamp": { "type": "string", "format": "date-time" },
@@ -33,6 +34,10 @@
     {
       "if": { "properties": { "type": { "const": "status.inventory" } } },
       "then": { "properties": { "payload": { "$ref": "#/$defs/inventory" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "status.logs" } } },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/logs" } } }
     }
   ],
   "$defs": {
@@ -94,6 +99,51 @@
       "properties": {
         "sessionId": { "type": "string", "format": "uuid" }
       }
+    },
+    "logs": {
+      "description": "Answer to logs.read, never retained: the latest events of the thinme-agent.service journal (at most 100), only known technical events of the agent and of systemd, redacted on the device. The entries fit in 32 KiB of JSON.",
+      "type": "object",
+      "required": ["commandId", "entries", "truncated", "omitted"],
+      "properties": {
+        "commandId": {
+          "description": "The logs.read this answers: the server keeps the snapshot only for that device's request.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "entries": {
+          "description": "Newest first.",
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/logEntry" }
+        },
+        "truncated": {
+          "description": "Older events left out to stay within 32 KiB.",
+          "type": "boolean"
+        },
+        "omitted": {
+          "description": "Events of the window not exported: another source, or a message that could not be sanitized.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": false
+    },
+    "logEntry": {
+      "type": "object",
+      "required": ["time", "source", "message"],
+      "properties": {
+        "time": { "type": "string", "format": "date-time" },
+        "source": { "enum": ["thinme-agent", "systemd"] },
+        "priority": {
+          "description": "Syslog priority recorded by journald: 0 emergency … 7 debug.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
+        },
+        "message": { "type": "string", "minLength": 1, "maxLength": 512 }
+      },
+      "additionalProperties": false
     },
     "rdp": {
       "description": "State of the operativo's RDP session, from evidence: the systemd user unit, the client's TCP connection to the server, the file Remmina writes after a login, FreeRDP's error codes in the journal. Sent at every connection and on every change, never retained.",

@@ -118,7 +118,7 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 	if err := checkHost(); err != nil {
 		logger.Printf("adoption not available: %v", err)
 	} else {
-		capabilities = append(capabilities, "adoption", "desktop", "reboot", "shutdown", "agent_restart")
+		capabilities = append(capabilities, "adoption", "desktop", "reboot", "shutdown", "agent_restart", "logs_read")
 		go d.watchRDP(ctx)
 		if err := checkTools(assistTools); err != nil {
 			logger.Printf("remote assistance not available: %v", err)

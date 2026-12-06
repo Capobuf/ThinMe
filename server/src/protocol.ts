@@ -2,7 +2,11 @@ import { createRequire } from 'node:module';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import type { ConfigValues } from './config/config-schema.js';
-import type { Inventory, RdpStatus } from './devices/devices.types.js';
+import type {
+  Inventory,
+  RdpStatus,
+  StatusLogs,
+} from './devices/devices.types.js';
 
 type Envelope<Type extends string, Payload> = {
   schemaVersion: 1;
@@ -33,7 +37,8 @@ export type StatusMessage =
     >
   | Envelope<'status.offline', { sessionId: string }>
   | Envelope<'status.rdp', RdpStatus>
-  | Envelope<'status.inventory', Inventory>;
+  | Envelope<'status.inventory', Inventory>
+  | Envelope<'status.logs', StatusLogs>;
 
 /** Password hashes of the local accounts, crypt(3) SHA-512. */
 export type Credentials = {
@@ -51,13 +56,14 @@ export type CommandMessage =
       'device.adopt' | 'config.apply',
       { config: ConfigValues; credentials?: Credentials }
     > & { revision: number })
-  // Power commands, assistance and inventory carry no configuration revision.
+  // Power commands, assistance, inventory and logs carry no configuration revision.
   | (Command<
       | 'device.reboot'
       | 'device.shutdown'
       | 'agent.restart'
       | 'assist.close'
-      | 'inventory.refresh',
+      | 'inventory.refresh'
+      | 'logs.read',
       Record<string, never>
     > & { revision?: never })
   | (Command<

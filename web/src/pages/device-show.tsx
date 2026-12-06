@@ -75,6 +75,7 @@ import type {
 import { useLiveDevices } from '../hooks/use-live-devices';
 import type { Identity } from '../providers';
 import { ActivityTable, TargetStatus } from './activities';
+import { DeviceLogs } from './device-logs';
 import { DateTime, LastSeen, PresenceLabel, StaleNotice } from './devices';
 
 const CAPABILITIES: Record<string, string> = {
@@ -85,6 +86,7 @@ const CAPABILITIES: Record<string, string> = {
   agent_restart: 'Riavvio dell’agent',
   assist: 'Assistenza remota',
   inventory_refresh: 'Inventario',
+  logs_read: 'Log',
 };
 
 type Power = 'reboot' | 'shutdown' | 'agent_restart';
@@ -149,7 +151,14 @@ const CONFIGURED: Enrollment[] = [
   'failed',
 ];
 
-const TABS = ['summary', 'hardware', 'software', 'configuration', 'activities'];
+const TABS = [
+  'summary',
+  'hardware',
+  'software',
+  'configuration',
+  'activities',
+  'logs',
+];
 
 function Item({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -190,8 +199,13 @@ export function DeviceShow() {
   // A pushed entry per tab, so Back returns to the previous tab; an unknown or unavailable tab shows the summary.
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab') ?? 'summary';
+  // Logs: diagnostic content for admins and technicians, from agents that can read them.
+  const logs =
+    !!powerAccess?.can && !!device?.capabilities.includes('logs_read');
   const tab =
-    TABS.includes(requested) && (requested !== 'configuration' || configured)
+    TABS.includes(requested) &&
+    (requested !== 'configuration' || configured) &&
+    (requested !== 'logs' || logs)
       ? requested
       : 'summary';
 
@@ -337,6 +351,7 @@ export function DeviceShow() {
                 <TabsTrigger value="configuration">Configurazione</TabsTrigger>
               )}
               <TabsTrigger value="activities">Attività</TabsTrigger>
+              {logs && <TabsTrigger value="logs">Log</TabsTrigger>}
             </TabsList>
             <TabsContent value="summary" className="mt-2">
               <Summary device={device} />
@@ -361,6 +376,11 @@ export function DeviceShow() {
             <TabsContent value="activities" className="mt-2">
               <ActivityTable deviceId={device.id} />
             </TabsContent>
+            {logs && (
+              <TabsContent value="logs" className="mt-2">
+                <DeviceLogs device={device} />
+              </TabsContent>
+            )}
           </Tabs>
           {adopting && (
             <AdoptDialog
