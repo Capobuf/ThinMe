@@ -149,6 +149,9 @@ http.interceptors.response.use(undefined, (error) => {
 export const dataProvider = simpleRest('/api', http);
 
 const TRANSLATIONS: Record<string, string> = {
+  'actions.show': 'Dettaglio',
+  'actions.edit': 'Modifica',
+  'actions.create': 'Nuovo',
   'buttons.create': 'Nuovo',
   'buttons.save': 'Salva',
   'buttons.cancel': 'Annulla',

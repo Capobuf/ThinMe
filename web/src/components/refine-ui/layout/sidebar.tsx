@@ -1,20 +1,18 @@
-import React from 'react';
 import {
   CanAccess,
   useMenu,
-  useLink,
+  useOne,
   useRefineOptions,
   type TreeMenuItem,
 } from '@refinedev/core';
+import { ChevronRight } from 'lucide-react';
+import { Link } from 'react-router';
+import { UserMenu } from '@/components/refine-ui/layout/user-menu';
 import {
-  SidebarRail as ShadcnSidebarRail,
-  Sidebar as ShadcnSidebar,
-  SidebarContent as ShadcnSidebarContent,
-  SidebarHeader as ShadcnSidebarHeader,
-  SidebarFooter as ShadcnSidebarFooter,
-  useSidebar as useShadcnSidebar,
-  SidebarTrigger as ShadcnSidebarTrigger,
-} from '@/components/ui/sidebar';
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,377 +20,187 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
-import { Button } from '@/components/ui/button';
-import { UserMenu } from '@/components/refine-ui/layout/user-menu';
-import { ChevronRight, ListIcon } from 'lucide-react';
-import { cn } from '@/lib/utils';
+  Sidebar as ShadcnSidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
+  SidebarRail,
+  useSidebar,
+} from '@/components/ui/sidebar';
+import type { GeneralSettings } from '../../../../../server/src/settings/settings.types';
 
+/** Refine block, rebuilt on the shadcn sidebar: brand, resource groups (meta.group), user menu at the bottom. */
 export function Sidebar() {
-  const { open } = useShadcnSidebar();
   const { menuItems, selectedKey } = useMenu();
 
   return (
-    <ShadcnSidebar collapsible="icon" className={cn('border-none')}>
-      <ShadcnSidebarRail />
-      <SidebarHeader />
-      <ShadcnSidebarContent
-        className={cn(
-          'transition-discrete',
-          'duration-200',
-          'flex',
-          'flex-col',
-          'gap-2',
-          'pt-2',
-          'pb-2',
-          'border-r',
-          'border-border',
-          {
-            'px-3': open,
-            'px-1': !open,
-          },
+    <ShadcnSidebar collapsible="icon">
+      <SidebarHeader className="h-14 justify-center border-b">
+        <Brand />
+      </SidebarHeader>
+      <SidebarContent className="gap-0 py-2">
+        {menuItems.map((item) =>
+          item.meta?.group ? (
+            <SidebarGroup key={item.key}>
+              <SidebarGroupLabel>{label(item)}</SidebarGroupLabel>
+              <SidebarMenu>
+                {item.children.map((child) => (
+                  <MenuEntry
+                    key={child.key}
+                    item={child}
+                    selectedKey={selectedKey}
+                  />
+                ))}
+              </SidebarMenu>
+            </SidebarGroup>
+          ) : (
+            <SidebarGroup key={item.key}>
+              <SidebarMenu>
+                <MenuEntry item={item} selectedKey={selectedKey} />
+              </SidebarMenu>
+            </SidebarGroup>
+          ),
         )}
-      >
-        {menuItems.map((item: TreeMenuItem) => (
-          <SidebarItem
-            key={item.key || item.name}
-            item={item}
-            selectedKey={selectedKey}
-          />
-        ))}
-      </ShadcnSidebarContent>
-      <ShadcnSidebarFooter className={cn('border-r', 'border-border')}>
+      </SidebarContent>
+      <SidebarFooter className="border-t">
         <UserMenu />
-      </ShadcnSidebarFooter>
+      </SidebarFooter>
+      <SidebarRail />
     </ShadcnSidebar>
   );
 }
 
-type MenuItemProps = {
-  item: TreeMenuItem;
-  selectedKey?: string;
-};
-
-function SidebarItem({ item, selectedKey }: MenuItemProps) {
-  const { open } = useShadcnSidebar();
-
-  if (item.meta?.group) {
-    return <SidebarItemGroup item={item} selectedKey={selectedKey} />;
-  }
-
-  if (item.children && item.children.length > 0) {
-    if (open) {
-      return <SidebarItemCollapsible item={item} selectedKey={selectedKey} />;
-    }
-    return <SidebarItemDropdown item={item} selectedKey={selectedKey} />;
-  }
-
-  return <SidebarItemLink item={item} selectedKey={selectedKey} />;
-}
-
-function SidebarItemGroup({ item, selectedKey }: MenuItemProps) {
-  const { children } = item;
-  const { open } = useShadcnSidebar();
-
-  return (
-    <div className={cn('border-t', 'border-sidebar-border', 'pt-4')}>
-      <span
-        className={cn(
-          'ml-3',
-          'block',
-          'text-xs',
-          'font-semibold',
-          'uppercase',
-          'text-muted-foreground',
-          'transition-all',
-          'duration-200',
-          {
-            'h-8': open,
-            'h-0': !open,
-            'opacity-0': !open,
-            'opacity-100': open,
-            'pointer-events-none': !open,
-            'pointer-events-auto': open,
-          },
-        )}
-      >
-        {getDisplayName(item)}
-      </span>
-      {children && children.length > 0 && (
-        <div className={cn('flex', 'flex-col')}>
-          {children.map((child: TreeMenuItem) => (
-            <SidebarItem
-              key={child.key || child.name}
-              item={child}
-              selectedKey={selectedKey}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function SidebarItemCollapsible({ item, selectedKey }: MenuItemProps) {
-  const { name, children } = item;
-
-  const chevronIcon = (
-    <ChevronRight
-      className={cn(
-        'h-4',
-        'w-4',
-        'shrink-0',
-        'text-muted-foreground',
-        'transition-transform',
-        'duration-200',
-        'group-data-[state=open]:rotate-90',
-      )}
-    />
-  );
-
-  return (
-    <Collapsible key={`collapsible-${name}`} className={cn('w-full', 'group')}>
-      <CollapsibleTrigger asChild>
-        <SidebarButton item={item} rightIcon={chevronIcon} />
-      </CollapsibleTrigger>
-      <CollapsibleContent className={cn('ml-6', 'flex', 'flex-col', 'gap-2')}>
-        {children?.map((child: TreeMenuItem) => (
-          <SidebarItem
-            key={child.key || child.name}
-            item={child}
-            selectedKey={selectedKey}
-          />
-        ))}
-      </CollapsibleContent>
-    </Collapsible>
-  );
-}
-
-function SidebarItemDropdown({ item, selectedKey }: MenuItemProps) {
-  const { children } = item;
-  const Link = useLink();
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <SidebarButton item={item} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="right" align="start">
-        {children?.map((child: TreeMenuItem) => {
-          const { key: childKey } = child;
-          const isSelected = childKey === selectedKey;
-
-          return (
-            <CanAccess
-              key={childKey || child.name}
-              resource={child.name}
-              action="list"
-            >
-              <DropdownMenuItem asChild>
-                <Link
-                  to={child.route || ''}
-                  className={cn('flex w-full items-center gap-2', {
-                    'bg-accent text-accent-foreground': isSelected,
-                  })}
-                >
-                  <ItemIcon
-                    icon={child.meta?.icon ?? child.icon}
-                    isSelected={isSelected}
-                  />
-                  <span>{getDisplayName(child)}</span>
-                </Link>
-              </DropdownMenuItem>
-            </CanAccess>
-          );
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-function SidebarItemLink({ item, selectedKey }: MenuItemProps) {
-  const isSelected = item.key === selectedKey;
-
-  // Hide what the role cannot open (accessControlProvider); the server enforces it anyway.
-  return (
-    <CanAccess resource={item.name} action="list">
-      <SidebarButton item={item} isSelected={isSelected} asLink={true} />
-    </CanAccess>
-  );
-}
-
-function SidebarHeader() {
+function Brand() {
   const { title } = useRefineOptions();
-  const { open, isMobile } = useShadcnSidebar();
+  // Same query as Impostazioni › Generali, so a rename shows here at once.
+  const { result: settings } = useOne<GeneralSettings>({
+    resource: 'settings',
+    id: 'general',
+  });
 
-  // Collapsed to icons: the trigger takes the title's place, so the sidebar can be reopened.
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton size="lg" asChild className="hover:bg-transparent">
+          <Link to="/">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground [&>svg]:size-4">
+              {title.icon}
+            </span>
+            <span className="grid flex-1 leading-tight">
+              <span className="truncate font-semibold">{title.text}</span>
+              {settings?.companyName && (
+                <span className="truncate text-xs text-muted-foreground">
+                  {settings.companyName}
+                </span>
+              )}
+            </span>
+          </Link>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
+type EntryProps = { item: TreeMenuItem; selectedKey?: string };
+
+function MenuEntry({ item, selectedKey }: EntryProps) {
+  const { open, isMobile } = useSidebar();
+
+  if (item.children.length === 0) {
+    // Hide what the role cannot open (accessControlProvider); the server enforces it anyway.
+    return (
+      <CanAccess resource={item.name} action="list">
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            asChild
+            isActive={item.key === selectedKey}
+            tooltip={label(item)}
+          >
+            <Link to={item.route ?? ''}>
+              {item.meta?.icon}
+              <span>{label(item)}</span>
+            </Link>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </CanAccess>
+    );
+  }
+
+  const childSelected = item.children.some((c) => c.key === selectedKey);
+
+  // Collapsed to icons there is no room for sub-items: they open in a menu beside the icon.
   if (!open && !isMobile) {
     return (
-      <ShadcnSidebarHeader
-        className={cn(
-          'h-16',
-          'border-b',
-          'border-border',
-          'items-center',
-          'justify-center',
-        )}
-      >
-        <ShadcnSidebarTrigger className="text-muted-foreground" />
-      </ShadcnSidebarHeader>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <SidebarMenuButton isActive={childSelected} tooltip={label(item)}>
+              {item.meta?.icon}
+              <span>{label(item)}</span>
+            </SidebarMenuButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="right" align="start" className="min-w-40">
+            {item.children.map((child) => (
+              <CanAccess key={child.key} resource={child.name} action="list">
+                <DropdownMenuItem asChild>
+                  <Link to={child.route ?? ''}>{label(child)}</Link>
+                </DropdownMenuItem>
+              </CanAccess>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
     );
   }
 
   return (
-    <ShadcnSidebarHeader
-      className={cn(
-        'p-0',
-        'h-16',
-        'border-b',
-        'border-border',
-        'flex-row',
-        'items-center',
-        'justify-between',
-        'overflow-hidden',
-      )}
+    <Collapsible
+      asChild
+      defaultOpen={childSelected}
+      className="group/collapsible"
     >
-      <div
-        className={cn(
-          'whitespace-nowrap',
-          'flex',
-          'flex-row',
-          'h-full',
-          'items-center',
-          'justify-start',
-          'gap-2',
-          'transition-discrete',
-          'duration-200',
-          {
-            'pl-3': !open,
-            'pl-5': open,
-          },
-        )}
-      >
-        <div>{title.icon}</div>
-        <h2
-          className={cn(
-            'text-sm',
-            'font-bold',
-            'transition-opacity',
-            'duration-200',
-            {
-              'opacity-0': !open,
-              'opacity-100': open,
-            },
-          )}
-        >
-          {title.text}
-        </h2>
-      </div>
-
-      <ShadcnSidebarTrigger
-        className={cn('text-muted-foreground', 'mr-1.5', {
-          'opacity-0': !open,
-          'opacity-100': open || isMobile,
-          'pointer-events-auto': open || isMobile,
-          'pointer-events-none': !open && !isMobile,
-        })}
-      />
-    </ShadcnSidebarHeader>
+      <SidebarMenuItem>
+        <CollapsibleTrigger asChild>
+          <SidebarMenuButton tooltip={label(item)}>
+            {item.meta?.icon}
+            <span>{label(item)}</span>
+            <ChevronRight
+              aria-hidden
+              className="ml-auto text-muted-foreground transition-transform duration-control group-data-[state=open]/collapsible:rotate-90"
+            />
+          </SidebarMenuButton>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <SidebarMenuSub>
+            {item.children.map((child) => (
+              <CanAccess key={child.key} resource={child.name} action="list">
+                <SidebarMenuSubItem>
+                  <SidebarMenuSubButton
+                    asChild
+                    isActive={child.key === selectedKey}
+                  >
+                    <Link to={child.route ?? ''}>{label(child)}</Link>
+                  </SidebarMenuSubButton>
+                </SidebarMenuSubItem>
+              </CanAccess>
+            ))}
+          </SidebarMenuSub>
+        </CollapsibleContent>
+      </SidebarMenuItem>
+    </Collapsible>
   );
 }
 
-function getDisplayName(item: TreeMenuItem) {
-  return item.meta?.label ?? item.label ?? item.name;
-}
-
-type IconProps = {
-  icon: React.ReactNode;
-  isSelected?: boolean;
-};
-
-function ItemIcon({ icon, isSelected }: IconProps) {
-  return (
-    <div
-      className={cn('w-4', {
-        'text-muted-foreground': !isSelected,
-        'text-sidebar-primary-foreground': isSelected,
-      })}
-    >
-      {icon ?? <ListIcon />}
-    </div>
-  );
-}
-
-type SidebarButtonProps = React.ComponentProps<typeof Button> & {
-  item: TreeMenuItem;
-  isSelected?: boolean;
-  rightIcon?: React.ReactNode;
-  asLink?: boolean;
-  onClick?: () => void;
-};
-
-function SidebarButton({
-  item,
-  isSelected = false,
-  rightIcon,
-  asLink = false,
-  className,
-  onClick,
-  ...props
-}: SidebarButtonProps) {
-  const Link = useLink();
-
-  const buttonContent = (
-    <>
-      <ItemIcon icon={item.meta?.icon ?? item.icon} isSelected={isSelected} />
-      <span
-        className={cn('tracking-[-0.00875rem]', {
-          'flex-1': rightIcon,
-          'text-left': rightIcon,
-          'line-clamp-1': !rightIcon,
-          truncate: !rightIcon,
-          'font-normal': !isSelected,
-          'font-semibold': isSelected,
-          'text-sidebar-primary-foreground': isSelected,
-          'text-foreground': !isSelected,
-        })}
-      >
-        {getDisplayName(item)}
-      </span>
-      {rightIcon}
-    </>
-  );
-
-  return (
-    <Button
-      asChild={!!(asLink && item.route)}
-      variant="ghost"
-      size="lg"
-      className={cn(
-        'flex w-full items-center justify-start gap-2 py-2 !px-3 text-sm',
-        {
-          'bg-sidebar-primary': isSelected,
-          'hover:!bg-sidebar-primary/90': isSelected,
-          'text-sidebar-primary-foreground': isSelected,
-          'hover:text-sidebar-primary-foreground': isSelected,
-        },
-        className,
-      )}
-      onClick={onClick}
-      {...props}
-    >
-      {asLink && item.route ? (
-        <Link to={item.route} className={cn('flex w-full items-center gap-2')}>
-          {buttonContent}
-        </Link>
-      ) : (
-        buttonContent
-      )}
-    </Button>
-  );
+function label(item: TreeMenuItem): string {
+  return String(item.meta?.label ?? item.label ?? item.name);
 }
 
 Sidebar.displayName = 'Sidebar';

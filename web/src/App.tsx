@@ -45,33 +45,63 @@ export default function App() {
           routerProvider={routerProvider}
           notificationProvider={useNotificationProvider}
           i18nProvider={i18nProvider}
+          // Resources with meta.group are the sidebar sections (UI.md §3.1).
           resources={[
+            { name: 'operations', meta: { label: 'Operatività', group: true } },
             {
               name: 'overview',
               list: '/',
-              meta: { label: 'Panoramica', icon: <LayoutDashboard /> },
+              meta: {
+                parent: 'operations',
+                label: 'Panoramica',
+                icon: <LayoutDashboard />,
+              },
             },
             {
               name: 'devices',
               list: '/devices',
               show: '/devices/:id',
-              meta: { label: 'Dispositivi', icon: <Monitor /> },
+              meta: {
+                parent: 'operations',
+                label: 'Dispositivi',
+                icon: <Monitor />,
+              },
+            },
+            {
+              name: 'activities',
+              list: '/activities',
+              meta: {
+                parent: 'operations',
+                label: 'Attività',
+                icon: <History />,
+              },
+            },
+            {
+              name: 'configuration',
+              meta: { label: 'Configurazione', group: true },
             },
             {
               name: 'profiles',
               list: '/profiles',
               create: '/profiles/new',
               edit: '/profiles/:id',
-              meta: { label: 'Profili', icon: <SlidersHorizontal /> },
+              meta: {
+                parent: 'configuration',
+                label: 'Profili',
+                icon: <SlidersHorizontal />,
+              },
             },
             {
-              name: 'activities',
-              list: '/activities',
-              meta: { label: 'Attività', icon: <History /> },
+              name: 'administration',
+              meta: { label: 'Amministrazione', group: true },
             },
             {
               name: 'settings-menu',
-              meta: { label: 'Impostazioni', icon: <Settings /> },
+              meta: {
+                parent: 'administration',
+                label: 'Impostazioni',
+                icon: <Settings />,
+              },
             },
             {
               name: 'settings',

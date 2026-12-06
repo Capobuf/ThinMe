@@ -36,6 +36,7 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
+  --color-workspace: var(--workspace);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -45,37 +46,75 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* Motion (UI.md §4.10): primitives use these, pages never set their own durations or curves. */
+@theme {
+  --default-transition-duration: 120ms;
+  --default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-duration-fast: 120ms; /* hover, focus, active */
+  --transition-duration-control: 150ms; /* switch, checkbox, chevron, menus, dialog exit */
+  --transition-duration-normal: 180ms; /* tabs, expand, toast, sheet exit */
+  --transition-duration-dialog: 200ms;
+  --transition-duration-panel: 240ms; /* sheet, sidebar */
+  --ease-enter: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-move: cubic-bezier(0.4, 0, 0.2, 1);
+  --animate-expand: expand var(--transition-duration-normal) var(--ease-enter);
+  --animate-collapse: collapse var(--transition-duration-control)
+    var(--ease-exit);
+
+  @keyframes expand {
+    from {
+      height: 0;
+      opacity: 0;
+    }
+    to {
+      height: var(--radix-collapsible-content-height);
+    }
+  }
+  @keyframes collapse {
+    from {
+      height: var(--radix-collapsible-content-height);
+    }
+    to {
+      height: 0;
+      opacity: 0;
+    }
+  }
+}
+
 :root {
+  /* Light palette (UI.md §2.3): grey workspace, white panels, thin cool borders. */
+  --workspace: oklch(0.969 0.003 264.5);
   --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  --foreground: oklch(0.21 0.006 285.9);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.21 0.006 285.9);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
+  --popover-foreground: oklch(0.21 0.006 285.9);
   /* ThinMe accent (UI.md §2.1): indigo, the only colour besides the semantic states. */
   --primary: oklch(0.511 0.262 276.966);
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.955 0.004 264.5);
+  --secondary-foreground: oklch(0.21 0.006 285.9);
+  --muted: oklch(0.955 0.004 264.5);
+  --muted-foreground: oklch(0.517 0.014 264.4);
+  --accent: oklch(0.955 0.004 264.5);
+  --accent-foreground: oklch(0.21 0.006 285.9);
   --destructive: oklch(0.577 0.245 27.325);
   --success: oklch(0.527 0.154 150.069);
   --warning: oklch(0.555 0.163 48.998);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --border: oklch(0.919 0.006 264.5);
+  --input: oklch(0.89 0.008 264.5);
+  --ring: oklch(0.585 0.233 277.117);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar: oklch(1 0 0);
+  --sidebar-foreground: oklch(0.21 0.006 285.9);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
 }
 
 @layer base {
@@ -87,5 +126,17 @@
   }
   html {
     @apply font-sans;
+  }
+}
+
+/* Reduced motion: final state at once, everywhere; spinners and skeletons stay still. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

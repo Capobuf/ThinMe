@@ -384,7 +384,7 @@ export function ConfigFields({
                 key={key}
                 value={key}
                 data-invalid={invalid.has(key) || undefined}
-                className="px-2.5 py-1.5 group-data-vertical/tabs:justify-between data-active:bg-muted group-data-[variant=default]/tabs-list:data-active:shadow-none data-[invalid=true]:text-destructive"
+                className="px-2.5 py-1.5 group-data-vertical/tabs:justify-between data-[invalid=true]:text-destructive"
               >
                 {CATEGORIES[key]}
                 {invalid.has(key) ? (
@@ -457,7 +457,7 @@ export function EditorActions({
   children: ReactNode;
 }) {
   return (
-    <div className="sticky bottom-0 z-10 -mx-4 flex items-center justify-end gap-2 border-t bg-background px-4 py-3 lg:-mx-6 lg:px-6">
+    <div className="sticky bottom-0 z-10 -mx-4 flex items-center justify-end gap-2 border-t bg-workspace px-4 py-3 lg:-mx-6 lg:px-6">
       <div className="mr-auto text-sm">
         {error ? (
           <SaveError error={error} />

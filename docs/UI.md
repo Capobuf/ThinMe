@@ -54,7 +54,7 @@ I cataloghi cambiano; gli ID sono riferimenti da verificare nelle preview pubbli
 
 | Token | Uso | Valore |
 |---|---|---|
-| `background`, `foreground` | superfici chiare, testo | workspace neutro leggermente grigio, pannelli bianchi, testo scuro |
+| `workspace`, `background`, `foreground` | area di lavoro, superfici, testo | **#80**: `workspace` grigio neutro (#F4F5F7) sotto pagine e pannelli; `background`/`card`/`popover` bianchi; testo scuro |
 | `muted`, `muted-foreground` | superfici secondarie, metadata | default shadcn `neutral` |
 | `border`, `input` | bordi sottili, campi | default shadcn `neutral` |
 | `ring` | focus visibile | default shadcn `neutral` |
@@ -121,6 +121,7 @@ Token in un unico file CSS di ingresso, `web/src/index.css`, generato in TM-01 d
 - Evolvere Layout, Sidebar, Header e ListView del registry Refine già adattati. Sidebar richiudibile, brand ThinMe in alto, gruppi Operatività (Panoramica, Dispositivi, Attività), Configurazione (Profili), Amministrazione (Impostazioni), account in fondo. Solo route realmente disponibili e autorizzate.
 - Header desktop e mobile con breadcrumb contestuale e toggle se utile; niente seconda navigazione, ricerca globale o notifiche complesse non implementate. Titolo e azioni nel PageHeader senza duplicazione. Sfondo workspace distinto da pannelli, contenitore main w-full/min-w-0, senza max-w-7xl globale. Form semplici con limite locale.
 - Dispositivi a un click; back, deep link, filtri, gruppo e pagina conservati. Viewer su pagina dedicata.
+- **Implementato (#80)**: `Layout` (main fluido su `bg-workspace`, padding 16/24 px), `Header` 56 px con toggle sidebar e breadcrumb di Refine (`useBreadcrumb`, etichette `actions.*` in `providers.ts`), `Sidebar` sulle primitive shadcn: sezioni = risorse Refine con `meta.group` (Operatività, Configurazione, Amministrazione) e voci con `meta.parent`, selezione con tint indaco, nome azienda sotto il brand, menu utente in fondo, collassata a icone con tooltip.
 
 ### 3.2 Voci della sidebar (Proposta, 11.3)
 
@@ -256,6 +257,7 @@ Animare solo per dare continuità, feedback o chiarire un cambiamento di stato. 
 - Rispettare prefers-reduced-motion (motion-reduce): eliminare slide/scale/height animation e loop decorativi; stato finale immediato, focus e funzionalità invariati. Skeleton e spinner solo quando c'è attesa effettiva, con alternativa statica. Nessun pulsante ritardato da animazioni, nessuna perdita di focus/bozza o scroll.
 - Evitare animazioni al mount di ogni pagina, stagger di tutte le righe, rimbalzi, glow, confetti, parallax, animazione continua dello stato online, auto count-up, animazione o remount del viewer RDP. Non riavviare animazioni su refetch/SSE. Durate e easing non duplicati pagina per pagina.
 - Riferimenti: [Animated Tabs](https://shadcnstudio.com/docs/components/tabs), [reduced motion](https://motion.dev/docs/react-accessibility) (principio, non dipendenza).
+- **Implementato (#80)**: durate `duration-fast|control|normal|dialog|panel` e curve `ease-enter|exit|move` in `@theme` di `index.css`, transizione predefinita 120 ms; primitive (Button, Input, Select, Switch, Checkbox, Tabs, DropdownMenu, Tooltip, Dialog, Sheet, Collapsible, Sidebar) le usano direttamente. Tabs default con indicatore unico che scorre fra le schede. `prefers-reduced-motion`: regola globale in `index.css` che azzera animazioni e transizioni.
 
 ## 5 — Schermate (Proposta, 11.4–11.13)
 

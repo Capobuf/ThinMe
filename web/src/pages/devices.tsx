@@ -367,7 +367,7 @@ export function Devices() {
       />
       <StaleNotice live={live} />
       <div className="grid items-start gap-4 md:grid-cols-[14rem_minmax(0,1fr)]">
-        <aside className="rounded-md border p-2">
+        <aside className="rounded-xl border bg-card p-2 shadow-xs">
           {groupsQuery.query.isError ? (
             <div role="alert" className="p-2 text-sm">
               <p className="text-destructive">
