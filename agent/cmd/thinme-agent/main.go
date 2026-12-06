@@ -114,7 +114,7 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 	logger := d.logger
 	statusTopic := "thinme/v1/devices/" + d.id + "/status"
 	commandTopic := "thinme/v1/devices/" + d.id + "/command"
-	capabilities := []string{}
+	capabilities := []string{"inventory_refresh"}
 	if err := checkHost(); err != nil {
 		logger.Printf("adoption not available: %v", err)
 	} else {
@@ -166,6 +166,9 @@ func (d *device) run(ctx context.Context, broker *url.URL) {
 				}
 				logger.Print("connected")
 				d.publishRDP(ctx)
+				if err := d.publishInventory(ctx); err != nil {
+					logger.Printf("publish inventory: %v", err)
+				}
 				d.flush(ctx)
 			}()
 		},

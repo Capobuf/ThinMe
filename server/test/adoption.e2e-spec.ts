@@ -967,4 +967,115 @@ describe('adoption, commands and configuration push', () => {
       expect((await device(second.deviceId)).enrollment).toBe('adopted'),
     );
   });
+  it('keeps only the latest inventory and refreshes it on request, without touching configuration or identity', async () => {
+    await disconnect(agents.at(-1)!, second.deviceId);
+    // The previous test left its adoption unanswered.
+    await prisma.activityTarget.updateMany({
+      where: { deviceId: second.deviceId, state: 'dispatched' },
+      data: { state: 'expired' },
+    });
+    const before = await device(second.deviceId);
+    expect(before.inventory).toBeNull();
+    const agent = await connectAgent(second, {
+      capabilities: ['inventory_refresh'],
+      adopted: true,
+      appliedRevision: before.desiredRevision,
+    });
+    const inventory = {
+      vendor: 'LENOVO',
+      model: 'ThinkCentre M70q',
+      serial: null,
+      cpuModel: 'Intel(R) Core(TM) i3-10100T CPU @ 3.00GHz',
+      cpuCores: 4,
+      cpuThreads: 8,
+      memoryBytes: 8226963456,
+      kernel: '7.0.0-14-generic',
+      bootedAt: '2026-12-06T08:12:03Z',
+      rootFilesystem: { sizeBytes: 250059350016, availableBytes: 2e11 },
+      disks: [
+        {
+          name: 'nvme0n1',
+          model: null,
+          sizeBytes: 256060514304,
+          rotational: false,
+          transport: 'nvme',
+        },
+      ],
+      interfaces: [
+        {
+          name: 'enp1s0',
+          mac: '52:54:00:12:34:56',
+          state: 'up',
+          addresses: ['192.0.2.10/24'],
+        },
+      ],
+      gateway: '192.0.2.1',
+      dns: null,
+    };
+    const report = (payload: object) =>
+      agent.client.publishAsync(
+        topic(second.deviceId, 'status'),
+        envelope('status.inventory', { payload }),
+        { qos: 1 },
+      );
+    await report(inventory);
+    await vi.waitFor(async () =>
+      expect((await device(second.deviceId)).inventory).toEqual({
+        ...inventory,
+        receivedAt: expect.any(String),
+      }),
+    );
+    // Not a valid snapshot: the previous one stays.
+    await report({ ...inventory, serial: undefined, memoryBytes: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await device(second.deviceId)).inventory?.memoryBytes).toBe(
+      inventory.memoryBytes,
+    );
+
+    const refresh = (cookie = admin) =>
+      http()
+        .post(`/api/devices/${second.deviceId}/inventory-refresh`)
+        .set('Cookie', cookie);
+    const viewer = await login(app, 'viewer@example.test', password);
+    await refresh(viewer).expect(403);
+    const { activityId } = (await refresh().expect(202)).body as ActivityRef;
+    await vi.waitFor(() => expect(agent.commands).toHaveLength(1));
+    const [command] = agent.commands;
+    expect(validateCommandMessage(command), 'schema').toBe(true);
+    expect(command).toMatchObject({
+      type: 'inventory.refresh',
+      retained: false,
+      payload: {},
+    });
+    expect(command).not.toHaveProperty('revision');
+    await refresh().expect(409); // one command at a time
+    await agent.answer(command!.commandId, { state: 'accepted' });
+    await report({ ...inventory, memoryBytes: 16e9 });
+    await agent.answer(command!.commandId, { state: 'succeeded' });
+    await vi.waitFor(async () =>
+      expect(await target(activityId)).toMatchObject({
+        state: 'succeeded',
+        revision: null,
+      }),
+    );
+    const after = await device(second.deviceId);
+    expect(after.inventory).toMatchObject({ memoryBytes: 16e9, serial: null });
+    for (const key of [
+      'id',
+      'enrollment',
+      'hostname',
+      'groupId',
+      'profile',
+      'desiredRevision',
+      'appliedRevision',
+      'configError',
+    ] as const) {
+      expect(after[key], key).toEqual(before[key]);
+    }
+
+    // Offline: the last snapshot stays, and no refresh is queued.
+    await disconnect(agent, second.deviceId);
+    expect((await device(second.deviceId)).inventory).toEqual(after.inventory);
+    expect((await refresh().expect(409)).body.message).toMatch(/online/);
+  });
 });

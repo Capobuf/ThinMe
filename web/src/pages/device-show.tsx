@@ -7,7 +7,7 @@ import {
   useShow,
   useWarnAboutChange,
 } from '@refinedev/core';
-import { MonitorPlay, MoreHorizontal } from 'lucide-react';
+import { MonitorPlay, MoreHorizontal, RefreshCw } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { AdoptDialog } from '@/components/adopt-dialog';
@@ -39,6 +39,14 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Tooltip,
@@ -76,6 +84,7 @@ const CAPABILITIES: Record<string, string> = {
   shutdown: 'Spegnimento',
   agent_restart: 'Riavvio dell’agent',
   assist: 'Assistenza remota',
+  inventory_refresh: 'Inventario',
 };
 
 type Power = 'reboot' | 'shutdown' | 'agent_restart';
@@ -140,7 +149,7 @@ const CONFIGURED: Enrollment[] = [
   'failed',
 ];
 
-const TABS = ['summary', 'configuration', 'activities'];
+const TABS = ['summary', 'hardware', 'configuration', 'activities'];
 
 function Item({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -322,6 +331,7 @@ export function DeviceShow() {
           >
             <TabsList>
               <TabsTrigger value="summary">Riepilogo</TabsTrigger>
+              <TabsTrigger value="hardware">Hardware e rete</TabsTrigger>
               {configured && (
                 <TabsTrigger value="configuration">Configurazione</TabsTrigger>
               )}
@@ -329,6 +339,9 @@ export function DeviceShow() {
             </TabsList>
             <TabsContent value="summary" className="mt-2">
               <Summary device={device} />
+            </TabsContent>
+            <TabsContent value="hardware" className="mt-2">
+              <Inventory device={device} canRefresh={canPower} />
             </TabsContent>
             {configured && (
               <TabsContent value="configuration" className="mt-2">
@@ -618,6 +631,250 @@ function RdpSession({ device }: { device: DeviceSummary }) {
         <span className="text-muted-foreground">
           Avvii ripetuti del client dall’accesso: {rdp.restarts}
         </span>
+      )}
+    </div>
+  );
+}
+
+const size = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 });
+// Binary units, as Ubuntu's own tools (lsblk, free -h) show them.
+const gib = (bytes: number) => `${size.format(bytes / 2 ** 30)} GiB`;
+
+function duration(from: string, to: string): string {
+  const minutes = Math.max(
+    0,
+    Math.floor((Date.parse(to) - Date.parse(from)) / 60_000),
+  );
+  const [d, h, m] = [
+    Math.floor(minutes / 1440),
+    Math.floor(minutes / 60) % 24,
+    minutes % 60,
+  ];
+  return d > 0 ? `${d} g ${h} h` : h > 0 ? `${h} h ${m} min` : `${m} min`;
+}
+
+const INTERFACE_STATE: Record<string, string> = {
+  up: 'Attiva',
+  down: 'Non attiva',
+  dormant: 'In attesa',
+  lowerlayerdown: 'Non collegata',
+  unknown: 'Sconosciuto',
+};
+
+function NotDetected() {
+  return <span className="text-muted-foreground">Non rilevato</span>;
+}
+
+/**
+ * Hardware e rete (SPEC §07.3): the latest snapshot the agent sent, at connection or on Aggiorna inventario, with
+ * the time it arrived. Fields the device did not report stay "Non rilevato"; nothing is live or kept as history.
+ */
+function Inventory({
+  device,
+  canRefresh,
+}: {
+  device: DeviceSummary;
+  canRefresh: boolean;
+}) {
+  const { inventory: inv } = device;
+  const { mutate, mutation } = useCustomMutation<ActivityRef>();
+  const supported = device.capabilities.includes('inventory_refresh');
+  const online = device.presence === 'online';
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span className="text-muted-foreground">
+          {inv ? (
+            <>
+              Ultima rilevazione <DateTime value={inv.receivedAt} />
+              {!online && ' · dati non attuali: il dispositivo è offline'}
+            </>
+          ) : supported ? (
+            'Nessun inventario ricevuto.'
+          ) : (
+            'Nessun inventario: l’agent di questo dispositivo va aggiornato.'
+          )}
+        </span>
+        {canRefresh && supported && (
+          <Button
+            variant="outline"
+            disabled={!online || mutation.isPending}
+            title={online ? undefined : 'Il dispositivo è offline.'}
+            onClick={() =>
+              mutate({
+                url: `/api/devices/${device.id}/inventory-refresh`,
+                method: 'post',
+                values: {},
+                successNotification: {
+                  type: 'success',
+                  message: 'Aggiornamento dell’inventario richiesto',
+                  description: 'I dati si aggiornano quando l’agent risponde.',
+                },
+                errorNotification: (error?: HttpError) => ({
+                  type: 'error',
+                  message: 'Aggiornamento non avviato',
+                  description: error?.message,
+                }),
+              })
+            }
+          >
+            <RefreshCw aria-hidden />
+            Aggiorna inventario
+          </Button>
+        )}
+      </div>
+      {inv && (
+        <div className="grid items-start gap-4 xl:grid-cols-2">
+          <Card size="sm">
+            <CardHeader>
+              <CardTitle>Riepilogo</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2">
+                <Item label="CPU">
+                  {inv.cpuModel ?? <NotDetected />}
+                  {(inv.cpuCores ?? inv.cpuThreads) !== null && (
+                    <span className="text-muted-foreground">
+                      {' · '}
+                      {[
+                        inv.cpuCores !== null && `${inv.cpuCores} core`,
+                        inv.cpuThreads !== null && `${inv.cpuThreads} thread`,
+                      ]
+                        .filter(Boolean)
+                        .join(', ')}
+                    </span>
+                  )}
+                </Item>
+                <Item label="RAM">
+                  {inv.memoryBytes !== null ? (
+                    gib(inv.memoryBytes)
+                  ) : (
+                    <NotDetected />
+                  )}
+                </Item>
+                <Item label="Disco di sistema">
+                  {inv.rootFilesystem ? (
+                    `${gib(inv.rootFilesystem.availableBytes)} liberi su ${gib(inv.rootFilesystem.sizeBytes)}`
+                  ) : (
+                    <NotDetected />
+                  )}
+                </Item>
+                <Item label="Dischi">
+                  {inv.disks === null ? (
+                    <NotDetected />
+                  ) : inv.disks.length === 0 ? (
+                    'Nessuno'
+                  ) : (
+                    <ul>
+                      {inv.disks.map((disk) => (
+                        <li key={disk.name}>
+                          {disk.name} · {gib(disk.sizeBytes)}
+                          <span className="text-muted-foreground">
+                            {[
+                              disk.model,
+                              disk.rotational === null
+                                ? null
+                                : disk.rotational
+                                  ? 'HDD'
+                                  : 'SSD',
+                              disk.transport?.toUpperCase(),
+                            ]
+                              .filter(Boolean)
+                              .map((part) => ` · ${part}`)
+                              .join('')}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Item>
+                <Item label="Uptime">
+                  {inv.bootedAt ? (
+                    <>
+                      {duration(inv.bootedAt, inv.receivedAt)}
+                      <span className="text-muted-foreground">
+                        {' · avvio '}
+                        <DateTime value={inv.bootedAt} />
+                      </span>
+                    </>
+                  ) : (
+                    <NotDetected />
+                  )}
+                </Item>
+              </dl>
+            </CardContent>
+          </Card>
+          <Card size="sm">
+            <CardHeader>
+              <CardTitle>Identificazione</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2">
+                <Item label="Produttore">{inv.vendor ?? <NotDetected />}</Item>
+                <Item label="Modello">{inv.model ?? <NotDetected />}</Item>
+                <Item label="Numero di serie">
+                  {inv.serial ?? <NotDetected />}
+                </Item>
+                <Item label="Hostname">{device.hostname ?? '—'}</Item>
+                <Item label="Sistema operativo">{device.osName ?? '—'}</Item>
+                <Item label="Kernel">{inv.kernel ?? <NotDetected />}</Item>
+              </dl>
+            </CardContent>
+          </Card>
+          <Card size="sm" className="xl:col-span-2">
+            <CardHeader>
+              <CardTitle>Rete</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              {inv.interfaces === null ? (
+                <NotDetected />
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Interfaccia</TableHead>
+                      <TableHead>Stato</TableHead>
+                      <TableHead>Indirizzi</TableHead>
+                      <TableHead>MAC</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {inv.interfaces.map((iface) => (
+                      <TableRow key={iface.name}>
+                        <TableCell className="font-medium">
+                          {iface.name}
+                        </TableCell>
+                        <TableCell>
+                          {iface.state === null ? (
+                            <NotDetected />
+                          ) : (
+                            (INTERFACE_STATE[iface.state] ?? iface.state)
+                          )}
+                        </TableCell>
+                        <TableCell className="whitespace-normal">
+                          {iface.addresses.join(', ') || '—'}
+                        </TableCell>
+                        <TableCell className="font-mono">
+                          {iface.mac ?? '—'}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+              <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2">
+                <Item label="Gateway">{inv.gateway ?? <NotDetected />}</Item>
+                <Item label="DNS">
+                  {inv.dns === null ? (
+                    <NotDetected />
+                  ) : (
+                    inv.dns.join(', ') || 'Nessuno'
+                  )}
+                </Item>
+              </dl>
+            </CardContent>
+          </Card>
+        </div>
       )}
     </div>
   );

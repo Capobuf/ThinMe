@@ -164,6 +164,8 @@ model Device {
   pendingLogout      Boolean          @default(false)
   /// Last RDP session state the agent reported (status.rdp payload), with the server time it arrived.
   rdp                Json?
+  /// Latest inventory snapshot the agent reported (status.inventory payload), with the server time it arrived.
+  inventory          Json?
   targets            ActivityTarget[]
   remoteSessions     RemoteSession[]
 }
@@ -234,6 +236,8 @@ enum ActivityType {
   assist_open
   /// assist.close
   assist_close
+  /// inventory.refresh
+  inventory_refresh
 }
 
 /// Delivery and outcome of one command on one device (SPEC 12.3); only succeeded means verified.

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "messageId": "7c2e4a6b-1d3f-4e5a-8b7c-9d0e1f2a3b4d",
+  "type": "inventory.refresh",
+  "commandId": "8d3f5b7c-2e4a-4f6b-9c8d-0e1f2a3b4c5e",
+  "timestamp": "2026-12-06T10:00:00Z",
+  "expiresAt": "2026-12-06T10:01:00Z",
+  "revision": 3,
+  "payload": {}
+}
