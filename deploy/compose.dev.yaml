@@ -82,7 +82,7 @@ services:
   agent-package:
     image: golang:1.27.4-trixie
     working_dir: /src/agent
-    command: sh package.sh 0.1.0
+    command: sh package.sh
     volumes:
       - ..:/src
       - go-cache:/go/pkg/mod

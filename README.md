@@ -74,7 +74,7 @@ docker compose -f deploy/compose.dev.yaml exec server sh -c 'npm run format:chec
 Agent Go (i test leggono lo schema in `protocol/`, quindi si monta tutto il repository):
 
 ```bash
-docker run --rm -v "$PWD:/src" -w /src/agent golang:1.27.4-trixie sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test ./... && go build ./... && sh package.sh 0.1.0'
+docker run --rm -v "$PWD:/src" -w /src/agent golang:1.27.4-trixie sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test ./... && go build ./... && sh package.sh'
 ```
 
 La CI (`.github/workflows/ci.yml`) esegue gli stessi comandi.

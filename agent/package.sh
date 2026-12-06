@@ -1,8 +1,9 @@
 #!/bin/sh
 # Builds dist/thinme-agent.deb and dist/install.sh, which carries the package's SHA-256; the manager serves both.
+# The version comes only from agent/VERSION: package, binary (hello, enrollment) and console show the same one.
 set -eu
-version=${1:?usage: package.sh <version>}
 cd "$(dirname "$0")"
+version=$(cat VERSION)
 root=$(mktemp -d)
 chmod 0755 "$root" # becomes the target system's /
 trap 'rm -rf "$root"' EXIT

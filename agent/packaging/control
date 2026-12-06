@@ -3,6 +3,8 @@ Version: @VERSION@
 Architecture: amd64
 Maintainer: ThinMe
 Section: admin
+Depends: systemd, passwd, procps, sudo-rs | sudo, gdm3, gnome-shell, gnome-session-bin, dconf-cli, libglib2.0-bin,
+ gnome-remote-desktop, openssl, remmina, remmina-plugin-rdp, remmina-plugin-secret
 Priority: optional
 Description: ThinMe agent for Ubuntu Desktop LTS
  Connects the device to its ThinMe manager.
